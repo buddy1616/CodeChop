@@ -29,6 +29,8 @@ LLVM IR uses UTF-8 constants and calls the system C runtime's puts. Windows x64 
 
 ## Configuration
 
+Direct CLI builds take one or more .code files without a manifest. After parsing, any top-level statements select Freeball. The one-file restriction still applies. Otherwise the compiler generates the Standard bootstrap. Explicit project entry modes always take precedence for project builds.
+
 A .codesln builds independent executable projects in list order and runs the named startup project.
 
 ```json

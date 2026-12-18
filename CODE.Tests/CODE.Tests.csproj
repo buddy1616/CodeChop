@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../CODE.CLI/CODE.CLI.csproj" />
     <ProjectReference Include="../CODE.LanguageService/CODE.LanguageService.csproj" />
   </ItemGroup>
 </Project>

@@ -81,9 +81,34 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         var output = Path.Combine(dir, "bin", win ? "win-x64" : "linux-x64", p.OutputName + (win ? ".exe" : ""));
         if (action is "clean" or "rebuild" && File.Exists(output)) File.Delete(output);
         if (action == "clean") return output;
-        var c = new Compilation(p.Sources(dir).Select(f => (f, File.ReadAllText(f))), p.EntryPoint, file);
+        return await Compile(p.Sources(dir), output, win, p.Optimize, p.EntryPoint, file);
+    }
+
+    public static Task<string> BuildSources(IReadOnlyList<string> files, string? destination = null)
+    {
+        if (files.Count == 0) throw new ArgumentException("Specify at least one .code file.");
+        bool win = OperatingSystem.IsWindows();
+        var first = Path.GetFullPath(files[0]);
+        var output = Path.GetFullPath(destination ?? Path.ChangeExtension(first, win ? ".exe" : null));
+        if (Path.GetExtension(output).ToLowerInvariant() is ".code" or ".codeproj" or ".codesln")
+            throw new ArgumentException("Output cannot overwrite CODE source or configuration files.");
+        if (File.Exists(output))
+        {
+            using var existing = File.OpenRead(output);
+            using var reader = new BinaryReader(existing);
+            var header = reader.ReadBytes(4);
+            if (win ? !header.AsSpan().StartsWith("MZ"u8) : !header.AsSpan().SequenceEqual("\u007fELF"u8))
+                throw new IOException($"Refusing to overwrite {output}. Choose another output with -o.");
+        }
+        return Compile(files, output, win, false, null, first);
+    }
+
+    static async Task<string> Compile(IEnumerable<string> files, string output, bool win, bool optimize,
+        string? mode, string context)
+    {
+        var c = new Compilation(files.Select(f => (f, File.ReadAllText(f))), mode, context);
         if (c.Errors.Count > 0) throw new InvalidDataException(string.Join(Environment.NewLine, c.Errors));
-        await Native.Build(c, output, win, p.Optimize);
+        await Native.Build(c, output, win, optimize);
         return output;
     }
 }
