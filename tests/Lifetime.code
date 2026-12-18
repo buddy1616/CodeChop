@@ -23,9 +23,24 @@ string read(Node head) {
     return tail.text;
 }
 
+class Branch {
+    Node held = make("ab" + "c");
+    Node get() { return held; }
+}
+class Left : Branch {}
+class Right : Branch {}
+class Pair : Left as left, Right as right {
+    Node get() { return left.held; }
+}
+Branch keep() {
+    let pair = new Pair();
+    pair.right.held = null;
+    return pair.right;
+}
+
 string last = "";
 for (int i = 0; i < 200000; i++) {
-    let root = make("ab" + "c");
+    let root = keep().get();
     root.next.text += "?";
     last = read(root);
     root = root.next;

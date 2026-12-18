@@ -5,16 +5,16 @@ namespace CODE.Compiler;
 sealed partial class LLVM
 {
     readonly HashSet<ClassDef> layouts = [];
-    readonly HashSet<CodeType> destructors = [];
+    readonly HashSet<Kind> destructors = [];
     bool retainUsed;
 
     static string Layout(ClassDef cls) => "%class." + cls.Name;
-    static string Drop(CodeType type) => "@drop." + (type.Class?.Name ?? "string");
+    static string Drop(Kind kind) => kind == Kind.String ? "@drop.string" : "@drop.object";
 
     string FieldAddress(Field field, string receiver)
     {
         layouts.Add(field.Owner);
-        return Temp($"getelementptr {Layout(field.Owner)}, ptr {receiver}, i32 0, i32 {field.Index}");
+        return Temp($"getelementptr {ViewType(field.Owner)}, ptr {receiver}, i32 0, i32 2, i32 {field.Index}");
     }
 
     void Guard(string pointer)
@@ -38,20 +38,10 @@ sealed partial class LLVM
         return Temp($"getelementptr i8, ptr {header}, i64 8");
     }
 
-    string Allocate(ClassDef cls)
-    {
-        layouts.Add(cls);
-        // LLVM's target data layout supplies field padding, offsets and aggregate stride.
-        var size = $"ptrtoint (ptr getelementptr ({Layout(cls)}, ptr null, i32 1) to i64)";
-        var obj = AllocateBytes(size);
-        foreach (var field in cls.Fields)
-            Line($"store {TypeOf(field.Type)} zeroinitializer, ptr {FieldAddress(field, obj)}");
-        return obj;
-    }
-
     void Retain(CodeType type, string value)
     {
         if (!type.Counted) return;
+        if (type.Class != null) value = Owner(value);
         retainUsed = true;
         Line($"call void @code.retain(ptr {value})");
     }
@@ -59,8 +49,9 @@ sealed partial class LLVM
     void Release(CodeType type, string value)
     {
         if (!type.Counted) return;
-        destructors.Add(type);
-        Line($"call void {Drop(type)}(ptr {value})");
+        if (type.Class != null) value = Owner(value);
+        destructors.Add(type.Tag);
+        Line($"call void {Drop(type.Tag)}(ptr {value})");
     }
 
     void EmitLifetimeHelpers()
@@ -85,9 +76,8 @@ sealed partial class LLVM
                 }
                 """);
         }
-        // A destructor can discover more destructors, including self-recursive types.
-        var pending = new Queue<CodeType>(destructors);
-        while (pending.TryDequeue(out var type))
+        EmitViews();
+        foreach (var type in destructors)
         {
             Runtime("free", "void", "ptr");
             code.AppendLine($"define internal void {Drop(type)}(ptr %p) {{");
@@ -106,25 +96,16 @@ sealed partial class LLVM
                   br i1 %last, label %destroy, label %done
                 destroy:
                 """);
-            if (type.Class is { } cls)
+            if (type == Kind.Object)
             {
-                foreach (var field in cls.Fields.Where(f => f.Type.Counted))
-                {
-                    if (destructors.Add(field.Type)) pending.Enqueue(field.Type);
-                    var child = Temp($"load ptr, ptr {FieldAddress(field, "%p")}");
-                    Line($"call void {Drop(field.Type)}(ptr {child})");
-                }
+                var destroy = Temp($"load ptr, ptr {Table("%p")}");
+                Line($"call void {destroy}(ptr %p)");
             }
             Line("call void @free(ptr %header)");
             Line("br label %done");
             Mark("done");
             Line("ret void");
             code.AppendLine("}");
-        }
-        foreach (var cls in layouts)
-        {
-            var fields = cls.Fields.Count == 0 ? "i8" : string.Join(", ", cls.Fields.Select(f => TypeOf(f.Type)));
-            module.AppendLine($"{Layout(cls)} = type {{ {fields} }}");
         }
     }
 }

@@ -25,9 +25,6 @@ public sealed partial class Compilation
         public void Initialize(ClassDef owner, FieldContext[] fields)
         {
             Parameters();
-            // Allocation zeroes storage. Establish non-null empty strings before any user code.
-            foreach (var field in owner.Fields.Where(f => f.Type == Kind.String))
-                fn.Body.Add(new Store(new Member(Self, field), new Constant(Kind.String, "")));
             foreach (var field in owner.Fields)
             {
                 if (fields[field.Index].expr() is { } expr)
@@ -38,6 +35,7 @@ public sealed partial class Compilation
         public void Bind(StatementContext[] statements)
         {
             Parameters();
+            if (index.chains.TryGetValue(fn, out var chain)) Chain(fn.Owner!, chain);
             if (!Block(statements, fn.Body) && fn.Result != Kind.Void)
                 throw new BindingError(new(fn.At, "Missing return value"));
         }
@@ -51,47 +49,113 @@ public sealed partial class Compilation
         }
 
         static bool Numeric(CodeType type) => type.Tag is >= Kind.Char and <= Kind.Double;
-        static bool Compatible(Value v, CodeType type) =>
-            v.Type == type || Numeric(v.Type) && Numeric(type) && v.Type.Tag < type.Tag ||
-            type.Class != null && v is Constant { Data: "null" } && v.Type == Kind.Ptr;
-
-        Value Require(ParserRuleContext node, Value v, CodeType type)
+        static int Rank(Value value, CodeType expected)
         {
-            if (type == Kind.Void || v.Type == Kind.Void) throw Fail(node, "Expected a value");
+            if (value.Type == expected) return 0;
+            if (Numeric(value.Type) && Numeric(expected) && value.Type.Tag < expected.Tag)
+                return (int)expected.Tag - (int)value.Type.Tag;
+            if (expected.Class != null)
+            {
+                if (value is Constant { Data: "null" } && value.Type == Kind.Ptr) return 1;
+                if (value.Type.Class?.Root.Tree().Any(v => v.Class == expected.Class) == true) return 1;
+            }
+            return -1;
+        }
+
+        static BindingError Ambiguous(Location at, string name, IEnumerable<string> paths) =>
+            new(new(at, $"Ambiguous {name}: {string.Join(", ", paths)}. Qualify a branch with a superclass alias."));
+
+        static Value Coerce(Location at, Value v, CodeType type)
+        {
+            if (type == Kind.Void || v.Type == Kind.Void) throw new BindingError(new(at, "Expected a value"));
             if (v.Type == type) return v;
-            if (!Compatible(v, type)) throw Fail(node, $"Expected {type}, got {v.Type}");
-            return Coerce(v, type);
+            if (Rank(v, type) < 0) throw new BindingError(new(at, $"Expected {type}, got {v.Type}"));
+            if (type.Class == null) return new ConvertValue(type.Tag, v);
+            if (v.Type.Class == null) return new Constant(type, "null");
+            var paths = v.Type.Class.Root.Tree().Where(p => p.Class == type.Class).ToArray();
+            if (paths.Length != 1) throw Ambiguous(at, "conversion to " + type, paths.Select(p => p.Label));
+            return new Adjust(v, paths[0]);
+        }
+
+        Value Require(ParserRuleContext node, Value v, CodeType type) => Coerce(At(node), v, type);
+
+        static MethodChoice Select(Location at, string name, IEnumerable<MethodChoice> options, Value[] args)
+        {
+            var applicable = options.Where(o => o.Method.Parameters.Length == args.Length)
+                .Select(o => (Choice: o, Ranks: o.Method.Parameters.Select((p, i) => Rank(args[i], p.Type)).ToArray()))
+                .Where(c => c.Ranks.All(r => r >= 0)).ToArray();
+            bool Better(int[] a, int[] b) => a.Zip(b).All(p => p.First <= p.Second) && !a.SequenceEqual(b);
+            var best = applicable.Where(c => !applicable.Any(o => Better(o.Ranks, c.Ranks))).ToArray();
+            if (best.Length == 0) throw new BindingError(new(at, "No matching " + name));
+            if (best.Length > 1) throw Ambiguous(at, name, best.Select(o => o.Choice.Path.Label + "." + o.Choice.Method.Signature));
+            return best[0].Choice;
+        }
+
+        static Value[] Arguments(Location at, Function target, Value[] args) =>
+            args.Select((v, i) => Coerce(at, v, target.Parameters[i].Type)).ToArray();
+
+        Function Constructor(Location at, ClassDef cls, Value[] args)
+        {
+            var target = Select(at, "constructor for " + cls.Name, cls.Constructors.Select(c => new MethodChoice(cls.Root, c)), args).Method;
+            fn.Calls.Add(target);
+            return target;
         }
 
         public Construct ConstructObject(Location at, ClassDef cls, Value[] args)
         {
-            var matches = cls.Constructors.Where(c => c.Parameters.Length == args.Length &&
-                c.Parameters.Select((p, i) => Compatible(args[i], p.Type)).All(x => x)).ToArray();
-            var exact = matches.Where(c => c.Parameters.Select(p => p.Type).SequenceEqual(args.Select(a => a.Type))).ToArray();
-            if (exact.Length == 1) matches = exact;
-            if (matches.Length != 1)
-                throw new BindingError(new(at, (matches.Length == 0 ? "No matching" : "Ambiguous") + $" constructor for {cls.Name}"));
-            var ctor = matches[0];
-            fn.Calls.Add(cls.Initialize);
-            fn.Calls.Add(ctor);
-            return new(cls, ctor, args.Select((a, i) => Coerce(a, ctor.Parameters[i].Type)).ToArray());
+            if (cls.Missing.Count != 0) throw new BindingError(new(at,
+                $"Cannot construct {cls.Name}. Unresolved contracts: {string.Join(", ", cls.Missing)}"));
+            var ctor = Constructor(at, cls, args);
+            fn.Allocations.Add(cls);
+            return new(cls, ctor, Arguments(at, ctor, args));
         }
 
-        static Value Coerce(Value v, CodeType type) => v.Type == type ? v :
-            type.Class != null ? new Constant(type, "null") : new ConvertValue(type.Tag, v);
+        void Chain(ClassDef owner, ChainContext[] chain)
+        {
+            var explicitCalls = new Dictionary<View, ChainContext>();
+            foreach (var call in chain)
+            {
+                string name = call.path().GetText();
+                var paths = owner.Root.Children.Where(c => c.Edge!.Alias == name || c.Class.Name == name ||
+                    c.Class.Name.Split('.').Last() == name).ToArray();
+                if (paths.Length == 0) throw Fail(call, "Unknown direct superclass " + name);
+                if (paths.Length > 1) throw Ambiguous(At(call), name, paths.Select(p => p.Label));
+                if (!explicitCalls.TryAdd(paths[0], call)) throw Fail(call, "Duplicate superclass initializer " + name);
+            }
+            foreach (var path in owner.Root.Children)
+            {
+                var call = explicitCalls.GetValueOrDefault(path);
+                var at = call == null ? fn.At : At(call);
+                var args = call?.arguments().expr().Select(Expr).ToArray() ?? [];
+                var ctor = Constructor(at, path.Class, args);
+                fn.Body.Add(new Evaluate(new Invoke(ctor, Arguments(at, ctor, args), new Adjust(Self, path))));
+            }
+            fn.Calls.Add(owner.Initialize);
+            fn.Body.Add(new Evaluate(new Invoke(owner.Initialize, [], Self)));
+        }
 
-        Value? Find(string name)
+        Value? Find(ParserRuleContext node, string name)
         {
             if (locals.TryGetValue(name, out var slot)) return new Load(slot);
-            var field = fn.Owner?.Fields.Find(f => f.Name == name);
-            return field == null ? null : new Member(Self, field);
+            return fn.Owner == null ? null : Lookup(node, Self, name, false);
         }
 
-        Member FieldOf(ParserRuleContext node, Value receiver, string name)
+        Value? Lookup(ParserRuleContext node, Value receiver, string name, bool inherited)
         {
-            var field = receiver.Type.Class?.Fields.Find(f => f.Name == name);
-            return field == null ? throw Fail(node, $"Unknown field {name} on {receiver.Type}") : new(receiver, field);
+            if (receiver.Type.Class is not { } cls) return null;
+            var paths = cls.Root.Fields(name, inherited).ToArray();
+            var aliases = cls.Root.Children.Where(p => p.Edge!.Alias == name).ToArray();
+            if (paths.Length + aliases.Length > 1)
+                throw Ambiguous(At(node), name, paths.Concat(aliases).Select(p => p.Label));
+            if (aliases.Length == 1) return new Adjust(receiver, aliases[0], true);
+            if (paths.Length == 0) return null;
+            var path = paths[0];
+            var field = path.Class.Fields.Single(f => f.Name == name);
+            return new Member(path.Parent == null ? receiver : new Adjust(receiver, path), field);
         }
+
+        Value FieldOf(ParserRuleContext node, Value receiver, string name, bool inherited = false) =>
+            Lookup(node, receiver, name, inherited) ?? throw Fail(node, $"Unknown field {name} on {receiver.Type}");
 
         Place Writable(ExprContext node)
         {
@@ -107,7 +171,7 @@ public sealed partial class Compilation
             {
                 case LocalContext l:
                     string id = l.ID().GetText(), type = l.path().GetText();
-                    if (id == "this" || locals.ContainsKey(id)) throw Fail(l, $"Duplicate local {id}");
+                    if (id is "this" or "base" || locals.ContainsKey(id)) throw Fail(l, $"Duplicate local {id}");
                     if (type == "var") throw Fail(l, "Use let instead of var for inferred declarations");
                     var value = Expr(l.expr());
                     if (type != "let")
@@ -204,27 +268,40 @@ public sealed partial class Compilation
                 throw Fail(node, $"Invalid conversion from {arg.Type} to {to}");
             }
             var parts = name.Split('.');
-            if (receiver == null && parts.Length > 1 && Find(parts[0]) is { } root)
+            bool inherited = receiver == null && parts.Length > 1 && parts[0] == "base";
+            if (inherited && fn.Owner == null) throw Fail(node, "base requires an instance");
+            if (receiver == null && parts.Length > 1)
             {
-                receiver = root;
-                for (int i = 1; i < parts.Length - 1; i++) receiver = FieldOf(node, receiver, parts[i]);
-                name = parts[^1];
-            }
-            Function target;
-            if (receiver != null)
-                target = receiver.Type.Class?.Methods.GetValueOrDefault(name) ?? throw Fail(node, $"Unknown method {name} on {receiver.Type}");
-            else
-            {
-                target = ResolveCall(node, name);
-                if (target.Owner != null)
+                receiver = inherited ? Self : Find(node, parts[0]);
+                if (receiver != null)
                 {
-                    if (target.Owner != fn.Owner) throw Fail(node, $"Instance required for {target.Name}");
-                    receiver = Self;
+                    for (int i = 1; i < parts.Length - 1; i++)
+                    {
+                        receiver = FieldOf(node, receiver, parts[i], inherited);
+                        inherited = false;
+                    }
+                    name = parts[^1];
                 }
             }
-            if (target.Parameters.Length != args.expr().Length) throw Fail(node, $"Wrong argument count for {target.Name}");
+            if (receiver == null && fn.Owner != null && fn.Owner.Root.Methods(name).Any()) receiver = Self;
+            var values = args.expr().Select(Expr).ToArray();
+            if (receiver != null)
+            {
+                if (receiver.Type.Class is not { } cls) throw Fail(node, "Expected class receiver");
+                var methods = cls.Root.Methods(name, inherited).ToArray();
+                if (methods.Length == 0) throw Fail(node, $"Unknown method {name} on {cls.Name}");
+                var chosen = Select(At(node), "method " + name, methods, values);
+                bool direct = inherited || receiver is Adjust { Qualified: true };
+                if (direct && chosen.Method.Contract) throw Fail(node, "No direct implementation of " + name);
+                if (direct) fn.Calls.Add(chosen.Method);
+                else fn.VirtualCalls.Add(chosen.Method);
+                var view = chosen.Path.Parent == null ? receiver : new Adjust(receiver, chosen.Path);
+                return new Invoke(chosen.Method, Arguments(At(node), chosen.Method, values), view, !direct);
+            }
+            var target = ResolveCall(node, name);
+            if (target.Parameters.Length != values.Length) throw Fail(node, $"Wrong argument count for {target.Name}");
             fn.Calls.Add(target);
-            return new Invoke(target, args.expr().Select((a, i) => Require(a, Expr(a), target.Parameters[i].Type)).ToArray(), receiver);
+            return new Invoke(target, Arguments(At(node), target, values));
         }
 
         Function ResolveCall(ParserRuleContext node, string name)
@@ -276,8 +353,11 @@ public sealed partial class Compilation
                     }
                     if (!long.TryParse(text.TrimEnd('L'), out var number)) throw Fail(l, "Integer out of range");
                     return new Constant(text.EndsWith('L') || number > int.MaxValue ? Kind.Long : Kind.Int, number.ToString());
-                case VariableContext v: return Find(v.GetText()) ?? throw Fail(v, $"Unknown variable {v.GetText()}");
+                case VariableContext v: return Find(v, v.GetText()) ?? throw Fail(v, $"Unknown variable {v.GetText()}");
                 case MemberContext m:
+                    if (m.expr().GetText() == "base" && fn.Owner != null)
+                        return m.arguments() == null ? FieldOf(m, Self, m.ID().GetText(), true) :
+                            Call(m, "base." + m.ID().GetText(), m.arguments());
                     var receiver = Expr(m.expr());
                     return m.arguments() == null ? FieldOf(m, receiver, m.ID().GetText()) : Call(m, m.ID().GetText(), m.arguments(), receiver);
                 case IndexContext i:
@@ -304,6 +384,8 @@ public sealed partial class Compilation
         {
             if (op is "&&" or "||")
                 return new Operation(Kind.Bool, op, Require(node, a, Kind.Bool), Require(node, b, Kind.Bool));
+            if (a.Type.Class != null && b.Type.Class != null && op is "==" or "!=")
+                return new Operation(Kind.Bool, op, a, b);
             if (a.Type.Class != null) b = Require(node, b, a.Type);
             if (b.Type.Class != null) a = Require(node, a, b.Type);
             if (Numeric(a.Type) && Numeric(b.Type))

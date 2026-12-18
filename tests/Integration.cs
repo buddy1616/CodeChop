@@ -316,19 +316,23 @@ try
     var objectIr = File.ReadAllText(nativeObjects + ".ll");
     Check(objectIr.Contains("%class.main.Sample = type { i1, i64, i8, i32, float, double, ptr, ptr, ptr }")
         && objectIr.Split("define internal void @code.main.Sample.advance(ptr %p0)").Length == 2
-        && objectIr.Contains("getelementptr %class.main.Sample"), "one shared implementation and native mixed-width field layout");
-    Project.Save(objProject,new Project("Object",Target:"win-x64",Optimize:true));
-    var objectPe = await Project.Build(objProject);
-    using (var reader = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(objectPe)))
-        Check(!reader.HasMetadata && reader.PEHeaders.CorHeader == null &&
-            reader.PEHeaders.CoffHeader.Machine == System.Reflection.PortableExecutable.Machine.Amd64,
-            "object executable is x64 with no CLR header");
-    if (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("CODE_WINE") != null)
+        && objectIr.Contains("getelementptr %view.main.Sample"), "one shared implementation and native mixed-width field layout");
+    async Task WindowsObjects(string expected)
     {
-        var result = OperatingSystem.IsWindows() ? await Processes.Run(objectDir,objectPe) :
-            await Processes.Run(objectDir,Environment.GetEnvironmentVariable("CODE_WINE")!,objectPe);
-        Check(result.Exit == 0 && result.Output.Trim() == "objects", "execute Windows object model");
+        Project.Save(objProject,new Project("Object",Target:"win-x64",Optimize:true));
+        var objectPe = await Project.Build(objProject);
+        using (var reader = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(objectPe)))
+            Check(!reader.HasMetadata && reader.PEHeaders.CorHeader == null &&
+                reader.PEHeaders.CoffHeader.Machine == System.Reflection.PortableExecutable.Machine.Amd64,
+                "object executable is x64 with no CLR header");
+        if (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("CODE_WINE") != null)
+        {
+            var result = OperatingSystem.IsWindows() ? await Processes.Run(objectDir,objectPe) :
+                await Processes.Run(objectDir,Environment.GetEnvironmentVariable("CODE_WINE")!,objectPe);
+            Check(result.Exit == 0 && result.Output.Trim() == expected, "execute Windows object model " + expected);
+        }
     }
+    await WindowsObjects("objects");
 
     File.WriteAllText(hello, """
         class Tracker {
@@ -376,7 +380,86 @@ try
     var tempObject = await Codec("run",hello);
     Check(tempObject.Exit == 0 && tempObject.Output.Trim() == "temporary", "retain fields beyond temporary receivers");
 
+    File.WriteAllText(app, """
+        class Program {
+            API.Contract saved;
+            API.Contract make() { return new Diamond(7); }
+            string read(API.Contract c) { return c.describe(); }
+            void main() {
+                let d = new Diamond(5);
+                Root a = d.left;
+                Root b = d.right;
+                if (a != b || b != d || a.n != 5 || b.n != 6) { return; }
+                d.left.n++;
+                b.n++;
+                if (a.n != 6 || b.n != 7 || a.describe() != "both") { return; }
+                if (d.left.describe() != "left!" || d.right.describe() != "root") { return; }
+                if (d.pick(1) != 1 || d.pick("a") != 2) { return; }
+                saved = make();
+                if (saved.describe() != "both" || read(d) != "both") { return; }
+                API.Contract sibling = new Joined();
+                if (sibling.describe() == "root") { Terminal.sendLine("branches"); }
+            }
+        }
+        class Diamond : Left as left, Right as right, API.Contract {
+            Diamond(int n) : Left(n), Right(n + 1) {}
+            string describe() { return "both"; }
+        }
+        """);
+    File.WriteAllText(types, """
+        namespace API { class Contract { string describe(); } }
+        class Root {
+            int n;
+            Root(int n) { this.n = n; }
+            string describe() { return "root"; }
+        }
+        class Left : Root {
+            Left(int x) : Root(x) {}
+            string describe() {
+                if (base.describe() == "root" && base.n == 6) { return "left!"; }
+                return "bad";
+            }
+            int pick(int x) { return 1; }
+        }
+        class Right : Root {
+            Right(int x) : Root(x) {}
+            int pick(string x) { return 2; }
+        }
+        class Joined : API.Contract, Root { Joined() : Root(0) {} }
+        """);
+    Project.Save(objProject,new Project("Object"));
+    await Native(objProject, "branches");
+    await WindowsObjects("branches");
+
+    File.WriteAllText(hello, """
+        class Trace { string text; }
+        class A {
+            A(Trace t) { t.text += "A"; }
+            void unused() { dead(); }
+        }
+        class B { B(Trace t) { t.text += "B"; } }
+        class C : A, B { C(Trace t) : B(t), A(t) { t.text += "C"; } }
+        extern "absent" cdecl "dead" void dead();
+        let t = new Trace();
+        new C(t);
+        C empty = null;
+        B other = empty;
+        if (other == null) { Terminal.sendLine(t.text); }
+        """);
+    var order = await Codec("run", hello, "--emit-ir");
+    Check(order.Exit == 0 && order.Output.Trim() == "ABC" && !File.ReadAllText(binary + ".ll").Contains("@dead"),
+        "construct branches once in declaration order, preserve null and prune unused virtual dependencies");
+
     foreach (var (source, diagnostic) in new[] {
+        ("class A { void f(); } class B { void f() {} } class C { void f() {} } class D : A, B, C {} new D();", "Ambiguous implementations"),
+        ("class A {} class B {} class C : A, B { void f(A a) {} void f(B b) {} } let c = new C(); c.f(c);", "Ambiguous"),
+        ("class A : B {} class B : A {}", "Circular inheritance"),
+        ("class A { void f(); } class B : A {} new B();", "Unresolved contracts"),
+        ("class A { int f(); } class B : A { void f() {} }", "Incompatible return"),
+        ("class A { A(int x) {} } class B : A {}", "No matching constructor"),
+        ("class A { int n; } class B { int n; } class C : A, B {} let x = new C().n;", "Ambiguous"),
+        ("class A { void f() {} } class B { void f() {} } class C : A, B { void g() { base.f(); } }", "Ambiguous"),
+        ("class A {} class B : A {} class C : A {} class D : B, C {} A a = new D();", "Ambiguous"),
         ("class A {} class B {} let a = new A(); a = new B();", "Expected main.A"),
         ("namespace N { class A {} } class A {} A a = new N.A();", "Expected main.A"),
         ("class A {} class B {} A make() { return new B(); } make();", "Expected main.A"),
