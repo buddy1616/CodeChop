@@ -21,6 +21,22 @@ namespace Terminal {
         send("\n");
     }
 
+    void send(bool value) { send(value.toString()); }
+    void send(char value) { send(value.toString()); }
+    void send(int value) { send(value.toString()); }
+    void send(long value) { send(value.toString()); }
+    void send(float value) { send(value.toString()); }
+    void send(double value) { send(value.toString()); }
+    void send<T: enum>(T value) { send(value.toString()); }
+
+    void sendLine(bool value) { sendLine(value.toString()); }
+    void sendLine(char value) { sendLine(value.toString()); }
+    void sendLine(int value) { sendLine(value.toString()); }
+    void sendLine(long value) { sendLine(value.toString()); }
+    void sendLine(float value) { sendLine(value.toString()); }
+    void sendLine(double value) { sendLine(value.toString()); }
+    void sendLine<T: enum>(T value) { sendLine(value.toString()); }
+
     int receive() {
         Native.flush(null);
         return Native.getByte();

@@ -90,6 +90,8 @@ string interrupted(Node node) {
 }
 void exercise() {
     let callback = reader(make("held"));
+    let formatted = "value=" + 1234567890123L + '!' + 1.25f + true;
+    if (formatted != "value=1234567890123!1.25true") { throw new Exception("format"); }
     if (callback() != "held!" || callback() != "held!!") { throw new Exception("capture"); }
     try {
         Node[] partial = [make("a"), make(failRead())];

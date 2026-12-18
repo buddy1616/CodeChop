@@ -111,3 +111,4 @@ public record Raise(Value Exception, Location At, bool Rethrow) : Step;
 public record Cell(Slot Variable) : Value(Variable.Box!.Owner.Type);
 public record Closure(ClassDef Class, List<FieldInit> Captures) : Value(Class.Type);
 public record PointerOffset(Value Address, Value Offset) : Value(Kind.Ptr);
+public record FormatValue(Value Source) : Value(Kind.String);

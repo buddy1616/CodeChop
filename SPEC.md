@@ -1,4 +1,4 @@
-# CODE language specification · Phase 7
+# CODE language specification · Phase 7.1
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -191,9 +191,33 @@ Loops use `while (condition) { ... }`, `do { ... } while (condition);` or `for (
 
 Boolean `&&` and `||` short-circuit. They bind below equality, with `&&` tighter than `||`. Prefix and postfix `++` and `--` update numeric storage and produce the new and old value respectively. Compound assignment statements support `+=`, `-=`, `*=`, `/=` and `%=` using normal binary typing and assignment checks. String `+=` concatenates. The target address is evaluated once, before the right-hand expression.
 
+## Primitive formatting
+
+```code
+enum State { Ready, Running }
+let number = 42;
+string text = number.toString();
+Terminal.sendLine("Count: " + number);
+Terminal.sendLine(State.Ready);
+Terminal.sendLine(true);
+```
+
+The zero-argument method `toString()` returns a string. The compiler uses the same operation for a non-string operand of binary `+` when the other operand is a string. Both operand orders work. Evaluation proceeds left to right, once per operand. Two numbers still add, so `1 + 2 + "!"` yields `"3!"` and `"!" + 1 + 2` yields `"!12"`. Assignments, returns and ordinary argument binding still require compatible types. Both `string text = 42;` and `int number = "42";` are errors.
+
+| Input | Text |
+| --- | --- |
+| bool | `true` or `false` |
+| char (also byte) | UTF-8 encoding of the corresponding code point U+0001 through U+00FF. Zero produces the two printable characters `\0` because embedded NUL is unsupported. |
+| int, long | Signed decimal digits without grouping or suffix |
+| float, double | General decimal format with 7 and 15 significant digits respectively, omitting insignificant trailing zeros. Scientific notation uses lowercase `e`, a sign and at least two exponent digits. Special values print as `NaN`, `Infinity` or `-Infinity`. |
+| string | The original string |
+| enumeration | First declared member name for the value, or signed decimal for an unnamed value |
+
+Floating-point display uses nearest-even rounding at ties. Windows floating-point output uses the Universal CRT with standard rounding (Windows 10 version 2004 or newer). Formatting assumes the default C numeric locale and is intended for readable output. It does not guarantee exact binary round trips. A generic parameter constrained as `T: enum` accepts only concrete enumeration types. When a namespace function has both ordinary and generic overloads, an exact accessible ordinary signature takes precedence over inferred specialization. A declared callback signature can select an exact overload, including `list.forEach(Terminal.sendLine)`.
+
 ## Strings and ownership
 
-Literals use UTF-8 bytes with a trailing zero. Supported escapes include `\\`, `\"`, `\n`, `\r` and `\t`. Strings cannot contain embedded NUL. Equality compares bytes. Concatenation requires two strings. Literals have static storage and an immortal count. Concatenation and `string(p)` allocate immutable owned copies.
+Literals use UTF-8 bytes with a trailing zero. Supported escapes include `\\`, `\"`, `\n`, `\r` and `\t`. Strings cannot contain embedded NUL. Equality compares bytes. Literals have static storage and an immortal count. Concatenation and `string(p)` allocate immutable owned copies.
 
 Arrays, objects and dynamic strings use non-atomic reference counting. A new allocation owns one reference. Reading a counted value retains it before the source can be released. Assignment transfers the evaluated reference and releases the previous destination, including for self-assignment. Calls borrow operands, with the callee retaining its parameter and receiver slots. Returning a reference transfers ownership to the caller before releasing the callee's locals. Discarded expressions, scope exit, loop transfers and early returns release owned references. At zero, a class-specific destructor releases counted fields recursively and frees storage. Allocation failure reports a runtime error.
 
@@ -220,8 +244,8 @@ On Windows x64, cdecl, stdcall and win64 use the unified target calling conventi
 
 | Call | Behavior |
 |---|---|
-| Terminal.send(text) | Writes bytes without an added newline and flushes output |
-| Terminal.sendLine(text) | Sends text followed by a newline |
+| Terminal.send(value) | Formats a supported primitive or enum and writes bytes without an added newline and flushes output |
+| Terminal.sendLine(value) | Formats a supported primitive or enum and sends text followed by a newline |
 | Terminal.receive() | Flushes output and returns one runtime input byte as int, or -1 on EOF or input failure |
 | Terminal.receiveLine() | Flushes output, reads through LF or EOF, strips LF and any immediately preceding CR, and returns a string |
 
@@ -448,6 +472,6 @@ let count = accumulator(op(2, 3));
 let result = count(4);
 ```
 
-A signature lists parameter types and a result, for example `(string) -> void` or `() -> bool`. It can type a local, field, parameter or return value. An unambiguous function name creates a reference. An instance method reference evaluates and retains its receiver once and preserves dispatch. Calling the value checks arity and parameter conversions. Resolve overloaded functions with a typed lambda such as `(int n) => overloaded(n)`. Generic functions must be called inside a wrapper when a concrete reference is needed.
+A signature lists parameter types and a result, for example `(string) -> void` or `() -> bool`. It can type a local, field, parameter or return value. An unambiguous function name creates a reference. A typed callback variable or a uniquely determined callback parameter can disambiguate an overload by exact signature. An instance method reference evaluates and retains its receiver once and preserves dispatch. Calling the value checks arity and parameter conversions. Resolve overloaded functions with a typed lambda such as `(int n) => overloaded(n)`. Generic functions must be called inside a wrapper when a concrete reference is needed.
 
 Lambda parameters require explicit types. Expression bodies return the expression result. A block infers its result from the first return or defaults to void, with ordinary return checking on other paths. Lexical captures use shared, mutable, reference-counted storage, so writes are visible through other closures after the declaring frame returns. Bound methods and closures participate in the usual strong-reference cycles. Explicitly break cycles, for example by clearing a callback field. Function values use CODE's native object ABI and cannot be passed as raw C function pointers.

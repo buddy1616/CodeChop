@@ -1,0 +1,50 @@
+enum Mode { Ready = 3, Alias = 3, Done }
+
+class Counter {
+    int count;
+    int next() { count++; return count; }
+}
+string choose(int value) { return "int"; }
+string choose(string value) { return "string"; }
+
+class Program {
+    void main() {
+        let number = 42;
+        string text = number.toString();
+        let mode = Mode.Ready;
+        let calls = new Counter();
+        if (text != "42" || text.toString() != text || (-5).toString() != "-5") { return; }
+        if (true.toString() != "true" || false.toString() != "false" || 'é'.toString() != "é") { return; }
+        if (Mode.Ready.toString() != "Ready" || Mode(99).toString() != "99") { return; }
+        if ("N=" + calls.next() + calls.next() != "N=12" || calls.count != 2) { return; }
+        if (number + 1 != 43 || 1 + 2 + "!" != "3!" || "!" + 1 + 2 != "!12") { return; }
+        if (choose(42) != "int" || choose(text) != "string") { return; }
+        if ("pi=" + 3.14159265358979 != "pi=3.14159265358979" || 1.25f + "f" != "1.25f") { return; }
+        // Exact halfway cases must use the same nearest-even rounding on both targets.
+        if (12345665.0f.toString() != "1.234566e+07" || 1234567890123445.0.toString() != "1.23456789012344e+15") { return; }
+        if (0.0000001.toString() != "1e-07" || 1234567890123456.0.toString() != "1.23456789012346e+15") { return; }
+        if ((1.0 / 0.0).toString() != "Infinity" || (0.0 / 0.0).toString() != "NaN") { return; }
+        Terminal.send(true);
+        Terminal.send(' ');
+        Terminal.send(number);
+        Terminal.send(" ");
+        Terminal.send(-9223372036854775807L - 1L);
+        Terminal.send(" ");
+        Terminal.send(1.25f);
+        Terminal.send(" ");
+        Terminal.send(3.14159);
+        Terminal.send(" ");
+        Terminal.send(mode);
+        Terminal.send("|");
+        Terminal.sendLine(false);
+        Terminal.sendLine('X');
+        Terminal.sendLine(42);
+        Terminal.sendLine(5000000000L);
+        Terminal.sendLine(0.5f);
+        Terminal.sendLine(3.14159);
+        Terminal.sendLine(Mode.Done);
+        let list = new List<string>();
+        list.add("Count: " + number + ", " + mode + ", " + false);
+        list.forEach(Terminal.sendLine);
+    }
+}

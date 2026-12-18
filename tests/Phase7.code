@@ -45,6 +45,9 @@ void exceptions() {
 }
 
 void callbacks() {
+    let first = accumulate(10);
+    let second = accumulate(10);
+    check(first(1) == 11 && second(2) == 12 && first(1) == 12, "independent captures");
     let op = sum;
     check(evaluate(op) == 15, "function reference");
     let c = new Counter();

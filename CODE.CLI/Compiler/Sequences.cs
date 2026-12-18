@@ -45,6 +45,8 @@ public sealed partial class Compilation
             if (e is ArrayLiteralContext items && type.Array != null) return ArrayItems(items, type.Array);
             if (type == Kind.Char && e is LiteralContext && byte.TryParse(e.GetText(), out byte value))
                 return new Constant(Kind.Char, value.ToString());
+            if (type.Class?.Callable is { } callback)
+                return Require(e, BindExpression(e, callback) with { Site = At(e) }, type);
             return Require(e, Expr(e), type);
         }
         Value ArrayItems(ArrayLiteralContext node, ArrayDef? expected = null)
@@ -62,14 +64,19 @@ public sealed partial class Compilation
 
         Value[] CallValues(ParserRuleContext node, Value? receiver, string name, ExprContext[] expressions)
         {
-            if (!expressions.Any(e => e is ArrayLiteralContext)) return expressions.Select(Expr).ToArray();
+            if (!expressions.Any(e => e is ArrayLiteralContext or MemberContext or VariableContext)) return expressions.Select(Expr).ToArray();
             IEnumerable<Function> options = receiver?.Type.Class is { } cls ?
                 cls.Root.Methods(name).Select(m => m.Method) :
                 index.LookupNames(scopeName, name, At(node), k => index.groups.ContainsKey(k) && !index.classes.ContainsKey(Parent(k)))
                     .SelectMany(k => index.groups[k]);
             var matching = options.Where(f => f.Parameters.Length == expressions.Length && index.Accessible(index.AccessKey(f), scopeName)).ToArray();
-            return expressions.Select((e, i) => e is ArrayLiteralContext items && matching.Length == 1 &&
-                matching[0].Parameters[i].Type.Array is { } array ? ArrayItems(items, array) : Expr(e)).ToArray();
+            if (matching.Length != 1) return expressions.Select(Expr).ToArray();
+            return expressions.Select((e, i) =>
+            {
+                var type = matching[0].Parameters[i].Type;
+                if (e is ArrayLiteralContext items && type.Array is { } array) return ArrayItems(items, array);
+                return type.Class?.Callable != null ? Expected(e, type) : Expr(e);
+            }).ToArray();
         }
 
         Value Method(ParserRuleContext node, Value receiver, string name, params Value[] args) =>

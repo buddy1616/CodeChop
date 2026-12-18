@@ -387,7 +387,14 @@ public sealed partial class Compilation
             if (!canonical && receiver == null && parts.Length > 1)
             {
                 receiver = inherited ? Self : Find(node, parts[0]);
-                if (receiver != null)
+                if (receiver == null && parts.Length >= 3 &&
+                    Enumeration(string.Join(".", parts[..^2]), At(node)) is { } enumType &&
+                    enumType.Values.TryGetValue(parts[^2], out var ordinal))
+                {
+                    receiver = new Constant(enumType.Type, ordinal.ToString());
+                    name = parts[^1];
+                }
+                else if (receiver != null)
                 {
                     for (int i = 1; i < parts.Length - 1; i++)
                     {
@@ -413,6 +420,11 @@ public sealed partial class Compilation
                 if (reference?.Type.Class?.Callable != null) return InvokeCallback(node, reference, args.expr().Select(Expr).ToArray());
             }
             var values = supplied ?? CallValues(node, receiver, name, args!.expr());
+            if (receiver != null && name == "toString" && Formattable(receiver.Type))
+            {
+                if (values.Length != 0 || typeArgs != null) throw Fail(node, "Primitive toString takes no arguments");
+                return Format(receiver);
+            }
             if (receiver?.Type == Kind.String) return StringMember(node, receiver, name, values);
             if (index.genericFunctions.Count > 0 || typeArgs != null)
             {
@@ -518,7 +530,7 @@ public sealed partial class Compilation
 
         Value Expr(ExprContext c) => BindExpression(c) with { Site = At(c) };
 
-        Value BindExpression(ExprContext c)
+        Value BindExpression(ExprContext c, Function? expectedCallback = null)
         {
             switch (c)
             {
@@ -537,7 +549,7 @@ public sealed partial class Compilation
                     return new Inspect(source, Formula.Of(constraint));
                 case VariableContext v:
                     var id = v.GetText();
-                    return Find(v, id) ?? (LexicalClass?.Root.Methods(id).Any() == true ? Reference(v, id, outer == null ? Self : Captured("this")) : Reference(v, id))
+                    return Find(v, id) ?? (LexicalClass?.Root.Methods(id).Any() == true ? Reference(v, id, outer == null ? Self : Captured("this"), expectedCallback) : Reference(v, id, expected: expectedCallback))
                         ?? throw Fail(v, "Unknown variable " + id);
                 case MemberContext m:
                     if (m.arguments() == null && !locals.ContainsKey(m.GetText().Split('.')[0]))
@@ -550,14 +562,14 @@ public sealed partial class Compilation
                         index.ExpandName(scopeName, m.GetText(), At(m), out var constant);
                         if (constant?.Raw is { } raw) return new Constant(Kind.String, raw);
                         if (constant?.Literal is { } literal) return Literal(literal);
-                        if (Reference(m, m.GetText()) is { } symbol) return symbol;
+                        if (Reference(m, m.GetText(), expected: expectedCallback) is { } symbol) return symbol;
                     }
                     if (m.expr().GetText() == "base" && fn.Owner != null)
                         return m.arguments() == null ? FieldOf(m, Self, m.ID().GetText(), true) :
                             Call(m, "base." + m.ID().GetText(), m.arguments());
                     var receiver = Expr(m.expr());
                     if (m.arguments() != null) return Call(m, m.ID().GetText(), m.arguments(), receiver);
-                    return Lookup(m, receiver, m.ID().GetText(), false) ?? Reference(m, m.ID().GetText(), receiver) ?? throw Fail(m, "Unknown field " + m.ID().GetText());
+                    return Lookup(m, receiver, m.ID().GetText(), false) ?? Reference(m, m.ID().GetText(), receiver, expectedCallback) ?? throw Fail(m, "Unknown field " + m.ID().GetText());
                 case IndexContext i:
                     var buffer = Expr(i.expr(0));
                     if (buffer.Type.Array != null) return new Element(buffer, Require(i, Expr(i.expr(1)), Kind.Int));
@@ -599,6 +611,11 @@ public sealed partial class Compilation
             }
         }
 
+        static bool Formattable(CodeType type) =>
+            Numeric(type) || type.Tag is Kind.Bool or Kind.String or Kind.Enum;
+
+        static Value Format(Value source) => source.Type == Kind.String ? source : new FormatValue(source);
+
         Value Binary(ParserRuleContext node, string op, Value a, Value b)
         {
             if (op is "&&" or "||")
@@ -615,7 +632,9 @@ public sealed partial class Compilation
                 return new Operation(comparison ? Kind.Bool : k, op, Require(node, a, k), Require(node, b, k));
             }
             if (a.Type == Kind.Ptr && op == "+" && Numeric(b.Type)) return new PointerOffset(a, Require(node, b, Kind.Long));
-            if (a.Type == Kind.String && b.Type == Kind.String && op == "+") return new Operation(Kind.String, op, a, b);
+            if (op == "+" && (a.Type == Kind.String || b.Type == Kind.String) &&
+                Formattable(a.Type) && Formattable(b.Type))
+                return new Operation(Kind.String, op, Format(a), Format(b));
             if (a.Type == b.Type && a.Type != Kind.Void && op is "==" or "!=")
                 return new Operation(Kind.Bool, op, a, b);
             throw Fail(node, $"Invalid operands for {op}: {a.Type}, {b.Type}");
