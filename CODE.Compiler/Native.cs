@@ -72,8 +72,37 @@ static class Native
         return module.AppendLine("  ret i32 0\n}").ToString();
     }
 
+    static string FindLlvmTool(params string[] names)
+    {
+        var paths = new List<string>();
+        if (Environment.GetEnvironmentVariable("CODE_LLVM_BIN") is { Length: > 0 } bin)
+            paths.Add(bin);
+        paths.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator));
+        if (OperatingSystem.IsWindows())
+        {
+            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            paths.Add(Path.Combine(programFiles, "LLVM", "bin"));
+        }
+
+        foreach (var directory in paths)
+        {
+            var folder = directory.Trim('"');
+            if (!Path.IsPathFullyQualified(folder)) continue;
+            foreach (var name in names)
+            {
+                var path = Path.Combine(folder, OperatingSystem.IsWindows() ? name + ".exe" : name);
+                if (File.Exists(path)) return path;
+            }
+        }
+
+        throw new FileNotFoundException($"Missing LLVM tool: {string.Join(" or ", names)}. " +
+            "Install LLVM with Clang and LLD, then set CODE_LLVM_BIN to its bin directory or add it to PATH.");
+    }
+
     public static async Task Build(Compilation c, string output, bool windows, bool optimize)
     {
+        var compiler = FindLlvmTool("llc", "clang");
+        var linker = windows ? FindLlvmTool("lld-link") : "cc";
         string dir = Directory.CreateTempSubdirectory("codec-").FullName;
         async Task Tool(string tool, params string[] args)
         {
@@ -84,16 +113,25 @@ static class Native
         {
             File.WriteAllText(Path.Combine(dir, "app.ll"), Emit(c, windows));
             string triple = windows ? "x86_64-pc-windows-msvc" : "x86_64-pc-linux-gnu";
-            await Tool("llc", "-mtriple=" + triple, "-filetype=obj", "-relocation-model=pic",
-                optimize ? "-O2" : "-O0", "app.ll", "-o", "app.o");
+            var level = optimize ? "-O2" : "-O0";
+            if (Path.GetFileNameWithoutExtension(compiler) == "clang")
+            {
+                // The Windows LLVM installer can ship Clang without the standalone llc driver.
+                await Tool(compiler, "--target=" + triple, "-x", "ir", "-c", level, "app.ll", "-o", "app.o");
+            }
+            else
+            {
+                await Tool(compiler, "-mtriple=" + triple, "-filetype=obj", "-relocation-model=pic",
+                    level, "app.ll", "-o", "app.o");
+            }
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
             if (windows)
             {
                 File.WriteAllText(Path.Combine(dir, "crt.def"), "LIBRARY msvcrt.dll\nEXPORTS\nputs\nexit\n");
-                await Tool("lld-link", "/lib", "/machine:x64", "/def:crt.def", "/out:crt.lib");
-                await Tool("lld-link", "/entry:main", "/subsystem:console", "/out:app.exe", "app.o", "crt.lib");
+                await Tool(linker, "/lib", "/machine:x64", "/def:crt.def", "/out:crt.lib");
+                await Tool(linker, "/entry:main", "/subsystem:console", "/out:app.exe", "app.o", "crt.lib");
             }
-            else await Tool("cc", "app.o", "-o", "app.exe");
+            else await Tool(linker, "app.o", "-o", "app.exe");
             File.Copy(Path.Combine(dir, "app.exe"), output, true);
         }
         finally { Directory.Delete(dir, true); }
