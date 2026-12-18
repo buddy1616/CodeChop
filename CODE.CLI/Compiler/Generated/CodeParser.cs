@@ -37,22 +37,32 @@ public partial class CodeParser : Parser {
 	protected static DFA[] decisionToDFA;
 	protected static PredictionContextCache sharedContextCache = new PredictionContextCache();
 	public const int
-		T__0=1, T__1=2, T__2=3, T__3=4, T__4=5, T__5=6, T__6=7, T__7=8, T__8=9, 
-		T__9=10, T__10=11, T__11=12, ID=13, STRING=14, COMMENT=15, WS=16;
+		T__0=1, T__1=2, T__2=3, T__3=4, T__4=5, T__5=6, T__6=7, T__7=8, T__8=9,
+		T__9=10, T__10=11, T__11=12, T__12=13, T__13=14, T__14=15, T__15=16, T__16=17,
+		T__17=18, T__18=19, T__19=20, T__20=21, T__21=22, T__22=23, T__23=24,
+		T__24=25, T__25=26, T__26=27, T__27=28, T__28=29, T__29=30, T__30=31,
+		T__31=32, T__32=33, T__33=34, T__34=35, T__35=36, T__36=37, ID=38, NUMBER=39,
+		STRING=40, CHARACTER=41, COMMENT=42, WS=43;
 	public const int
-		RULE_unit = 0, RULE_typeDecl = 1, RULE_method = 2, RULE_statement = 3, 
-		RULE_construction = 4, RULE_call = 5;
+		RULE_unit = 0, RULE_decl = 1, RULE_function = 2, RULE_external = 3, RULE_param = 4,
+		RULE_path = 5, RULE_block = 6, RULE_statement = 7, RULE_expr = 8, RULE_arguments = 9;
 	public static readonly string[] ruleNames = {
-		"unit", "typeDecl", "method", "statement", "construction", "call"
+		"unit", "decl", "function", "external", "param", "path", "block", "statement",
+		"expr", "arguments"
 	};
 
 	private static readonly string[] _LiteralNames = {
-		null, "'class'", "'{'", "'}'", "'void'", "'('", "'string'", "')'", "'var'", 
-		"'='", "';'", "'new'", "'.'"
+		null, "'namespace'", "'{'", "'}'", "'class'", "'global'", "'('", "','",
+		"')'", "';'", "'extern'", "'cdecl'", "'stdcall'", "'win64'", "'.'", "'='",
+		"'['", "']'", "'return'", "'if'", "'else'", "'while'", "'new'", "'true'",
+		"'false'", "'null'", "'-'", "'!'", "'*'", "'/'", "'%'", "'+'", "'<'",
+		"'<='", "'>'", "'>='", "'=='", "'!='"
 	};
 	private static readonly string[] _SymbolicNames = {
-		null, null, null, null, null, null, null, null, null, null, null, null, 
-		null, "ID", "STRING", "COMMENT", "WS"
+		null, null, null, null, null, null, null, null, null, null, null, null,
+		null, null, null, null, null, null, null, null, null, null, null, null,
+		null, null, null, null, null, null, null, null, null, null, null, null,
+		null, null, "ID", "NUMBER", "STRING", "CHARACTER", "COMMENT", "WS"
 	};
 	public static readonly IVocabulary DefaultVocabulary = new Vocabulary(_LiteralNames, _SymbolicNames);
 
@@ -88,17 +98,11 @@ public partial class CodeParser : Parser {
 
 	public partial class UnitContext : ParserRuleContext {
 		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode Eof() { return GetToken(CodeParser.Eof, 0); }
-		[System.Diagnostics.DebuggerNonUserCode] public TypeDeclContext[] typeDecl() {
-			return GetRuleContexts<TypeDeclContext>();
+		[System.Diagnostics.DebuggerNonUserCode] public DeclContext[] decl() {
+			return GetRuleContexts<DeclContext>();
 		}
-		[System.Diagnostics.DebuggerNonUserCode] public TypeDeclContext typeDecl(int i) {
-			return GetRuleContext<TypeDeclContext>(i);
-		}
-		[System.Diagnostics.DebuggerNonUserCode] public MethodContext[] method() {
-			return GetRuleContexts<MethodContext>();
-		}
-		[System.Diagnostics.DebuggerNonUserCode] public MethodContext method(int i) {
-			return GetRuleContext<MethodContext>(i);
+		[System.Diagnostics.DebuggerNonUserCode] public DeclContext decl(int i) {
+			return GetRuleContext<DeclContext>(i);
 		}
 		[System.Diagnostics.DebuggerNonUserCode] public StatementContext[] statement() {
 			return GetRuleContexts<StatementContext>();
@@ -121,43 +125,33 @@ public partial class CodeParser : Parser {
 		try {
 			EnterOuterAlt(_localctx, 1);
 			{
-			State = 17;
+			State = 24;
 			ErrorHandler.Sync(this);
 			_la = TokenStream.LA(1);
-			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 10514L) != 0)) {
+			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 4123435730034L) != 0)) {
 				{
-				State = 15;
+				State = 22;
 				ErrorHandler.Sync(this);
-				switch (TokenStream.LA(1)) {
-				case T__0:
+				switch ( Interpreter.AdaptivePredict(TokenStream,0,Context) ) {
+				case 1:
 					{
-					State = 12;
-					typeDecl();
+					State = 20;
+					decl();
 					}
 					break;
-				case T__3:
+				case 2:
 					{
-					State = 13;
-					method();
-					}
-					break;
-				case T__7:
-				case T__10:
-				case ID:
-					{
-					State = 14;
+					State = 21;
 					statement();
 					}
 					break;
-				default:
-					throw new NoViableAltException(this);
 				}
 				}
-				State = 19;
+				State = 26;
 				ErrorHandler.Sync(this);
 				_la = TokenStream.LA(1);
 			}
-			State = 20;
+			State = 27;
 			Match(Eof);
 			}
 		}
@@ -172,51 +166,114 @@ public partial class CodeParser : Parser {
 		return _localctx;
 	}
 
-	public partial class TypeDeclContext : ParserRuleContext {
+	public partial class DeclContext : ParserRuleContext {
+		[System.Diagnostics.DebuggerNonUserCode] public PathContext path() {
+			return GetRuleContext<PathContext>(0);
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public DeclContext[] decl() {
+			return GetRuleContexts<DeclContext>();
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public DeclContext decl(int i) {
+			return GetRuleContext<DeclContext>(i);
+		}
 		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID() { return GetToken(CodeParser.ID, 0); }
-		[System.Diagnostics.DebuggerNonUserCode] public MethodContext[] method() {
-			return GetRuleContexts<MethodContext>();
+		[System.Diagnostics.DebuggerNonUserCode] public FunctionContext[] function() {
+			return GetRuleContexts<FunctionContext>();
 		}
-		[System.Diagnostics.DebuggerNonUserCode] public MethodContext method(int i) {
-			return GetRuleContext<MethodContext>(i);
+		[System.Diagnostics.DebuggerNonUserCode] public FunctionContext function(int i) {
+			return GetRuleContext<FunctionContext>(i);
 		}
-		public TypeDeclContext(ParserRuleContext parent, int invokingState)
+		public DeclContext(ParserRuleContext parent, int invokingState)
 			: base(parent, invokingState)
 		{
 		}
-		public override int RuleIndex { get { return RULE_typeDecl; } }
+		public override int RuleIndex { get { return RULE_decl; } }
 	}
 
 	[RuleVersion(0)]
-	public TypeDeclContext typeDecl() {
-		TypeDeclContext _localctx = new TypeDeclContext(Context, State);
-		EnterRule(_localctx, 2, RULE_typeDecl);
+	public DeclContext decl() {
+		DeclContext _localctx = new DeclContext(Context, State);
+		EnterRule(_localctx, 2, RULE_decl);
 		int _la;
 		try {
-			EnterOuterAlt(_localctx, 1);
-			{
-			State = 22;
-			Match(T__0);
-			State = 23;
-			Match(ID);
-			State = 24;
-			Match(T__1);
-			State = 28;
+			State = 54;
 			ErrorHandler.Sync(this);
-			_la = TokenStream.LA(1);
-			while (_la==T__3) {
+			switch (TokenStream.LA(1)) {
+			case T__0:
+				EnterOuterAlt(_localctx, 1);
 				{
-				{
-				State = 25;
-				method();
-				}
-				}
+				State = 29;
+				Match(T__0);
 				State = 30;
+				path();
+				State = 31;
+				Match(T__1);
+				State = 35;
 				ErrorHandler.Sync(this);
 				_la = TokenStream.LA(1);
-			}
-			State = 31;
-			Match(T__2);
+				while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 274877908018L) != 0)) {
+					{
+					{
+					State = 32;
+					decl();
+					}
+					}
+					State = 37;
+					ErrorHandler.Sync(this);
+					_la = TokenStream.LA(1);
+				}
+				State = 38;
+				Match(T__2);
+				}
+				break;
+			case T__3:
+				EnterOuterAlt(_localctx, 2);
+				{
+				State = 40;
+				Match(T__3);
+				State = 41;
+				Match(ID);
+				State = 42;
+				Match(T__1);
+				State = 46;
+				ErrorHandler.Sync(this);
+				_la = TokenStream.LA(1);
+				while (_la==T__9 || _la==ID) {
+					{
+					{
+					State = 43;
+					function();
+					}
+					}
+					State = 48;
+					ErrorHandler.Sync(this);
+					_la = TokenStream.LA(1);
+				}
+				State = 49;
+				Match(T__2);
+				}
+				break;
+			case T__4:
+			case T__9:
+			case ID:
+				EnterOuterAlt(_localctx, 3);
+				{
+				State = 51;
+				ErrorHandler.Sync(this);
+				_la = TokenStream.LA(1);
+				if (_la==T__4) {
+					{
+					State = 50;
+					Match(T__4);
+					}
+				}
+
+				State = 53;
+				function();
+				}
+				break;
+			default:
+				throw new NoViableAltException(this);
 			}
 		}
 		catch (RecognitionException re) {
@@ -230,69 +287,299 @@ public partial class CodeParser : Parser {
 		return _localctx;
 	}
 
-	public partial class MethodContext : ParserRuleContext {
+	public partial class FunctionContext : ParserRuleContext {
+		[System.Diagnostics.DebuggerNonUserCode] public PathContext path() {
+			return GetRuleContext<PathContext>(0);
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID() { return GetToken(CodeParser.ID, 0); }
+		[System.Diagnostics.DebuggerNonUserCode] public BlockContext block() {
+			return GetRuleContext<BlockContext>(0);
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public ExternalContext external() {
+			return GetRuleContext<ExternalContext>(0);
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public ParamContext[] param() {
+			return GetRuleContexts<ParamContext>();
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public ParamContext param(int i) {
+			return GetRuleContext<ParamContext>(i);
+		}
+		public FunctionContext(ParserRuleContext parent, int invokingState)
+			: base(parent, invokingState)
+		{
+		}
+		public override int RuleIndex { get { return RULE_function; } }
+	}
+
+	[RuleVersion(0)]
+	public FunctionContext function() {
+		FunctionContext _localctx = new FunctionContext(Context, State);
+		EnterRule(_localctx, 4, RULE_function);
+		int _la;
+		try {
+			EnterOuterAlt(_localctx, 1);
+			{
+			State = 57;
+			ErrorHandler.Sync(this);
+			_la = TokenStream.LA(1);
+			if (_la==T__9) {
+				{
+				State = 56;
+				external();
+				}
+			}
+
+			State = 59;
+			path();
+			State = 60;
+			Match(ID);
+			State = 61;
+			Match(T__5);
+			State = 70;
+			ErrorHandler.Sync(this);
+			_la = TokenStream.LA(1);
+			if (_la==ID) {
+				{
+				State = 62;
+				param();
+				State = 67;
+				ErrorHandler.Sync(this);
+				_la = TokenStream.LA(1);
+				while (_la==T__6) {
+					{
+					{
+					State = 63;
+					Match(T__6);
+					State = 64;
+					param();
+					}
+					}
+					State = 69;
+					ErrorHandler.Sync(this);
+					_la = TokenStream.LA(1);
+				}
+				}
+			}
+
+			State = 72;
+			Match(T__7);
+			State = 75;
+			ErrorHandler.Sync(this);
+			switch (TokenStream.LA(1)) {
+			case T__1:
+				{
+				State = 73;
+				block();
+				}
+				break;
+			case T__8:
+				{
+				State = 74;
+				Match(T__8);
+				}
+				break;
+			default:
+				throw new NoViableAltException(this);
+			}
+			}
+		}
+		catch (RecognitionException re) {
+			_localctx.exception = re;
+			ErrorHandler.ReportError(this, re);
+			ErrorHandler.Recover(this, re);
+		}
+		finally {
+			ExitRule();
+		}
+		return _localctx;
+	}
+
+	public partial class ExternalContext : ParserRuleContext {
+		public IToken convention;
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode[] STRING() { return GetTokens(CodeParser.STRING); }
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode STRING(int i) {
+			return GetToken(CodeParser.STRING, i);
+		}
+		public ExternalContext(ParserRuleContext parent, int invokingState)
+			: base(parent, invokingState)
+		{
+		}
+		public override int RuleIndex { get { return RULE_external; } }
+	}
+
+	[RuleVersion(0)]
+	public ExternalContext external() {
+		ExternalContext _localctx = new ExternalContext(Context, State);
+		EnterRule(_localctx, 6, RULE_external);
+		int _la;
+		try {
+			EnterOuterAlt(_localctx, 1);
+			{
+			State = 77;
+			Match(T__9);
+			State = 78;
+			Match(STRING);
+			State = 80;
+			ErrorHandler.Sync(this);
+			_la = TokenStream.LA(1);
+			if (_la==STRING) {
+				{
+				State = 79;
+				Match(STRING);
+				}
+			}
+
+			State = 82;
+			_localctx.convention = TokenStream.LT(1);
+			_la = TokenStream.LA(1);
+			if ( !((((_la) & ~0x3f) == 0 && ((1L << _la) & 14336L) != 0)) ) {
+				_localctx.convention = ErrorHandler.RecoverInline(this);
+			}
+			else {
+				ErrorHandler.ReportMatch(this);
+			    Consume();
+			}
+			State = 83;
+			Match(STRING);
+			}
+		}
+		catch (RecognitionException re) {
+			_localctx.exception = re;
+			ErrorHandler.ReportError(this, re);
+			ErrorHandler.Recover(this, re);
+		}
+		finally {
+			ExitRule();
+		}
+		return _localctx;
+	}
+
+	public partial class ParamContext : ParserRuleContext {
+		[System.Diagnostics.DebuggerNonUserCode] public PathContext path() {
+			return GetRuleContext<PathContext>(0);
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID() { return GetToken(CodeParser.ID, 0); }
+		public ParamContext(ParserRuleContext parent, int invokingState)
+			: base(parent, invokingState)
+		{
+		}
+		public override int RuleIndex { get { return RULE_param; } }
+	}
+
+	[RuleVersion(0)]
+	public ParamContext param() {
+		ParamContext _localctx = new ParamContext(Context, State);
+		EnterRule(_localctx, 8, RULE_param);
+		try {
+			EnterOuterAlt(_localctx, 1);
+			{
+			State = 85;
+			path();
+			State = 86;
+			Match(ID);
+			}
+		}
+		catch (RecognitionException re) {
+			_localctx.exception = re;
+			ErrorHandler.ReportError(this, re);
+			ErrorHandler.Recover(this, re);
+		}
+		finally {
+			ExitRule();
+		}
+		return _localctx;
+	}
+
+	public partial class PathContext : ParserRuleContext {
 		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode[] ID() { return GetTokens(CodeParser.ID); }
 		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID(int i) {
 			return GetToken(CodeParser.ID, i);
 		}
+		public PathContext(ParserRuleContext parent, int invokingState)
+			: base(parent, invokingState)
+		{
+		}
+		public override int RuleIndex { get { return RULE_path; } }
+	}
+
+	[RuleVersion(0)]
+	public PathContext path() {
+		PathContext _localctx = new PathContext(Context, State);
+		EnterRule(_localctx, 10, RULE_path);
+		int _la;
+		try {
+			EnterOuterAlt(_localctx, 1);
+			{
+			State = 88;
+			Match(ID);
+			State = 93;
+			ErrorHandler.Sync(this);
+			_la = TokenStream.LA(1);
+			while (_la==T__13) {
+				{
+				{
+				State = 89;
+				Match(T__13);
+				State = 90;
+				Match(ID);
+				}
+				}
+				State = 95;
+				ErrorHandler.Sync(this);
+				_la = TokenStream.LA(1);
+			}
+			}
+		}
+		catch (RecognitionException re) {
+			_localctx.exception = re;
+			ErrorHandler.ReportError(this, re);
+			ErrorHandler.Recover(this, re);
+		}
+		finally {
+			ExitRule();
+		}
+		return _localctx;
+	}
+
+	public partial class BlockContext : ParserRuleContext {
 		[System.Diagnostics.DebuggerNonUserCode] public StatementContext[] statement() {
 			return GetRuleContexts<StatementContext>();
 		}
 		[System.Diagnostics.DebuggerNonUserCode] public StatementContext statement(int i) {
 			return GetRuleContext<StatementContext>(i);
 		}
-		public MethodContext(ParserRuleContext parent, int invokingState)
+		public BlockContext(ParserRuleContext parent, int invokingState)
 			: base(parent, invokingState)
 		{
 		}
-		public override int RuleIndex { get { return RULE_method; } }
+		public override int RuleIndex { get { return RULE_block; } }
 	}
 
 	[RuleVersion(0)]
-	public MethodContext method() {
-		MethodContext _localctx = new MethodContext(Context, State);
-		EnterRule(_localctx, 4, RULE_method);
+	public BlockContext block() {
+		BlockContext _localctx = new BlockContext(Context, State);
+		EnterRule(_localctx, 12, RULE_block);
 		int _la;
 		try {
 			EnterOuterAlt(_localctx, 1);
 			{
-			State = 33;
-			Match(T__3);
-			State = 34;
-			Match(ID);
-			State = 35;
-			Match(T__4);
-			State = 38;
-			ErrorHandler.Sync(this);
-			_la = TokenStream.LA(1);
-			if (_la==T__5) {
-				{
-				State = 36;
-				Match(T__5);
-				State = 37;
-				Match(ID);
-				}
-			}
-
-			State = 40;
-			Match(T__6);
-			State = 41;
+			State = 96;
 			Match(T__1);
-			State = 45;
+			State = 100;
 			ErrorHandler.Sync(this);
 			_la = TokenStream.LA(1);
-			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 10496L) != 0)) {
+			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 4123435728960L) != 0)) {
 				{
 				{
-				State = 42;
+				State = 97;
 				statement();
 				}
 				}
-				State = 47;
+				State = 102;
 				ErrorHandler.Sync(this);
 				_la = TokenStream.LA(1);
 			}
-			State = 48;
+			State = 103;
 			Match(T__2);
 			}
 		}
@@ -308,192 +595,582 @@ public partial class CodeParser : Parser {
 	}
 
 	public partial class StatementContext : ParserRuleContext {
-		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode[] ID() { return GetTokens(CodeParser.ID); }
-		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID(int i) {
-			return GetToken(CodeParser.ID, i);
-		}
-		[System.Diagnostics.DebuggerNonUserCode] public ConstructionContext construction() {
-			return GetRuleContext<ConstructionContext>(0);
-		}
-		[System.Diagnostics.DebuggerNonUserCode] public CallContext call() {
-			return GetRuleContext<CallContext>(0);
-		}
 		public StatementContext(ParserRuleContext parent, int invokingState)
 			: base(parent, invokingState)
 		{
 		}
 		public override int RuleIndex { get { return RULE_statement; } }
+
+		public StatementContext() { }
+		public virtual void CopyFrom(StatementContext context) {
+			base.CopyFrom(context);
+		}
+	}
+	public partial class RetContext : StatementContext {
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext expr() {
+			return GetRuleContext<ExprContext>(0);
+		}
+		public RetContext(StatementContext context) { CopyFrom(context); }
+	}
+	public partial class ConditionContext : StatementContext {
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext expr() {
+			return GetRuleContext<ExprContext>(0);
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public BlockContext[] block() {
+			return GetRuleContexts<BlockContext>();
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public BlockContext block(int i) {
+			return GetRuleContext<BlockContext>(i);
+		}
+		public ConditionContext(StatementContext context) { CopyFrom(context); }
+	}
+	public partial class LoopContext : StatementContext {
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext expr() {
+			return GetRuleContext<ExprContext>(0);
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public BlockContext block() {
+			return GetRuleContext<BlockContext>(0);
+		}
+		public LoopContext(StatementContext context) { CopyFrom(context); }
+	}
+	public partial class EvaluateContext : StatementContext {
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext expr() {
+			return GetRuleContext<ExprContext>(0);
+		}
+		public EvaluateContext(StatementContext context) { CopyFrom(context); }
+	}
+	public partial class LocalContext : StatementContext {
+		[System.Diagnostics.DebuggerNonUserCode] public PathContext path() {
+			return GetRuleContext<PathContext>(0);
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID() { return GetToken(CodeParser.ID, 0); }
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext expr() {
+			return GetRuleContext<ExprContext>(0);
+		}
+		public LocalContext(StatementContext context) { CopyFrom(context); }
+	}
+	public partial class AssignContext : StatementContext {
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID() { return GetToken(CodeParser.ID, 0); }
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext[] expr() {
+			return GetRuleContexts<ExprContext>();
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext expr(int i) {
+			return GetRuleContext<ExprContext>(i);
+		}
+		public AssignContext(StatementContext context) { CopyFrom(context); }
 	}
 
 	[RuleVersion(0)]
 	public StatementContext statement() {
 		StatementContext _localctx = new StatementContext(Context, State);
-		EnterRule(_localctx, 6, RULE_statement);
+		EnterRule(_localctx, 14, RULE_statement);
 		int _la;
 		try {
+			State = 145;
+			ErrorHandler.Sync(this);
+			switch ( Interpreter.AdaptivePredict(TokenStream,16,Context) ) {
+			case 1:
+				_localctx = new LocalContext(_localctx);
+				EnterOuterAlt(_localctx, 1);
+				{
+				State = 105;
+				path();
+				State = 106;
+				Match(ID);
+				State = 107;
+				Match(T__14);
+				State = 108;
+				expr(0);
+				State = 109;
+				Match(T__8);
+				}
+				break;
+			case 2:
+				_localctx = new AssignContext(_localctx);
+				EnterOuterAlt(_localctx, 2);
+				{
+				State = 111;
+				Match(ID);
+				State = 116;
+				ErrorHandler.Sync(this);
+				_la = TokenStream.LA(1);
+				if (_la==T__15) {
+					{
+					State = 112;
+					Match(T__15);
+					State = 113;
+					expr(0);
+					State = 114;
+					Match(T__16);
+					}
+				}
+
+				State = 118;
+				Match(T__14);
+				State = 119;
+				expr(0);
+				State = 120;
+				Match(T__8);
+				}
+				break;
+			case 3:
+				_localctx = new RetContext(_localctx);
+				EnterOuterAlt(_localctx, 3);
+				{
+				State = 122;
+				Match(T__17);
+				State = 124;
+				ErrorHandler.Sync(this);
+				_la = TokenStream.LA(1);
+				if ((((_la) & ~0x3f) == 0 && ((1L << _la) & 4123432845376L) != 0)) {
+					{
+					State = 123;
+					expr(0);
+					}
+				}
+
+				State = 126;
+				Match(T__8);
+				}
+				break;
+			case 4:
+				_localctx = new ConditionContext(_localctx);
+				EnterOuterAlt(_localctx, 4);
+				{
+				State = 127;
+				Match(T__18);
+				State = 128;
+				Match(T__5);
+				State = 129;
+				expr(0);
+				State = 130;
+				Match(T__7);
+				State = 131;
+				block();
+				State = 134;
+				ErrorHandler.Sync(this);
+				_la = TokenStream.LA(1);
+				if (_la==T__19) {
+					{
+					State = 132;
+					Match(T__19);
+					State = 133;
+					block();
+					}
+				}
+
+				}
+				break;
+			case 5:
+				_localctx = new LoopContext(_localctx);
+				EnterOuterAlt(_localctx, 5);
+				{
+				State = 136;
+				Match(T__20);
+				State = 137;
+				Match(T__5);
+				State = 138;
+				expr(0);
+				State = 139;
+				Match(T__7);
+				State = 140;
+				block();
+				}
+				break;
+			case 6:
+				_localctx = new EvaluateContext(_localctx);
+				EnterOuterAlt(_localctx, 6);
+				{
+				State = 142;
+				expr(0);
+				State = 143;
+				Match(T__8);
+				}
+				break;
+			}
+		}
+		catch (RecognitionException re) {
+			_localctx.exception = re;
+			ErrorHandler.ReportError(this, re);
+			ErrorHandler.Recover(this, re);
+		}
+		finally {
+			ExitRule();
+		}
+		return _localctx;
+	}
+
+	public partial class ExprContext : ParserRuleContext {
+		public ExprContext(ParserRuleContext parent, int invokingState)
+			: base(parent, invokingState)
+		{
+		}
+		public override int RuleIndex { get { return RULE_expr; } }
+
+		public ExprContext() { }
+		public virtual void CopyFrom(ExprContext context) {
+			base.CopyFrom(context);
+		}
+	}
+	public partial class ParenContext : ExprContext {
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext expr() {
+			return GetRuleContext<ExprContext>(0);
+		}
+		public ParenContext(ExprContext context) { CopyFrom(context); }
+	}
+	public partial class BinaryContext : ExprContext {
+		public IToken op;
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext[] expr() {
+			return GetRuleContexts<ExprContext>();
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext expr(int i) {
+			return GetRuleContext<ExprContext>(i);
+		}
+		public BinaryContext(ExprContext context) { CopyFrom(context); }
+	}
+	public partial class VariableContext : ExprContext {
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID() { return GetToken(CodeParser.ID, 0); }
+		public VariableContext(ExprContext context) { CopyFrom(context); }
+	}
+	public partial class IndexContext : ExprContext {
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID() { return GetToken(CodeParser.ID, 0); }
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext expr() {
+			return GetRuleContext<ExprContext>(0);
+		}
+		public IndexContext(ExprContext context) { CopyFrom(context); }
+	}
+	public partial class InvokeContext : ExprContext {
+		[System.Diagnostics.DebuggerNonUserCode] public PathContext path() {
+			return GetRuleContext<PathContext>(0);
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public ArgumentsContext arguments() {
+			return GetRuleContext<ArgumentsContext>(0);
+		}
+		public InvokeContext(ExprContext context) { CopyFrom(context); }
+	}
+	public partial class ConstructContext : ExprContext {
+		[System.Diagnostics.DebuggerNonUserCode] public PathContext path() {
+			return GetRuleContext<PathContext>(0);
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID() { return GetToken(CodeParser.ID, 0); }
+		[System.Diagnostics.DebuggerNonUserCode] public ArgumentsContext arguments() {
+			return GetRuleContext<ArgumentsContext>(0);
+		}
+		public ConstructContext(ExprContext context) { CopyFrom(context); }
+	}
+	public partial class UnaryContext : ExprContext {
+		public IToken op;
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext expr() {
+			return GetRuleContext<ExprContext>(0);
+		}
+		public UnaryContext(ExprContext context) { CopyFrom(context); }
+	}
+	public partial class LiteralContext : ExprContext {
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode STRING() { return GetToken(CodeParser.STRING, 0); }
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode CHARACTER() { return GetToken(CodeParser.CHARACTER, 0); }
+		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode NUMBER() { return GetToken(CodeParser.NUMBER, 0); }
+		public LiteralContext(ExprContext context) { CopyFrom(context); }
+	}
+
+	[RuleVersion(0)]
+	public ExprContext expr() {
+		return expr(0);
+	}
+
+	private ExprContext expr(int _p) {
+		ParserRuleContext _parentctx = Context;
+		int _parentState = State;
+		ExprContext _localctx = new ExprContext(Context, _parentState);
+		ExprContext _prevctx = _localctx;
+		int _startState = 16;
+		EnterRecursionRule(_localctx, 16, RULE_expr, _p);
+		int _la;
+		try {
+			int _alt;
 			EnterOuterAlt(_localctx, 1);
 			{
-			State = 55;
+			State = 173;
 			ErrorHandler.Sync(this);
-			switch ( Interpreter.AdaptivePredict(TokenStream,5,Context) ) {
+			switch ( Interpreter.AdaptivePredict(TokenStream,18,Context) ) {
 			case 1:
 				{
-				State = 50;
+				_localctx = new ParenContext(_localctx);
+				Context = _localctx;
+				_prevctx = _localctx;
+
+				State = 148;
+				Match(T__5);
+				State = 149;
+				expr(0);
+				State = 150;
+				Match(T__7);
+				}
+				break;
+			case 2:
+				{
+				_localctx = new ConstructContext(_localctx);
+				Context = _localctx;
+				_prevctx = _localctx;
+				State = 152;
+				Match(T__21);
+				State = 153;
+				path();
+				State = 154;
+				Match(T__5);
+				State = 155;
+				Match(T__7);
+				State = 159;
+				ErrorHandler.Sync(this);
+				switch ( Interpreter.AdaptivePredict(TokenStream,17,Context) ) {
+				case 1:
+					{
+					State = 156;
+					Match(T__13);
+					State = 157;
+					Match(ID);
+					State = 158;
+					arguments();
+					}
+					break;
+				}
+				}
+				break;
+			case 3:
+				{
+				_localctx = new InvokeContext(_localctx);
+				Context = _localctx;
+				_prevctx = _localctx;
+				State = 161;
+				path();
+				State = 162;
+				arguments();
+				}
+				break;
+			case 4:
+				{
+				_localctx = new IndexContext(_localctx);
+				Context = _localctx;
+				_prevctx = _localctx;
+				State = 164;
+				Match(ID);
+				State = 165;
+				Match(T__15);
+				State = 166;
+				expr(0);
+				State = 167;
+				Match(T__16);
+				}
+				break;
+			case 5:
+				{
+				_localctx = new VariableContext(_localctx);
+				Context = _localctx;
+				_prevctx = _localctx;
+				State = 169;
+				Match(ID);
+				}
+				break;
+			case 6:
+				{
+				_localctx = new LiteralContext(_localctx);
+				Context = _localctx;
+				_prevctx = _localctx;
+				State = 170;
 				_la = TokenStream.LA(1);
-				if ( !(_la==T__7 || _la==ID) ) {
+				if ( !((((_la) & ~0x3f) == 0 && ((1L << _la) & 3848349417472L) != 0)) ) {
 				ErrorHandler.RecoverInline(this);
 				}
 				else {
 					ErrorHandler.ReportMatch(this);
 				    Consume();
 				}
-				State = 51;
-				Match(ID);
-				State = 52;
-				Match(T__8);
-				State = 53;
-				construction();
 				}
 				break;
-			case 2:
+			case 7:
 				{
-				State = 54;
-				call();
+				_localctx = new UnaryContext(_localctx);
+				Context = _localctx;
+				_prevctx = _localctx;
+				State = 171;
+				((UnaryContext)_localctx).op = TokenStream.LT(1);
+				_la = TokenStream.LA(1);
+				if ( !(_la==T__25 || _la==T__26) ) {
+					((UnaryContext)_localctx).op = ErrorHandler.RecoverInline(this);
+				}
+				else {
+					ErrorHandler.ReportMatch(this);
+				    Consume();
+				}
+				State = 172;
+				expr(5);
 				}
 				break;
 			}
-			State = 57;
-			Match(T__9);
-			}
-		}
-		catch (RecognitionException re) {
-			_localctx.exception = re;
-			ErrorHandler.ReportError(this, re);
-			ErrorHandler.Recover(this, re);
-		}
-		finally {
-			ExitRule();
-		}
-		return _localctx;
-	}
-
-	public partial class ConstructionContext : ParserRuleContext {
-		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID() { return GetToken(CodeParser.ID, 0); }
-		public ConstructionContext(ParserRuleContext parent, int invokingState)
-			: base(parent, invokingState)
-		{
-		}
-		public override int RuleIndex { get { return RULE_construction; } }
-	}
-
-	[RuleVersion(0)]
-	public ConstructionContext construction() {
-		ConstructionContext _localctx = new ConstructionContext(Context, State);
-		EnterRule(_localctx, 8, RULE_construction);
-		try {
-			EnterOuterAlt(_localctx, 1);
-			{
-			State = 59;
-			Match(T__10);
-			State = 60;
-			Match(ID);
-			State = 61;
-			Match(T__4);
-			State = 62;
-			Match(T__6);
-			}
-		}
-		catch (RecognitionException re) {
-			_localctx.exception = re;
-			ErrorHandler.ReportError(this, re);
-			ErrorHandler.Recover(this, re);
-		}
-		finally {
-			ExitRule();
-		}
-		return _localctx;
-	}
-
-	public partial class CallContext : ParserRuleContext {
-		public IToken receiver;
-		public IToken name;
-		public IToken argument;
-		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode[] ID() { return GetTokens(CodeParser.ID); }
-		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode ID(int i) {
-			return GetToken(CodeParser.ID, i);
-		}
-		[System.Diagnostics.DebuggerNonUserCode] public ITerminalNode STRING() { return GetToken(CodeParser.STRING, 0); }
-		[System.Diagnostics.DebuggerNonUserCode] public ConstructionContext construction() {
-			return GetRuleContext<ConstructionContext>(0);
-		}
-		public CallContext(ParserRuleContext parent, int invokingState)
-			: base(parent, invokingState)
-		{
-		}
-		public override int RuleIndex { get { return RULE_call; } }
-	}
-
-	[RuleVersion(0)]
-	public CallContext call() {
-		CallContext _localctx = new CallContext(Context, State);
-		EnterRule(_localctx, 10, RULE_call);
-		try {
-			EnterOuterAlt(_localctx, 1);
-			{
-			State = 69;
+			Context.Stop = TokenStream.LT(-1);
+			State = 189;
 			ErrorHandler.Sync(this);
-			switch ( Interpreter.AdaptivePredict(TokenStream,7,Context) ) {
-			case 1:
-				{
-				State = 66;
+			_alt = Interpreter.AdaptivePredict(TokenStream,20,Context);
+			while ( _alt!=2 && _alt!=global::Antlr4.Runtime.Atn.ATN.INVALID_ALT_NUMBER ) {
+				if ( _alt==1 ) {
+					if ( ParseListeners!=null )
+						TriggerExitRuleEvent();
+					_prevctx = _localctx;
+					{
+					State = 187;
+					ErrorHandler.Sync(this);
+					switch ( Interpreter.AdaptivePredict(TokenStream,19,Context) ) {
+					case 1:
+						{
+						_localctx = new BinaryContext(new ExprContext(_parentctx, _parentState));
+						PushNewRecursionContext(_localctx, _startState, RULE_expr);
+						State = 175;
+						if (!(Precpred(Context, 4))) throw new FailedPredicateException(this, "Precpred(Context, 4)");
+						State = 176;
+						((BinaryContext)_localctx).op = TokenStream.LT(1);
+						_la = TokenStream.LA(1);
+						if ( !((((_la) & ~0x3f) == 0 && ((1L << _la) & 1879048192L) != 0)) ) {
+							((BinaryContext)_localctx).op = ErrorHandler.RecoverInline(this);
+						}
+						else {
+							ErrorHandler.ReportMatch(this);
+						    Consume();
+						}
+						State = 177;
+						expr(5);
+						}
+						break;
+					case 2:
+						{
+						_localctx = new BinaryContext(new ExprContext(_parentctx, _parentState));
+						PushNewRecursionContext(_localctx, _startState, RULE_expr);
+						State = 178;
+						if (!(Precpred(Context, 3))) throw new FailedPredicateException(this, "Precpred(Context, 3)");
+						State = 179;
+						((BinaryContext)_localctx).op = TokenStream.LT(1);
+						_la = TokenStream.LA(1);
+						if ( !(_la==T__25 || _la==T__30) ) {
+							((BinaryContext)_localctx).op = ErrorHandler.RecoverInline(this);
+						}
+						else {
+							ErrorHandler.ReportMatch(this);
+						    Consume();
+						}
+						State = 180;
+						expr(4);
+						}
+						break;
+					case 3:
+						{
+						_localctx = new BinaryContext(new ExprContext(_parentctx, _parentState));
+						PushNewRecursionContext(_localctx, _startState, RULE_expr);
+						State = 181;
+						if (!(Precpred(Context, 2))) throw new FailedPredicateException(this, "Precpred(Context, 2)");
+						State = 182;
+						((BinaryContext)_localctx).op = TokenStream.LT(1);
+						_la = TokenStream.LA(1);
+						if ( !((((_la) & ~0x3f) == 0 && ((1L << _la) & 64424509440L) != 0)) ) {
+							((BinaryContext)_localctx).op = ErrorHandler.RecoverInline(this);
+						}
+						else {
+							ErrorHandler.ReportMatch(this);
+						    Consume();
+						}
+						State = 183;
+						expr(3);
+						}
+						break;
+					case 4:
+						{
+						_localctx = new BinaryContext(new ExprContext(_parentctx, _parentState));
+						PushNewRecursionContext(_localctx, _startState, RULE_expr);
+						State = 184;
+						if (!(Precpred(Context, 1))) throw new FailedPredicateException(this, "Precpred(Context, 1)");
+						State = 185;
+						((BinaryContext)_localctx).op = TokenStream.LT(1);
+						_la = TokenStream.LA(1);
+						if ( !(_la==T__35 || _la==T__36) ) {
+							((BinaryContext)_localctx).op = ErrorHandler.RecoverInline(this);
+						}
+						else {
+							ErrorHandler.ReportMatch(this);
+						    Consume();
+						}
+						State = 186;
+						expr(2);
+						}
+						break;
+					}
+					}
+				}
+				State = 191;
 				ErrorHandler.Sync(this);
-				switch (TokenStream.LA(1)) {
-				case ID:
-					{
-					State = 64;
-					_localctx.receiver = Match(ID);
-					}
-					break;
-				case T__10:
-					{
-					State = 65;
-					construction();
-					}
-					break;
-				default:
-					throw new NoViableAltException(this);
-				}
-				State = 68;
-				Match(T__11);
-				}
-				break;
+				_alt = Interpreter.AdaptivePredict(TokenStream,20,Context);
 			}
-			State = 71;
-			_localctx.name = Match(ID);
-			State = 72;
-			Match(T__4);
-			State = 75;
+			}
+		}
+		catch (RecognitionException re) {
+			_localctx.exception = re;
+			ErrorHandler.ReportError(this, re);
+			ErrorHandler.Recover(this, re);
+		}
+		finally {
+			UnrollRecursionContexts(_parentctx);
+		}
+		return _localctx;
+	}
+
+	public partial class ArgumentsContext : ParserRuleContext {
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext[] expr() {
+			return GetRuleContexts<ExprContext>();
+		}
+		[System.Diagnostics.DebuggerNonUserCode] public ExprContext expr(int i) {
+			return GetRuleContext<ExprContext>(i);
+		}
+		public ArgumentsContext(ParserRuleContext parent, int invokingState)
+			: base(parent, invokingState)
+		{
+		}
+		public override int RuleIndex { get { return RULE_arguments; } }
+	}
+
+	[RuleVersion(0)]
+	public ArgumentsContext arguments() {
+		ArgumentsContext _localctx = new ArgumentsContext(Context, State);
+		EnterRule(_localctx, 18, RULE_arguments);
+		int _la;
+		try {
+			EnterOuterAlt(_localctx, 1);
+			{
+			State = 192;
+			Match(T__5);
+			State = 201;
 			ErrorHandler.Sync(this);
-			switch (TokenStream.LA(1)) {
-			case STRING:
+			_la = TokenStream.LA(1);
+			if ((((_la) & ~0x3f) == 0 && ((1L << _la) & 4123432845376L) != 0)) {
 				{
-				State = 73;
-				Match(STRING);
+				State = 193;
+				expr(0);
+				State = 198;
+				ErrorHandler.Sync(this);
+				_la = TokenStream.LA(1);
+				while (_la==T__6) {
+					{
+					{
+					State = 194;
+					Match(T__6);
+					State = 195;
+					expr(0);
+					}
+					}
+					State = 200;
+					ErrorHandler.Sync(this);
+					_la = TokenStream.LA(1);
 				}
-				break;
-			case ID:
-				{
-				State = 74;
-				_localctx.argument = Match(ID);
 				}
-				break;
-			case T__6:
-				break;
-			default:
-				break;
 			}
-			State = 77;
-			Match(T__6);
+
+			State = 203;
+			Match(T__7);
 			}
 		}
 		catch (RecognitionException re) {
@@ -505,32 +1182,92 @@ public partial class CodeParser : Parser {
 			ExitRule();
 		}
 		return _localctx;
+	}
+
+	public override bool Sempred(RuleContext _localctx, int ruleIndex, int predIndex) {
+		switch (ruleIndex) {
+		case 8: return expr_sempred((ExprContext)_localctx, predIndex);
+		}
+		return true;
+	}
+	private bool expr_sempred(ExprContext _localctx, int predIndex) {
+		switch (predIndex) {
+		case 0: return Precpred(Context, 4);
+		case 1: return Precpred(Context, 3);
+		case 2: return Precpred(Context, 2);
+		case 3: return Precpred(Context, 1);
+		}
+		return true;
 	}
 
 	private static int[] _serializedATN = {
-		4,1,16,80,2,0,7,0,2,1,7,1,2,2,7,2,2,3,7,3,2,4,7,4,2,5,7,5,1,0,1,0,1,0,
-		5,0,16,8,0,10,0,12,0,19,9,0,1,0,1,0,1,1,1,1,1,1,1,1,5,1,27,8,1,10,1,12,
-		1,30,9,1,1,1,1,1,1,2,1,2,1,2,1,2,1,2,3,2,39,8,2,1,2,1,2,1,2,5,2,44,8,2,
-		10,2,12,2,47,9,2,1,2,1,2,1,3,1,3,1,3,1,3,1,3,3,3,56,8,3,1,3,1,3,1,4,1,
-		4,1,4,1,4,1,4,1,5,1,5,3,5,67,8,5,1,5,3,5,70,8,5,1,5,1,5,1,5,1,5,3,5,76,
-		8,5,1,5,1,5,1,5,0,0,6,0,2,4,6,8,10,0,1,2,0,8,8,13,13,84,0,17,1,0,0,0,2,
-		22,1,0,0,0,4,33,1,0,0,0,6,55,1,0,0,0,8,59,1,0,0,0,10,69,1,0,0,0,12,16,
-		3,2,1,0,13,16,3,4,2,0,14,16,3,6,3,0,15,12,1,0,0,0,15,13,1,0,0,0,15,14,
-		1,0,0,0,16,19,1,0,0,0,17,15,1,0,0,0,17,18,1,0,0,0,18,20,1,0,0,0,19,17,
-		1,0,0,0,20,21,5,0,0,1,21,1,1,0,0,0,22,23,5,1,0,0,23,24,5,13,0,0,24,28,
-		5,2,0,0,25,27,3,4,2,0,26,25,1,0,0,0,27,30,1,0,0,0,28,26,1,0,0,0,28,29,
-		1,0,0,0,29,31,1,0,0,0,30,28,1,0,0,0,31,32,5,3,0,0,32,3,1,0,0,0,33,34,5,
-		4,0,0,34,35,5,13,0,0,35,38,5,5,0,0,36,37,5,6,0,0,37,39,5,13,0,0,38,36,
-		1,0,0,0,38,39,1,0,0,0,39,40,1,0,0,0,40,41,5,7,0,0,41,45,5,2,0,0,42,44,
-		3,6,3,0,43,42,1,0,0,0,44,47,1,0,0,0,45,43,1,0,0,0,45,46,1,0,0,0,46,48,
-		1,0,0,0,47,45,1,0,0,0,48,49,5,3,0,0,49,5,1,0,0,0,50,51,7,0,0,0,51,52,5,
-		13,0,0,52,53,5,9,0,0,53,56,3,8,4,0,54,56,3,10,5,0,55,50,1,0,0,0,55,54,
-		1,0,0,0,56,57,1,0,0,0,57,58,5,10,0,0,58,7,1,0,0,0,59,60,5,11,0,0,60,61,
-		5,13,0,0,61,62,5,5,0,0,62,63,5,7,0,0,63,9,1,0,0,0,64,67,5,13,0,0,65,67,
-		3,8,4,0,66,64,1,0,0,0,66,65,1,0,0,0,67,68,1,0,0,0,68,70,5,12,0,0,69,66,
-		1,0,0,0,69,70,1,0,0,0,70,71,1,0,0,0,71,72,5,13,0,0,72,75,5,5,0,0,73,76,
-		5,14,0,0,74,76,5,13,0,0,75,73,1,0,0,0,75,74,1,0,0,0,75,76,1,0,0,0,76,77,
-		1,0,0,0,77,78,5,7,0,0,78,11,1,0,0,0,9,15,17,28,38,45,55,66,69,75
+		4,1,43,206,2,0,7,0,2,1,7,1,2,2,7,2,2,3,7,3,2,4,7,4,2,5,7,5,2,6,7,6,2,7,
+		7,7,2,8,7,8,2,9,7,9,1,0,1,0,5,0,23,8,0,10,0,12,0,26,9,0,1,0,1,0,1,1,1,
+		1,1,1,1,1,5,1,34,8,1,10,1,12,1,37,9,1,1,1,1,1,1,1,1,1,1,1,1,1,5,1,45,8,
+		1,10,1,12,1,48,9,1,1,1,1,1,3,1,52,8,1,1,1,3,1,55,8,1,1,2,3,2,58,8,2,1,
+		2,1,2,1,2,1,2,1,2,1,2,5,2,66,8,2,10,2,12,2,69,9,2,3,2,71,8,2,1,2,1,2,1,
+		2,3,2,76,8,2,1,3,1,3,1,3,3,3,81,8,3,1,3,1,3,1,3,1,4,1,4,1,4,1,5,1,5,1,
+		5,5,5,92,8,5,10,5,12,5,95,9,5,1,6,1,6,5,6,99,8,6,10,6,12,6,102,9,6,1,6,
+		1,6,1,7,1,7,1,7,1,7,1,7,1,7,1,7,1,7,1,7,1,7,1,7,3,7,117,8,7,1,7,1,7,1,
+		7,1,7,1,7,1,7,3,7,125,8,7,1,7,1,7,1,7,1,7,1,7,1,7,1,7,1,7,3,7,135,8,7,
+		1,7,1,7,1,7,1,7,1,7,1,7,1,7,1,7,1,7,3,7,146,8,7,1,8,1,8,1,8,1,8,1,8,1,
+		8,1,8,1,8,1,8,1,8,1,8,1,8,3,8,160,8,8,1,8,1,8,1,8,1,8,1,8,1,8,1,8,1,8,
+		1,8,1,8,1,8,1,8,3,8,174,8,8,1,8,1,8,1,8,1,8,1,8,1,8,1,8,1,8,1,8,1,8,1,
+		8,1,8,5,8,188,8,8,10,8,12,8,191,9,8,1,9,1,9,1,9,1,9,5,9,197,8,9,10,9,12,
+		9,200,9,9,3,9,202,8,9,1,9,1,9,1,9,0,1,16,10,0,2,4,6,8,10,12,14,16,18,0,
+		7,1,0,11,13,2,0,23,25,39,41,1,0,26,27,1,0,28,30,2,0,26,26,31,31,1,0,32,
+		35,1,0,36,37,230,0,24,1,0,0,0,2,54,1,0,0,0,4,57,1,0,0,0,6,77,1,0,0,0,8,
+		85,1,0,0,0,10,88,1,0,0,0,12,96,1,0,0,0,14,145,1,0,0,0,16,173,1,0,0,0,18,
+		192,1,0,0,0,20,23,3,2,1,0,21,23,3,14,7,0,22,20,1,0,0,0,22,21,1,0,0,0,23,
+		26,1,0,0,0,24,22,1,0,0,0,24,25,1,0,0,0,25,27,1,0,0,0,26,24,1,0,0,0,27,
+		28,5,0,0,1,28,1,1,0,0,0,29,30,5,1,0,0,30,31,3,10,5,0,31,35,5,2,0,0,32,
+		34,3,2,1,0,33,32,1,0,0,0,34,37,1,0,0,0,35,33,1,0,0,0,35,36,1,0,0,0,36,
+		38,1,0,0,0,37,35,1,0,0,0,38,39,5,3,0,0,39,55,1,0,0,0,40,41,5,4,0,0,41,
+		42,5,38,0,0,42,46,5,2,0,0,43,45,3,4,2,0,44,43,1,0,0,0,45,48,1,0,0,0,46,
+		44,1,0,0,0,46,47,1,0,0,0,47,49,1,0,0,0,48,46,1,0,0,0,49,55,5,3,0,0,50,
+		52,5,5,0,0,51,50,1,0,0,0,51,52,1,0,0,0,52,53,1,0,0,0,53,55,3,4,2,0,54,
+		29,1,0,0,0,54,40,1,0,0,0,54,51,1,0,0,0,55,3,1,0,0,0,56,58,3,6,3,0,57,56,
+		1,0,0,0,57,58,1,0,0,0,58,59,1,0,0,0,59,60,3,10,5,0,60,61,5,38,0,0,61,70,
+		5,6,0,0,62,67,3,8,4,0,63,64,5,7,0,0,64,66,3,8,4,0,65,63,1,0,0,0,66,69,
+		1,0,0,0,67,65,1,0,0,0,67,68,1,0,0,0,68,71,1,0,0,0,69,67,1,0,0,0,70,62,
+		1,0,0,0,70,71,1,0,0,0,71,72,1,0,0,0,72,75,5,8,0,0,73,76,3,12,6,0,74,76,
+		5,9,0,0,75,73,1,0,0,0,75,74,1,0,0,0,76,5,1,0,0,0,77,78,5,10,0,0,78,80,
+		5,40,0,0,79,81,5,40,0,0,80,79,1,0,0,0,80,81,1,0,0,0,81,82,1,0,0,0,82,83,
+		7,0,0,0,83,84,5,40,0,0,84,7,1,0,0,0,85,86,3,10,5,0,86,87,5,38,0,0,87,9,
+		1,0,0,0,88,93,5,38,0,0,89,90,5,14,0,0,90,92,5,38,0,0,91,89,1,0,0,0,92,
+		95,1,0,0,0,93,91,1,0,0,0,93,94,1,0,0,0,94,11,1,0,0,0,95,93,1,0,0,0,96,
+		100,5,2,0,0,97,99,3,14,7,0,98,97,1,0,0,0,99,102,1,0,0,0,100,98,1,0,0,0,
+		100,101,1,0,0,0,101,103,1,0,0,0,102,100,1,0,0,0,103,104,5,3,0,0,104,13,
+		1,0,0,0,105,106,3,10,5,0,106,107,5,38,0,0,107,108,5,15,0,0,108,109,3,16,
+		8,0,109,110,5,9,0,0,110,146,1,0,0,0,111,116,5,38,0,0,112,113,5,16,0,0,
+		113,114,3,16,8,0,114,115,5,17,0,0,115,117,1,0,0,0,116,112,1,0,0,0,116,
+		117,1,0,0,0,117,118,1,0,0,0,118,119,5,15,0,0,119,120,3,16,8,0,120,121,
+		5,9,0,0,121,146,1,0,0,0,122,124,5,18,0,0,123,125,3,16,8,0,124,123,1,0,
+		0,0,124,125,1,0,0,0,125,126,1,0,0,0,126,146,5,9,0,0,127,128,5,19,0,0,128,
+		129,5,6,0,0,129,130,3,16,8,0,130,131,5,8,0,0,131,134,3,12,6,0,132,133,
+		5,20,0,0,133,135,3,12,6,0,134,132,1,0,0,0,134,135,1,0,0,0,135,146,1,0,
+		0,0,136,137,5,21,0,0,137,138,5,6,0,0,138,139,3,16,8,0,139,140,5,8,0,0,
+		140,141,3,12,6,0,141,146,1,0,0,0,142,143,3,16,8,0,143,144,5,9,0,0,144,
+		146,1,0,0,0,145,105,1,0,0,0,145,111,1,0,0,0,145,122,1,0,0,0,145,127,1,
+		0,0,0,145,136,1,0,0,0,145,142,1,0,0,0,146,15,1,0,0,0,147,148,6,8,-1,0,
+		148,149,5,6,0,0,149,150,3,16,8,0,150,151,5,8,0,0,151,174,1,0,0,0,152,153,
+		5,22,0,0,153,154,3,10,5,0,154,155,5,6,0,0,155,159,5,8,0,0,156,157,5,14,
+		0,0,157,158,5,38,0,0,158,160,3,18,9,0,159,156,1,0,0,0,159,160,1,0,0,0,
+		160,174,1,0,0,0,161,162,3,10,5,0,162,163,3,18,9,0,163,174,1,0,0,0,164,
+		165,5,38,0,0,165,166,5,16,0,0,166,167,3,16,8,0,167,168,5,17,0,0,168,174,
+		1,0,0,0,169,174,5,38,0,0,170,174,7,1,0,0,171,172,7,2,0,0,172,174,3,16,
+		8,5,173,147,1,0,0,0,173,152,1,0,0,0,173,161,1,0,0,0,173,164,1,0,0,0,173,
+		169,1,0,0,0,173,170,1,0,0,0,173,171,1,0,0,0,174,189,1,0,0,0,175,176,10,
+		4,0,0,176,177,7,3,0,0,177,188,3,16,8,5,178,179,10,3,0,0,179,180,7,4,0,
+		0,180,188,3,16,8,4,181,182,10,2,0,0,182,183,7,5,0,0,183,188,3,16,8,3,184,
+		185,10,1,0,0,185,186,7,6,0,0,186,188,3,16,8,2,187,175,1,0,0,0,187,178,
+		1,0,0,0,187,181,1,0,0,0,187,184,1,0,0,0,188,191,1,0,0,0,189,187,1,0,0,
+		0,189,190,1,0,0,0,190,17,1,0,0,0,191,189,1,0,0,0,192,201,5,6,0,0,193,198,
+		3,16,8,0,194,195,5,7,0,0,195,197,3,16,8,0,196,194,1,0,0,0,197,200,1,0,
+		0,0,198,196,1,0,0,0,198,199,1,0,0,0,199,202,1,0,0,0,200,198,1,0,0,0,201,
+		193,1,0,0,0,201,202,1,0,0,0,202,203,1,0,0,0,203,204,5,8,0,0,204,19,1,0,
+		0,0,23,22,24,35,46,51,54,57,67,70,75,80,93,100,116,124,134,145,159,173,
+		187,189,198,201
 	};
 
 	public static readonly ATN _ATN =

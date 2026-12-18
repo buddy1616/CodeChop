@@ -11,7 +11,7 @@ mkdir "$work/path"
 for tool in cc as ld; do ln -s "$(command -v "$tool")" "$work/path/$tool"; done
 cd "$work"
 unset CODE_LLVM_BIN
-echo 'class Program { void Main() { Console.WriteLine("Native CODE"); } }' > Demo.code
+echo 'class Program { void main() { Terminal.sendLine("Native CODE"); } }' > Demo.code
 PATH="$work/path" tools/codec Demo.code
 test "$(./Demo)" = 'Native CODE'
 readelf -d Demo | grep NEEDED

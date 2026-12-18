@@ -1,0 +1,7 @@
+namespace System {
+    extern "kernel32.dll" win64 "GetCurrentProcessId" int processId();
+}
+
+if (System.processId() != 0) {
+    Terminal.sendLine("Windows DLL call succeeded");
+}

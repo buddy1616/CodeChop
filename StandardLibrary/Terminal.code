@@ -1,0 +1,63 @@
+namespace Terminal {
+    namespace Native {
+        extern "msvcrt.dll" "libc.so.6" cdecl "putchar" int putByte(int value);
+        extern "msvcrt.dll" "libc.so.6" cdecl "getchar" int getByte();
+        extern "msvcrt.dll" "libc.so.6" cdecl "fflush" int flush(ptr stream);
+        extern "msvcrt.dll" "libc.so.6" cdecl "realloc" ptr resize(ptr buffer, long size);
+        extern "msvcrt.dll" "libc.so.6" cdecl "free" void release(ptr buffer);
+        extern "msvcrt.dll" "libc.so.6" cdecl "abort" void abort();
+    }
+
+    void send(string text) {
+        long i = 0;
+        while (text[i] != 0) {
+            Native.putByte(text[i]);
+            i = i + 1;
+        }
+        Native.flush(null);
+    }
+
+    void sendLine(string text) {
+        send(text);
+        send("\n");
+    }
+
+    int receive() {
+        Native.flush(null);
+        return Native.getByte();
+    }
+
+    string receiveLine() {
+        Native.flush(null);
+        long capacity = 128;
+        long size = 0;
+        ptr data = Native.resize(null, capacity);
+        if (data == null) { Native.abort(); }
+        int next = Native.getByte();
+        while (next >= 0) {
+            if (next == 10) {
+                if (size > 0) {
+                    if (data[size - 1] == 13) { size = size - 1; }
+                }
+                next = -1;
+            } else {
+                if (size + 1 == capacity) {
+                    if (capacity >= 4611686018427387904L) { Native.abort(); }
+                    capacity = capacity * 2;
+                    ptr larger = Native.resize(data, capacity);
+                    if (larger == null) { Native.abort(); }
+                    data = larger;
+                }
+                // A CODE string cannot contain an embedded zero.
+                if (next == 0) { next = 63; }
+                data[size] = next;
+                size = size + 1;
+                next = Native.getByte();
+            }
+        }
+        data[size] = 0;
+        string line = string(data);
+        Native.release(data);
+        return line;
+    }
+}

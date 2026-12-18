@@ -1,0 +1,3 @@
+Terminal.send("Name? ");
+let name = Terminal.receiveLine();
+Terminal.sendLine("Hello, " + name + "!");

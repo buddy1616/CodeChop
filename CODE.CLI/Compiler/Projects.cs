@@ -3,13 +3,28 @@ using System.Text.Json.Serialization;
 
 namespace CODE.Compiler;
 
+public record BuildOptions(bool EmitIr = false, bool NoStdlib = false, string? Stdlib = null)
+{
+    public IEnumerable<string> LibraryFiles()
+    {
+        if (NoStdlib) return [];
+        var path = Stdlib ?? Path.Combine(AppContext.BaseDirectory, "StandardLibrary");
+        if (!Directory.Exists(path))
+        {
+            if (Stdlib == null) return [];
+            throw new DirectoryNotFoundException($"Missing standard library: {path}");
+        }
+        return Directory.EnumerateFiles(Path.GetFullPath(path), "*.code", SearchOption.AllDirectories).Order();
+    }
+}
+
 public record Solution(string[] Projects, string StartupProject);
 public record Project(string OutputName, string EntryPoint = "Standard", string? Target = null,
     string[]? Exclude = null, string[]? AdditionalSources = null, bool Optimize = false,
     string OutputType = "Exe")
 {
-    public const string Hello = "Console.WriteLine(\"Hello, World!\");";
-    public const string Template = "class Program {\n    void Main() {\n        " + Hello + "\n    }\n}\n";
+    public const string Hello = "Terminal.sendLine(\"Hello, World!\");";
+    public const string Template = "class Program {\n    void main() {\n        " + Hello + "\n    }\n}\n";
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
@@ -48,7 +63,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
             .Where(p => !excluded.Contains(p)).Distinct().Order();
     }
 
-    public static async Task<string> Build(string file, string action = "build")
+    public static async Task<string> Build(string file, string action = "build", BuildOptions? options = null)
     {
         file = Path.GetFullPath(file);
         var dir = Path.GetDirectoryName(file)!;
@@ -60,7 +75,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
             foreach (var item in solution.Projects)
             {
                 if (!item.EndsWith(".codeproj")) throw new InvalidDataException(item);
-                var result = await Build(Path.GetFullPath(item, dir), action);
+                var result = await Build(Path.GetFullPath(item, dir), action, options);
                 if (item == solution.StartupProject) startup = result;
             }
             return startup;
@@ -80,10 +95,10 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         var output = Path.Combine(dir, "bin", win ? "win-x64" : "linux-x64", p.OutputName + (win ? ".exe" : ""));
         if (action is "clean" or "rebuild" && File.Exists(output)) File.Delete(output);
         if (action == "clean") return output;
-        return await Compile(p.Sources(dir), output, win, p.Optimize, p.EntryPoint, file);
+        return await Compile(p.Sources(dir), output, win, p.Optimize, p.EntryPoint, file, options ?? new());
     }
 
-    public static Task<string> BuildSources(IReadOnlyList<string> files, string? destination = null)
+    public static Task<string> BuildSources(IReadOnlyList<string> files, string? destination = null, BuildOptions? options = null)
     {
         if (files.Count == 0) throw new ArgumentException("Specify at least one .code file.");
         bool win = OperatingSystem.IsWindows();
@@ -99,15 +114,18 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
             if (win ? !header.AsSpan().StartsWith("MZ"u8) : !header.AsSpan().SequenceEqual("\u007fELF"u8))
                 throw new IOException($"Refusing to overwrite {output}. Choose another output with -o.");
         }
-        return Compile(files, output, win, false, null, first);
+        return Compile(files, output, win, false, null, first, options ?? new());
     }
 
     static async Task<string> Compile(IEnumerable<string> files, string output, bool win, bool optimize,
-        string? mode, string context)
+        string? mode, string context, BuildOptions options)
     {
-        var c = new Compilation(files.Select(f => (f, File.ReadAllText(f))), mode, context);
+        var app = files.ToArray();
+        var library = options.LibraryFiles().Except(app);
+        static (string, string) ReadSource(string path) => (path, File.ReadAllText(path));
+        var c = new Compilation(app.Select(ReadSource), mode, context, library.Select(ReadSource));
         if (c.Errors.Count > 0) throw new InvalidDataException(string.Join(Environment.NewLine, c.Errors));
-        await Native.Build(c, output, win, optimize);
+        await Native.Build(c, output, win, optimize, options.EmitIr);
         return output;
     }
 }

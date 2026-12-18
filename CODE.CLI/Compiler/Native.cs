@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Text;
-using CODE.StandardLibrary;
 
 namespace CODE.Compiler;
 
@@ -37,41 +35,6 @@ public static class Processes
 
 static class Native
 {
-    // All user methods take one pointer. Null represents an omitted argument.
-    // Empty objects have no observable identity or state in this subset.
-    static string Emit(Compilation compilation, bool windows)
-    {
-        var module = new StringBuilder(ConsoleApi.Runtime).AppendLine();
-        var functions = new StringBuilder();
-        var names = compilation.Bodies.Keys.Select((key, i) => (key, i))
-            .ToDictionary(pair => pair.key, pair => "fn" + pair.i);
-        names.Add(ConsoleApi.WriteLine, "writeLine");
-        int id = 0;
-        foreach (var (key, calls) in compilation.Bodies)
-        {
-            functions.AppendLine($"define internal void @{names[key]}(ptr %arg) {{");
-            foreach (var call in calls)
-            {
-                string value = call.ForwardParameter ? "%arg" : "null";
-                if (call.Literal is { } text)
-                {
-                    var bytes = Encoding.UTF8.GetBytes(text + "\0");
-                    value = "@str" + id++;
-                    var data = string.Concat(bytes.Select(b => $"\\{b:X2}"));
-                    module.AppendLine($"{value} = private constant [{bytes.Length} x i8] c\"{data}\"");
-                }
-                functions.AppendLine($"  call void @{names[call.Target]}(ptr {value})");
-            }
-            functions.AppendLine("  ret void\n}");
-        }
-        module.Append(functions);
-        if (windows) module.AppendLine("declare void @exit(i32)");
-        module.AppendLine("define i32 @main() {");
-        module.AppendLine($"  call void @{names[".#entry"]}(ptr null)");
-        if (windows) module.AppendLine("  call void @exit(i32 0)");
-        return module.AppendLine("  ret i32 0\n}").ToString();
-    }
-
     static string FindLlvmTool(params string[] names)
     {
         var paths = new List<string>();
@@ -100,7 +63,7 @@ static class Native
             "Install LLVM with Clang and LLD, then set CODE_LLVM_BIN to its bin directory or add it to PATH.");
     }
 
-    public static async Task Build(Compilation c, string output, bool windows, bool optimize)
+    public static async Task Build(Compilation c, string output, bool windows, bool optimize, bool emitIr)
     {
         var compiler = FindLlvmTool("llc", "clang");
         var linker = windows ? FindLlvmTool("lld-link") : "cc";
@@ -112,27 +75,36 @@ static class Native
         }
         try
         {
-            File.WriteAllText(Path.Combine(dir, "app.ll"), Emit(c, windows));
-            string triple = windows ? "x86_64-pc-windows-msvc" : "x86_64-pc-linux-gnu";
+            var target = windows ? NativeTarget.WindowsX64 : NativeTarget.LinuxX64;
+            var backend = new LLVM(target);
+            var ir = backend.Emit(c);
+            File.WriteAllText(Path.Combine(dir, "app.ll"), ir);
+            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+            if (emitIr) File.WriteAllText(output + ".ll", ir);
             var level = optimize ? "-O2" : "-O0";
             if (Path.GetFileNameWithoutExtension(compiler) == "clang")
             {
                 // The Windows LLVM installer can ship Clang without the standalone llc driver.
-                await Tool(compiler, "--target=" + triple, "-x", "ir", "-c", level, "app.ll", "-o", "app.o");
+                await Tool(compiler, "--target=" + target.Triple, "-x", "ir", "-c", level, "app.ll", "-o", "app.o");
             }
             else
             {
-                await Tool(compiler, "-mtriple=" + triple, "-filetype=obj", "-relocation-model=pic",
+                await Tool(compiler, "-mtriple=" + target.Triple, "-filetype=obj", "-relocation-model=pic",
                     level, "app.ll", "-o", "app.o");
             }
-            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
             if (windows)
             {
-                File.WriteAllText(Path.Combine(dir, "crt.def"), "LIBRARY msvcrt.dll\nEXPORTS\nputs\nexit\n");
-                await Tool(linker, "/lib", "/machine:x64", "/def:crt.def", "/out:crt.lib");
-                await Tool(linker, "/entry:main", "/subsystem:console", "/out:app.exe", "app.o", "crt.lib");
+                var args = new List<string> { "/entry:main", "/subsystem:console", "/out:app.exe", "app.o" };
+                foreach (var group in backend.Libraries)
+                {
+                    string prefix = "import" + args.Count;
+                    File.WriteAllLines(Path.Combine(dir, prefix + ".def"), ["LIBRARY " + group.Key, "EXPORTS", .. group]);
+                    await Tool(linker, "/lib", "/machine:x64", "/def:" + prefix + ".def", "/out:" + prefix + ".lib");
+                    args.Add(prefix + ".lib");
+                }
+                await Tool(linker, args.ToArray());
             }
-            else await Tool(linker, "app.o", "-o", "app.exe");
+            else await Tool(linker, ["app.o", "-o", "app.exe", .. backend.Libraries.Select(g => "-l:" + g.Key)]);
             File.Copy(Path.Combine(dir, "app.exe"), output, true);
         }
         finally { Directory.Delete(dir, true); }
