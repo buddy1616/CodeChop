@@ -9,7 +9,6 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
     string OutputType = "Exe")
 {
     public const string Hello = "Console.WriteLine(\"Hello, World!\");";
-    public const string Bootstrap = "new Program().Main();";
     public const string Template = "class Program {\n    void Main() {\n        " + Hello + "\n    }\n}\n";
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {

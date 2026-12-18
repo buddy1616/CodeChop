@@ -7,7 +7,7 @@
     <AssemblyName>codec</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../CODE.Compiler/CODE.Compiler.csproj" />
+    <PackageReference Include="Antlr4.Runtime.Standard" Version="4.13.1" />
   </ItemGroup>
   <Import Project="../build/BundleLLVM.targets" />
 </Project>

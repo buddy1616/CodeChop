@@ -2,7 +2,6 @@ bin/
 obj/
 .vs/
 *.user
-.avalonia-build-tasks/
-CODE.Compiler/Generated/*.interp
-CODE.Compiler/Generated/*.tokens
+CODE.CLI/Compiler/Generated/*.interp
+CODE.CLI/Compiler/Generated/*.tokens
 /artifacts/
