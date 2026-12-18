@@ -28,6 +28,7 @@ public sealed partial class Compilation
     readonly HashSet<string> spaces = ["main", "struct"];
     readonly Dictionary<string, ClassDef> classes = [];
     readonly List<(string File, DeclContext Node, string Scope, ClassDef? Owner, bool Library)> signatures = [];
+    readonly Dictionary<Function, ChainContext[]> chains = [];
     readonly Dictionary<ClassDef, FieldContext[]> initializers = [];
     readonly Dictionary<Function, StatementContext[]> definitions = [];
     readonly Dictionary<(bool IsClass, string Name), string> globals = [];
@@ -100,6 +101,8 @@ public sealed partial class Compilation
             DeclareMembers(signature.Node, signature.Scope, signature.Owner, signature.Library);
         }
         if (Errors.Count != 0) return;
+        BuildHierarchies();
+        if (Errors.Count > 0) return;
         foreach (var (cls, fields) in initializers)
         {
             try { new Binder(this, cls.Initialize).Initialize(cls, fields); }
@@ -110,16 +113,19 @@ public sealed partial class Compilation
         mode ??= top.Length > 0 ? "Freeball" : "Standard";
         if (mode == "Standard")
         {
-            if (!functions.TryGetValue("main.Program.main", out var main) || main.Owner == null ||
-                main.Result != Kind.Void || main.Parameters.Length != 0 || library.Contains(main))
+            var program = classes.GetValueOrDefault("main.Program");
+            var mains = program?.Root.Methods("main").Where(m => m.Method.Parameters.Length == 0 &&
+                m.Method.Result == Kind.Void && !library.Contains(m.Method)).ToArray();
+            if (program == null || mains?.Length != 1)
                 Errors.Add(new(start, "Expected class Program with void main()"));
             else
             {
                 try
                 {
-                    var receiver = new Binder(this, Entry).ConstructObject(start, main.Owner, []);
-                    Entry.Calls.Add(main);
-                    Entry.Body.Add(new Evaluate(new Invoke(main, [], receiver)));
+                    var receiver = new Binder(this, Entry).ConstructObject(start, program, []);
+                    var main = mains[0];
+                    Entry.VirtualCalls.Add(main.Method);
+                    Entry.Body.Add(new Evaluate(new Invoke(main.Method, [], new Adjust(receiver, main.Path), true)));
                 }
                 catch (BindingError e) { Errors.Add(e.Diagnostic); }
             }
@@ -134,17 +140,33 @@ public sealed partial class Compilation
         }
     }
 
+    // Close the call graph over both reachable allocation sites and virtual
+    // slots. An implementation can itself discover new classes and calls.
+    public HashSet<Function> UsedSlots { get; } = [];
     public IEnumerable<Function> Reachable()
     {
         var seen = new HashSet<Function>();
+        var paths = new List<View>();
+        var allocated = new HashSet<ClassDef>();
         var pending = new Stack<Function>();
         pending.Push(Entry);
+        UsedSlots.Clear();
         while (pending.TryPop(out var fn))
         {
             if (!seen.Add(fn)) continue;
-            yield return fn;
             foreach (var child in fn.Calls) pending.Push(child);
+            foreach (var cls in fn.Allocations.Where(allocated.Add))
+                foreach (var path in cls.Root.Tree())
+                {
+                    paths.Add(path);
+                    foreach (var (slot, impl) in path.Dispatch)
+                        if (UsedSlots.Contains(slot)) pending.Push(impl.Method);
+                }
+            foreach (var slot in fn.VirtualCalls.Where(UsedSlots.Add))
+                foreach (var path in paths)
+                    if (path.Dispatch.TryGetValue(slot, out var impl)) pending.Push(impl.Method);
         }
+        return seen;
     }
 
     static string Join(string scope, string name) => scope.Length == 0 ? name : scope + "." + name;
@@ -206,36 +228,49 @@ public sealed partial class Compilation
         Parameter[] Parameters(ParamContext[] parameters)
         {
             var args = parameters.Select(p => new Parameter(p.ID().GetText(), TypeOf(p.path()))).ToArray();
-            if (args.Any(p => p.Type == Kind.Void || p.Name == "this") || args.DistinctBy(p => p.Name).Count() != args.Length)
+            if (args.Any(p => p.Type == Kind.Void || p.Name is "this" or "base") || args.DistinctBy(p => p.Name).Count() != args.Length)
                 Error(d, "Invalid or duplicate parameter");
             return args;
         }
 
         if (owner != null)
         {
+            foreach (var parent in d.superclass())
+            {
+                var alias = parent.ID()?.GetText();
+                try
+                {
+                    var cls = ResolveClass(Parent(scope), parent.path().GetText(), At(parent));
+                    if (alias is "base" or "this" || alias != null && owner.Bases.Any(b => b.Alias == alias))
+                        Error(parent, "Invalid or duplicate superclass alias");
+                    owner.Bases.Add(new(cls, alias, owner.Bases.Count));
+                }
+                catch (BindingError e) { Errors.Add(e.Diagnostic); }
+            }
             foreach (var field in d.field())
             {
                 string name = field.ID().GetText();
                 var type = TypeOf(field.path());
-                if (type == Kind.Void || name == "this" || owner.Fields.Any(f => f.Name == name))
+                if (type == Kind.Void || name is "this" or "base" || owner.Bases.Any(b => b.Alias == name) || owner.Fields.Any(f => f.Name == name))
                     Error(field, $"Invalid or duplicate field {name}");
                 owner.Fields.Add(new(owner, owner.Fields.Count, name, type));
             }
             initializers.Add(owner, d.field());
-            void Constructor(Location at, Parameter[] args, StatementContext[] body)
+            void Constructor(Location at, Parameter[] args, StatementContext[] body, ChainContext[] chain)
             {
                 if (owner.Constructors.Any(other => other.Parameters.Select(p => p.Type).SequenceEqual(args.Select(p => p.Type))))
                     Errors.Add(new(at, $"Duplicate constructor for {scope}"));
                 var fn = new Function(scope + ".#ctor" + owner.Constructors.Count, at, Kind.Void, args, null, owner);
                 owner.Constructors.Add(fn);
+                chains.Add(fn, chain);
                 definitions.Add(fn, body);
             }
             foreach (var ctor in d.constructor())
             {
                 if (ctor.ID().GetText() != d.ID().GetText()) Error(ctor, "Constructor name must match class");
-                Constructor(At(ctor), Parameters(ctor.param()), ctor.block().statement());
+                Constructor(At(ctor), Parameters(ctor.param()), ctor.block().statement(), ctor.chain());
             }
-            if (owner.Constructors.Count == 0) Constructor(At(d), [], []);
+            if (owner.Constructors.Count == 0) Constructor(At(d), [], [], []);
         }
 
         foreach (var f in d.function())
@@ -254,12 +289,22 @@ public sealed partial class Compilation
                     Error(f, "Invalid external declaration or native name");
                 import = new(names[0], names.Length == 3 ? names[1] : names[0], ext.convention.Text, names[^1]);
             }
-            else if (f.block() == null) Error(f, "Expected a function body");
-            var fn = new Function(name, At(f), result, parameters, import, owner);
-            if (classes.ContainsKey(name) || spaces.Contains(name) || !functions.TryAdd(name, fn))
-                Error(f, $"Duplicate symbol {name}");
-            if (owner != null && (owner.Fields.Any(field => field.Name == id) || !owner.Methods.TryAdd(id, fn))) Error(f, $"Duplicate member {name}");
-            if (owner == null) Index(f, name, false, d.Start.Text == "global" || scope == "struct");
+            else if (f.block() == null && owner == null) Error(f, "Expected a function body");
+            var fn = new Function(name, At(f), result, parameters, import, owner)
+            { Contract = f.block() == null && import == null };
+            if (owner != null)
+            {
+                if (owner.Fields.Any(field => field.Name == id) || owner.Methods.Any(m => m.Signature == fn.Signature))
+                    Error(f, $"Duplicate member {fn.Signature}");
+                fn.Slot = owner.Methods.Count + 1;
+                owner.Methods.Add(fn);
+            }
+            else
+            {
+                if (classes.ContainsKey(name) || spaces.Contains(name) || !functions.TryAdd(name, fn))
+                    Error(f, $"Duplicate symbol {name}");
+                Index(f, name, false, d.Start.Text == "global" || scope == "struct");
+            }
             if (lib) library.Add(fn);
             if (f.block() != null) definitions.Add(fn, f.block().statement());
         }

@@ -8,8 +8,8 @@ public readonly record struct CodeType(Kind Tag, ClassDef? Class = null)
     public override string ToString() => Class?.Name ?? Tag.ToString();
 }
 
-// A field index is local to its declaring layout. Future base subobjects can
-// have separate layout paths without flattening or merging ancestor fields.
+// A field index is local to its declaring layout. Each base occurrence
+// has its own layout path, including repeated ancestors.
 public sealed class ClassDef
 {
     public ClassDef(string name, Location at)
@@ -22,7 +22,10 @@ public sealed class ClassDef
     public CodeType Type => new(Kind.Object, this);
     public List<Field> Fields { get; } = [];
     public List<Function> Constructors { get; } = [];
-    public Dictionary<string, Function> Methods { get; } = [];
+    public List<Function> Methods { get; } = [];
+    public List<Super> Bases { get; } = [];
+    public View Root { get; set; } = null!;
+    public List<string> Missing { get; } = [];
     public Function Initialize { get; }
 }
 public record Field(ClassDef Owner, int Index, string Name, CodeType Type);
@@ -37,6 +40,12 @@ public sealed class Function(string name, Location at, CodeType result, Paramete
     public Parameter[] Parameters { get; } = parameters;
     public Import? Import { get; } = import;
     public ClassDef? Owner { get; } = owner;
+    public bool Contract { get; init; }
+    public int Slot { get; set; }
+    public string MethodName => Name[(Name.LastIndexOf('.') + 1)..];
+    public string Signature => MethodName + "(" + string.Join(",", Parameters.Select(p => p.Type.ToString())) + ")";
+    public HashSet<ClassDef> Allocations { get; } = [];
+    public HashSet<Function> VirtualCalls { get; } = [];
     public List<Slot> Slots { get; } = [];
     public List<Step> Body { get; } = [];
     public HashSet<Function> Calls { get; } = [];
@@ -49,7 +58,8 @@ public record Load(Slot Slot) : Place(Slot.Type);
 public record Member(Value Receiver, Field Field) : Place(Field.Type);
 public record ConvertValue(Kind Kind, Value Source) : Value(Kind);
 public record Operation(Kind Kind, string Op, Value Left, Value Right) : Value(Kind);
-public record Invoke(Function Target, Value[] Arguments, Value? Receiver = null) : Value(Target.Result);
+public record Invoke(Function Target, Value[] Arguments, Value? Receiver = null, bool Virtual = false) : Value(Target.Result);
+public record Adjust(Value Source, View Path, bool Qualified = false) : Value(Path.Class.Type);
 public record Construct(ClassDef Class, Function Constructor, Value[] Arguments) : Value(Class.Type);
 public record ByteAt(Value Buffer, Value Index) : Place(Kind.Int);
 public record Previous(CodeType Kind) : Value(Kind);

@@ -1,0 +1,18 @@
+class Talker {
+    string name;
+    Talker(string name) { this.name = name; }
+    string describe() { return name; }
+}
+
+class Walker {
+    string describe() { return "walking"; }
+}
+
+class Person : Talker as talker, Walker as walker {
+    Person(string name) : Talker(name), Walker() {}
+    string describe() { return talker.describe() + " is " + walker.describe(); }
+}
+
+let person = new Person("Ada");
+Walker walker = person;
+Terminal.sendLine(walker.describe());

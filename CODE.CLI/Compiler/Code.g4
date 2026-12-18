@@ -1,10 +1,12 @@
 grammar Code;
 unit: (decl | statement)* EOF;
 decl: 'namespace' path '{' decl* '}'
-    | 'class' ID '{' (field | constructor | function)* '}'
+    | 'class' ID (':' superclass (',' superclass)*)? '{' (field | constructor | function)* '}'
     | 'global'? function;
 field: path ID ('=' expr)? ';';
-constructor: ID '(' (param (',' param)*)? ')' block;
+superclass: path ('as' ID)?;
+chain: path arguments;
+constructor: ID '(' (param (',' param)*)? ')' (':' chain (',' chain)*)? block;
 function: external? path ID '(' (param (',' param)*)? ')' (block | ';');
 external: 'extern' STRING STRING? convention=('cdecl'|'stdcall'|'win64') STRING;
 param: path ID;

@@ -1,4 +1,4 @@
-# CODE language specification · Phase 3
+# CODE language specification · Phase 4
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -23,7 +23,7 @@ double area = Geometry.Area.rectangle(2, 3);
 if (area == 6) { Terminal.sendLine("Six"); }
 ```
 
-The compiler parses application and library files with ANTLR. It indexes all declarations before binding bodies. Lookup searches the enclosing class and namespace chain first, then the root, explicit globals and unique qualified suffixes. For example, `Area.rectangle` or `rectangle` works when unambiguous. Use a full path to resolve an ambiguity. Instance methods need a receiver except within their own class. Duplicate symbols, conflicting global names and ambiguous references are errors. Only constructors support multiple signatures.
+The compiler parses application and library files with ANTLR. It indexes all declarations before binding bodies. Lookup searches the enclosing class and namespace chain first, then the root, explicit globals and unique qualified suffixes. For example, `Area.rectangle` or `rectangle` works when unambiguous. Use a full path to resolve an ambiguity. Instance methods need a receiver except within their own class. Duplicate symbols, conflicting global names and ambiguous references are errors. Constructors and instance methods support multiple signatures.
 
 All bodies undergo semantic checks, including unused ones. A graph walk from the entry point selects the functions, literals and external declarations to emit, handling cycles. Both sides of a conditional count as reachable. The compiler does not fetch dependencies.
 
@@ -60,15 +60,43 @@ if (first.value == 11 && other.value == 1) { Terminal.sendLine("Independent"); }
 
 Each `new` produces a distinct heap allocation, including for empty classes. The compiler indexes class names before resolving field, parameter and return types. Class identity follows the resolved declaration, including its namespace. Fields require explicit non-void types and may contain class references, including references to their own class. A local or parameter shadows a same-named field. Use `this.field` to select the field. The current instance is read-only as a binding. Its fields are writable.
 
-Constructors use the unqualified class name without a return type. A class with no declared constructor gets a parameterless constructor. An exact parameter match wins, otherwise exactly one compatible signature must exist. Arguments evaluate left to right before allocation. Fields start as zero, false, empty string or null as appropriate. Explicit initializers run in declaration order in the instance scope, then the constructor body runs. Standard mode uses the same constructor lookup and requires a parameterless Program constructor.
+Constructors use the unqualified class name without a return type. A class with no declared constructor gets a parameterless constructor. Constructors follow the overload rules below. Arguments evaluate left to right before allocation. Fields start as zero, false, empty string or null as appropriate. Explicit initializers run in declaration order in the instance scope, then the constructor body runs. Standard mode uses the same constructor lookup and requires a parameterless Program constructor.
 
-Class locals, arguments, results and fields carry strong references. Assignment shares an instance. Rebinding a parameter changes the local binding, while mutation through it affects the caller's instance. Equality compares identity. Assignment and comparison require the same class or a null literal. Untyped `let p = null;` still infers ptr. Use `Counter p = null;` for a nullable Counter. Null member access terminates via abort.
+Class locals, arguments, results and fields carry strong references. Assignment shares an instance. Rebinding a parameter changes the local binding, while mutation through it affects the caller's instance. Equality compares identity. References to different branches compare equal when they belong to the same complete allocation. Assignment accepts the same class, a unique superclass conversion or null. Untyped `let p = null;` still infers ptr. Use `Counter p = null;` for a nullable Counter. Null member access terminates via abort.
 
-### Native layout and dispatch
+### Inheritance and contracts
 
-The LLVM backend represents a class payload as a named, unpacked struct in field order. LLVM computes the padded allocation size via a one-element struct stride and field offsets via typed getelementptr. On both x64 targets bool and char take one byte in storage, int and float four, and long, double and references eight, with natural alignment. Empty payloads occupy one byte. A private eight-byte count precedes the payload. These layouts are internal, not an external ABI.
+```code
+class Named { string label(); }
+class Counter {
+    int value;
+    Counter(int start) { value = start; }
+    string label() { return "counter"; }
+}
+class Meter : Named as named, Counter as counter {
+    Meter(int start) : Counter(start), Named() {}
+    string label() { return counter.label() + "!"; }
+}
+let meter = new Meter(3);
+Named item = meter;
+Terminal.sendLine(item.label()); // counter!
+```
 
-Each reachable method implementation is emitted once, with the receiver pointer as its first parameter. Lookup and calls are statically resolved. Each class owns its own method table and local field indices. A future base subobject can have its own layout and access path. Inheritance, virtual dispatch and aliases are not implemented.
+Superclass names can be qualified and declared in other files. Cycles are errors. Each inheritance path has independent fields, including repeated ancestors in a diamond. A local field hides inherited fields of the same name. Competing inherited fields or methods can coexist until a use requires a unique choice. A direct superclass alias selects a branch, as in `meter.counter.value`. Aliases can be chained. An implicit conversion in a local, field, argument or return requires exactly one path to the destination class. Select an alias first to resolve multiple paths. Null remains null through conversion.
+
+A method signature consists of its name and ordered parameter types. A matching subclass declaration overrides every inherited match and must preserve the return type. Other signatures remain overloads. Lookup uses static argument types. Exact matches rank first, numeric widening ranks by steps in the numeric type order, and all superclass conversions have equal rank. A candidate wins when it is at least as good for every argument and better for at least one compared with each alternative. Ties are errors regardless of superclass order.
+
+Ordinary instance calls dispatch to the most derived override along the selected path. An alias call such as `meter.counter.label()` calls that implementation directly. Storing the alias in a variable restores ordinary dispatch. Inside an instance, `base.label()` calls a unique inherited implementation directly and `base.value` accesses a unique inherited field. Competing paths require aliases.
+
+A bodyless instance declaration such as `string label();` is a contract. An override can implement several contracts. A unique compatible inherited implementation can also satisfy a contract from a sibling branch. A class with outstanding contracts can be used as a reference type. Constructing it is an error. A contract alone has no implementation for a direct call.
+
+### Construction and native dispatch
+
+List direct superclass calls after the constructor parameter list as in `Meter` above. Each omitted call requires a parameterless constructor. The compiler initializes all fields to safe defaults and installs dispatch tables before running user code. Direct branches run once each in inheritance declaration order, recursively, regardless of initializer list order. Each branch evaluates its own arguments before its constructor. The class then runs its field initializers and constructor body. Virtual calls during construction can observe default values in later branches or subclass fields.
+
+LLVM lays out one allocation with an eight-byte reference count followed by the complete object. Each branch contains a root pointer, a dispatch table pointer, an unpacked payload in field order and inline direct superclass branches. LLVM computes sizes and aligned offsets with typed getelementptr. Empty payloads use one byte. Aliases add no storage. These layouts are private to the compiler.
+
+Each reachable implementation is emitted once. Per-path table entries supply a function and receiver offset from the root. Reachability includes virtual targets for classes allocated by reachable code. Every branch retains and releases the same root. At zero references the concrete destructor releases fields in reverse declaration order, then visits branches in reverse construction order and frees the allocation once.
 
 ## Types and execution
 

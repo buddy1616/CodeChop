@@ -25,7 +25,11 @@ sealed partial class LLVM(NativeTarget target)
         _ => throw new ArgumentException()
     };
 
-    static string Name(Function f) => f.Import?.Export ?? ("code." + f.Name.Replace("#", "$"));
+    static string Name(Function f)
+    {
+        string suffix = f.Owner?.Methods.Any(m => m.Name == f.Name && m.Slot < f.Slot) == true ? "$" + f.Slot : "";
+        return f.Import?.Export ?? ("code." + f.Name.Replace("#", "$") + suffix);
+    }
     void Register(string library, string name, string signature)
     {
         if (name == "main" || target.Windows && name == "_fltused") throw new InvalidDataException("External export conflicts with native runtime");
@@ -41,7 +45,9 @@ sealed partial class LLVM(NativeTarget target)
     {
         // MSVC x64 objects reference this marker when they use floating point.
         if (target.Windows) module.AppendLine("@_fltused = global i32 0");
-        foreach (var f in compilation.Reachable())
+        var reachable = compilation.Reachable();
+        usedSlots.UnionWith(compilation.UsedSlots);
+        foreach (var f in reachable)
         {
             var types = f.Parameters.Select(p => TypeOf(p.Type)).ToArray();
             var result = TypeOf(f.Result);
@@ -236,16 +242,18 @@ sealed partial class LLVM(NativeTarget target)
         return $"getelementptr (i8, ptr {name}, i64 8)";
     }
 
-    string Call(Function f, string? receiver, string[] values)
+    string Call(Function f, string? receiver, string[] values, bool dynamicCall = false)
     {
+        string callee = "@" + Name(f);
         var arguments = new List<string>();
         if (receiver != null)
         {
             Guard(receiver);
+            if (dynamicCall) (callee, receiver) = Dispatch(receiver, f);
             arguments.Add("ptr " + receiver);
         }
         arguments.AddRange(f.Parameters.Select((p, i) => TypeOf(p.Type) + " " + values[i]));
-        string call = $"call {TypeOf(f.Result)} @{Name(f)}({string.Join(", ", arguments)})";
+        string call = $"call {TypeOf(f.Result)} {callee}({string.Join(", ", arguments)})";
         string result = "";
         if (f.Result == Kind.Void) Line(call);
         else result = Temp(call);
@@ -267,15 +275,16 @@ sealed partial class LLVM(NativeTarget target)
                 return loaded;
             case Update u: return Write(u.Target, u.Source, true, u.Postfix);
             case Previous: return previous.Peek();
+            case Adjust a:
+                return AdjustAddress(EmitValue(a.Source), a.Source.Type.Class!, a.Path);
             case Construct n:
                 var args = n.Arguments.Select(EmitValue).ToArray();
                 var obj = Allocate(n.Class);
-                Call(n.Class.Initialize, obj, []);
                 Call(n.Constructor, obj, args);
                 return obj;
             case Invoke i:
                 var receiver = i.Receiver == null ? null : EmitValue(i.Receiver);
-                var result = Call(i.Target, receiver, i.Arguments.Select(EmitValue).ToArray());
+                var result = Call(i.Target, receiver, i.Arguments.Select(EmitValue).ToArray(), i.Virtual);
                 if (i.Receiver != null) Release(i.Receiver.Type, receiver!);
                 return result;
             case ConvertValue cast:
@@ -326,6 +335,11 @@ sealed partial class LLVM(NativeTarget target)
         var kind = o.Left.Type.Tag;
         var lhs = a;
         var rhsValue = b;
+        if (kind == Kind.Object)
+        {
+            lhs = Owner(a);
+            rhsValue = Owner(b);
+        }
         if (kind == Kind.String)
         {
             Runtime("strcmp", "i32", "ptr, ptr");
