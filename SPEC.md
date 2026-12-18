@@ -1,4 +1,4 @@
-# CODE language specification · Phase 4
+# CODE language specification · Phase 5
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -6,9 +6,9 @@
 
 Identifiers are case-sensitive ASCII letters, digits and underscores, starting with a letter or underscore. Use PascalCase for classes and namespaces, camelCase for functions, methods, parameters and variables, and lowercase primitive names. These style conventions do not constrain user-defined names. Comments use `//` or `/* ... */`.
 
-An unnamed root contains reserved namespaces `main` and `struct`. Declarations outside explicit namespaces belong to `main`. Explicit namespaces begin at the root. Dotted declarations and nested blocks are equivalent. Namespaces may reopen in other files.
+An unnamed root contains reserved namespaces `main` and `struct`. Declarations outside explicit namespaces belong to the project default namespace, initially `main`. Explicit namespaces begin at the root. Dotted declarations and nested blocks are equivalent. Namespaces may reopen in other files.
 
-The reserved defaults correspond to global public for `main` and global global for `struct`. Both are accessible by name. Direct functions and classes in `struct` are registered globally. This phase implements global namespace functions and ordinary accessible declarations. The full two-modifier visibility system is pending.
+The reserved defaults correspond to global public for `main` and global global for `struct`. Both are accessible by name. Direct functions and classes in `struct` are registered globally.
 
 ```code
 namespace Geometry {
@@ -23,9 +23,59 @@ double area = Geometry.Area.rectangle(2, 3);
 if (area == 6) { Terminal.sendLine("Six"); }
 ```
 
-The compiler parses application and library files with ANTLR. It indexes all declarations before binding bodies. Lookup searches the enclosing class and namespace chain first, then the root, explicit globals and unique qualified suffixes. For example, `Area.rectangle` or `rectangle` works when unambiguous. Use a full path to resolve an ambiguity. Instance methods need a receiver except within their own class. Duplicate symbols, conflicting global names and ambiguous references are errors. Constructors and instance methods support multiple signatures.
+The compiler parses application and library files with ANTLR. It indexes all declarations before binding bodies. Lookup searches the enclosing class and namespace chain first, then the root, explicit globals and unique qualified suffixes. For example, `Area.rectangle` or `rectangle` works when unambiguous. Use a full path to resolve an ambiguity. Instance methods need a receiver except within their own class. Duplicate symbols, conflicting global names and ambiguous references are errors. Constructors, instance methods and namespace functions support multiple signatures.
 
 All bodies undergo semantic checks, including unused ones. A graph walk from the entry point selects the functions, literals and external declarations to emit, handling cycles. Both sides of a conditional count as reachable. The compiler does not fetch dependencies.
+
+### Visibility and project scope
+
+A declaration accepts up to two modifiers. The first controls access to the declaration. The second sets the default for its contents. Each omitted setting independently inherits the enclosing content default. At the unnamed root both settings are public.
+
+| Modifier | Access |
+| --- | --- |
+| `private` | Inside the containing scope |
+| `protected` | Private access plus derived classes on any inheritance path |
+| `public` | Wherever the enclosing scope can be accessed |
+| `global` | Across the current project, independent of namespace visibility |
+
+A protected declaration in a scope without inheritance has private access. Its content setting is preserved. For example, inside a `public private namespace`, an unmodified class is private with private contents, a `public class` has private contents and a `private public class` has public contents.
+
+An instance member always needs a receiver. Global fields require a global class. Namespace functions may overload by parameter types, including global overloads in separate namespaces. Duplicate global signatures and conflicting global names are errors. An accessible signature cannot expose a less accessible class through its parameters, result or fields. A global declaration has project scope only. External library export rules remain pending.
+
+`struct Point { int x; int y; }` declares `global global class Point` in the reserved `struct` namespace. Both `Point` and `struct.Point` refer to the same class. Instances have normal reference identity and ownership. Data-only use is a convention.
+
+### Semantic aliases
+
+```code
+def Shapes as Geometry;
+def Circle as Shapes.Circle;
+def Print as Terminal.sendLine;
+def Mobile as Walker & Talker;
+def greeting as "Hello";
+```
+
+These examples assume the named targets exist. A `def` binds a symbol, type expression or literal in its declaration scope. Forward references and alias chains are supported. Using an alias checks access to both the alias and its target. A method alias retains the receiver requirement. Aliases can be declared in namespaces, classes and local blocks. Block aliases are lexical, including before their declaration. Use `global def` at namespace scope for a project-wide alias. Duplicate definitions, invalid targets, cycles and ambiguous names are errors. Literal aliases use ordinary literal rules and require no runtime slot.
+
+### Boolean class types and narrowing
+
+```code
+def Local as Walker & !Networked;
+void process(Walker | Talker item) {
+    if (item is Local & Talker) {
+        Local walker = item;
+        walker.walk();
+        item.talk();
+    }
+}
+```
+
+Class types combine with `!` (exclusion), `&` (intersection) and `|` (union), in decreasing precedence. Parentheses override precedence. Constraints apply to parameters, results, locals and fields. Inheritance declarations and construction still require a class. An intersection exposes its constituents' members subject to ambiguity checks. A union requires a compatible field type or method signature and result on every alternative. Narrow the receiver first when a member is unavailable.
+
+The compiler tests implication by checking for a possible counterexample using transitive inheritance. A subclass intersected with the exclusion of its ancestor is contradictory. Independent classes can acquire a common subclass. A fresh construction has a known concrete class. An ancestor variable alone cannot establish an exclusion, even if its declared class lacks the excluded base.
+
+`is` tests actual membership using the complete object's dispatch table. Null fails every test, including an exclusion. No cast syntax is required. Test a local or parameter and assign it to the desired type in the successful branch. The compiler tracks both branches, negation and short-circuit conditions, discards facts on reassignment, and keeps only shared facts at control-flow joins. Loop analysis is conservative. Copy a mutable field into a local before narrowing it.
+
+Constraint conversions preserve the original counted reference. No wrapper or additional class is created. For a member access or conversion to a specific superclass, the compiler validates branch selection across possible concrete classes and emits adjustments for reachable allocations. A membership test alone cannot disambiguate repeated ancestors. Narrow to a class that declares superclass aliases, then select the intended branch. See [Constraints.code](examples/Constraints.code).
 
 ## Entry and classes
 
@@ -192,6 +242,7 @@ A .codeproj can also stand alone.
 {
   "outputName": "App",
   "entryPoint": "Standard",
+  "defaultNamespace": "main",
   "target": "win-x64",
   "outputType": "Exe",
   "exclude": ["old/Example.code"],
@@ -199,5 +250,7 @@ A .codeproj can also stand alone.
   "optimize": true
 }
 ```
+
+`defaultNamespace` accepts a dotted identifier path and applies to unqualified declarations and entry lookup in both modes. Explicit file-level namespaces remain at the root. The reserved `struct` namespace cannot be the project default.
 
 Paths resolve from the containing manifest. Project directories and additional directories are searched recursively for .code files. Exclusions are exact file paths. Omit target for the host default on Windows or Linux x64. Set linux-x64 for native Linux builds or win-x64 for Windows cross-compilation. Run requires a compatible host. Only Exe is implemented. Unknown JSON keys are rejected to avoid silently ignoring build settings.

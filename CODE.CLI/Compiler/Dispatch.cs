@@ -38,9 +38,9 @@ sealed partial class LLVM
         return Temp($"load ptr, ptr {cell}");
     }
 
-    (string Target, string Receiver) Dispatch(string view, Function method)
+    (string Target, string Receiver) Dispatch(string view, string slotIndex)
     {
-        var slot = Temp($"getelementptr {{ptr,i64}}, ptr {Table(view)}, i64 {method.Slot}");
+        var slot = Temp($"getelementptr {{ptr,i64}}, ptr {Table(view)}, i64 {slotIndex}");
         var targetFn = Temp($"load ptr, ptr {slot}");
         var delta = Temp($"getelementptr {{ptr,i64}}, ptr {slot}, i32 0, i32 1");
         var offset = Temp($"load i64, ptr {delta}");

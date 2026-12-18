@@ -27,7 +27,7 @@ sealed partial class LLVM(NativeTarget target)
 
     static string Name(Function f)
     {
-        string suffix = f.Owner?.Methods.Any(m => m.Name == f.Name && m.Slot < f.Slot) == true ? "$" + f.Slot : "";
+        string suffix = (f.Owner == null ? f.Slot > 0 : f.Owner.Methods.Any(m => m.Name == f.Name && m.Slot < f.Slot)) ? "$" + f.Slot : "";
         return f.Import?.Export ?? ("code." + f.Name.Replace("#", "$") + suffix);
     }
     void Register(string library, string name, string signature)
@@ -46,6 +46,7 @@ sealed partial class LLVM(NativeTarget target)
         // MSVC x64 objects reference this marker when they use floating point.
         if (target.Windows) module.AppendLine("@_fltused = global i32 0");
         var reachable = compilation.Reachable();
+        allocated.UnionWith(reachable.SelectMany(f => f.Allocations));
         usedSlots.UnionWith(compilation.UsedSlots);
         foreach (var f in reachable)
         {
@@ -188,6 +189,11 @@ sealed partial class LLVM(NativeTarget target)
         switch (place)
         {
             case Load l: return ($"%s{l.Slot.Id}", () => { });
+            case Member { Receiver: ProjectView p }:
+                var source = EmitValue(p.Source);
+                Guard(source);
+                var address = RouteValue(p, source, true).Pointer;
+                return (address, () => Release(p.Source.Type, source));
             case Member m:
                 var obj = EmitValue(m.Receiver);
                 Guard(obj);
@@ -242,14 +248,14 @@ sealed partial class LLVM(NativeTarget target)
         return $"getelementptr (i8, ptr {name}, i64 8)";
     }
 
-    string Call(Function f, string? receiver, string[] values, bool dynamicCall = false)
+    string Call(Function f, string? receiver, string[] values, bool dynamicCall = false, string? slot = null)
     {
         string callee = "@" + Name(f);
         var arguments = new List<string>();
         if (receiver != null)
         {
             Guard(receiver);
-            if (dynamicCall) (callee, receiver) = Dispatch(receiver, f);
+            if (dynamicCall) (callee, receiver) = Dispatch(receiver, slot ?? f.Slot.ToString());
             arguments.Add("ptr " + receiver);
         }
         arguments.AddRange(f.Parameters.Select((p, i) => TypeOf(p.Type) + " " + values[i]));
@@ -275,6 +281,9 @@ sealed partial class LLVM(NativeTarget target)
                 return loaded;
             case Update u: return Write(u.Target, u.Source, true, u.Postfix);
             case Previous: return previous.Peek();
+            case Refine r: return EmitValue(r.Source);
+            case Inspect test: return InspectType(test);
+            case ProjectView projection: return RouteValue(projection, EmitValue(projection.Source), false).Pointer;
             case Adjust a:
                 return AdjustAddress(EmitValue(a.Source), a.Source.Type.Class!, a.Path);
             case Construct n:
@@ -283,8 +292,12 @@ sealed partial class LLVM(NativeTarget target)
                 Call(n.Constructor, obj, args);
                 return obj;
             case Invoke i:
-                var receiver = i.Receiver == null ? null : EmitValue(i.Receiver);
-                var result = Call(i.Target, receiver, i.Arguments.Select(EmitValue).ToArray(), i.Virtual);
+                string? dynamicSlot = null;
+                string? receiver = null;
+                if (i.Receiver is ProjectView p)
+                    (receiver, dynamicSlot) = RouteValue(p, EmitValue(p.Source), false);
+                else if (i.Receiver != null) receiver = EmitValue(i.Receiver);
+                var result = Call(i.Target, receiver, i.Arguments.Select(EmitValue).ToArray(), i.Virtual, dynamicSlot);
                 if (i.Receiver != null) Release(i.Receiver.Type, receiver!);
                 return result;
             case ConvertValue cast:

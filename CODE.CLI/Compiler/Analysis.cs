@@ -24,32 +24,12 @@ public sealed partial class Compilation
 {
     public List<Diagnostic> Errors { get; } = [];
     public Function Entry { get; private set; } = null!;
-    readonly Dictionary<string, Function> functions = [];
     readonly HashSet<string> spaces = ["main", "struct"];
     readonly Dictionary<string, ClassDef> classes = [];
     readonly List<(string File, DeclContext Node, string Scope, ClassDef? Owner, bool Library)> signatures = [];
     readonly Dictionary<Function, ChainContext[]> chains = [];
     readonly Dictionary<ClassDef, FieldContext[]> initializers = [];
     readonly Dictionary<Function, StatementContext[]> definitions = [];
-    readonly Dictionary<(bool IsClass, string Name), string> globals = [];
-    readonly Dictionary<(bool IsClass, string Name), List<string>> candidates = [];
-
-    // Index suffixes once so import-free calls do not scan every symbol.
-    void Index(ParserRuleContext node, string fullName, bool isClass, bool global)
-    {
-        var name = fullName;
-        int dot;
-        while ((dot = name.IndexOf('.')) >= 0)
-        {
-            name = name[(dot + 1)..];
-            var key = (isClass, name);
-            if (!candidates.TryGetValue(key, out var matches)) candidates.Add(key, matches = []);
-            matches.Add(fullName);
-        }
-        if (global && !globals.TryAdd((isClass, name), fullName))
-            Error(node, $"Duplicate global {name}");
-    }
-
     readonly Dictionary<string, Kind> types = Enum.GetValues<Kind>().Where(k => k != Kind.Object).ToDictionary(k => k.ToString().ToLowerInvariant());
     readonly HashSet<Function> library = [];
     string file = "";
@@ -57,8 +37,19 @@ public sealed partial class Compilation
     void Error(ParserRuleContext node, string message) => Errors.Add(new(At(node), message));
 
     public Compilation(IEnumerable<(string Path, string Text)> sources, string? mode, string project,
-        IEnumerable<(string Path, string Text)>? standard = null)
+        IEnumerable<(string Path, string Text)>? standard = null, string defaultNamespace = "main")
     {
+        defaultSpace = defaultNamespace;
+        if (string.IsNullOrEmpty(defaultSpace) || !Regex.IsMatch(defaultSpace, @"^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*$") || defaultSpace.Split('.')[0] == "struct")
+        {
+            Errors.Add(new(new(project, 1, 1), "Invalid default namespace"));
+            return;
+        }
+        for (var s = defaultSpace; s != ""; s = Parent(s))
+        {
+            if (policies.TryAdd(s, new(Access.Public, Access.Public))) IndexSuffixes(s);
+            spaces.Add(s);
+        }
         StatementContext[] top = [];
         Location start = new(project, 1, 1);
         void Discover((string Path, string Text) source, bool lib)
@@ -94,6 +85,10 @@ public sealed partial class Compilation
         foreach (var source in standard ?? []) Discover(source, true);
         if (Errors.Count > 0) return;
 
+        foreach (var (key, a) in aliases)
+            try { ResolveAlias(key, a.Scope, a.At); }
+            catch (BindingError e) { Errors.Add(e.Diagnostic); }
+        if (Errors.Count != 0) return;
         // Resolve all field and function signatures after every class name is indexed.
         foreach (var signature in signatures)
         {
@@ -109,11 +104,11 @@ public sealed partial class Compilation
             catch (BindingError e) { Errors.Add(e.Diagnostic); }
         }
 
-        Entry = new("main.#entry", start, Kind.Void, [], null, null);
+        Entry = new(defaultSpace + ".#entry", start, Kind.Void, [], null, null);
         mode ??= top.Length > 0 ? "Freeball" : "Standard";
         if (mode == "Standard")
         {
-            var program = classes.GetValueOrDefault("main.Program");
+            var program = classes.GetValueOrDefault(defaultSpace + ".Program");
             var mains = program?.Root.Methods("main").Where(m => m.Method.Parameters.Length == 0 &&
                 m.Method.Result == Kind.Void && !library.Contains(m.Method)).ToArray();
             if (program == null || mains?.Length != 1)
@@ -138,6 +133,8 @@ public sealed partial class Compilation
             try { new Binder(this, fn).Bind(body); }
             catch (BindingError e) { Errors.Add(e.Diagnostic); }
         }
+        foreach (var (formula, at) in constraints)
+            if (!formula.Alternatives().Any()) Errors.Add(new(at, "Contradictory constraint " + formula));
     }
 
     // Close the call graph over both reachable allocation sites and virtual
@@ -183,51 +180,83 @@ public sealed partial class Compilation
             foreach (var part in path.GetText().Split('.'))
             {
                 scope = Join(scope, part);
-                if (functions.ContainsKey(scope) || classes.ContainsKey(scope)) Error(d, $"Duplicate symbol {scope}");
+                Register(scope, d.access(), reopen: spaces.Contains(scope));
                 spaces.Add(scope);
             }
             foreach (var nested in d.decl()) Declare(nested, scope, lib);
             return;
         }
-        if (scope == "") scope = "main";
+        if (scope == "") scope = defaultSpace;
         ClassDef? owner = null;
         if (d.ID() != null)
         {
-            bool global = scope == "struct";
-            scope = Join(scope, d.ID().GetText());
-            Index(d, scope, true, global);
+            bool data = d.shape.Text == "struct";
+            scope = Join(data ? "struct" : scope, d.ID().GetText());
+            Register(scope, d.access(), force: data);
             owner = new ClassDef(scope, At(d));
-            if (spaces.Contains(scope) || functions.ContainsKey(scope) || !classes.TryAdd(scope, owner))
-                Error(d, $"Duplicate symbol {scope}");
+            if (!classes.TryAdd(scope, owner)) Error(d, "Duplicate symbol " + scope);
+            foreach (var field in d.field())
+            {
+                var rule = Register(Join(scope, field.ID().GetText()), field.access(), true);
+                if (rule.Own == Access.Global && policies[scope].Own != Access.Global)
+                    Error(field, "Global field requires global class");
+            }
+            foreach (var ctor in d.constructor()) Register(Join(scope, "#decl" + ctor.Start.TokenIndex), ctor.access(), true);
+        }
+        foreach (var m in d.macro()) AddAlias(scope, m, owner == null ? d.access() : m.access());
+        foreach (var f in d.function())
+        {
+            var key = Join(scope, f.ID().GetText());
+            RegisterFunction(key, f, owner == null ? d.access() : f.access(), owner != null);
         }
         signatures.Add((file, d, scope, owner, lib));
     }
 
     ClassDef ResolveClass(string scope, string name, Location location)
     {
-        for (; ; scope = Parent(scope))
+        var original = name;
+        name = ExpandName(scope, name, location, out var alias);
+        if (name != original && classes.TryGetValue(name, out var resolved))
         {
-            if (classes.TryGetValue(Join(scope, name), out var cls)) return cls;
-            if (scope == "") break;
+            Check(name, scope, location);
+            return resolved;
         }
-        if (globals.TryGetValue((true, name), out var global)) return classes[global];
-        var found = candidates.GetValueOrDefault((true, name)) ?? [];
-        if (found.Count == 1) return classes[found[0]];
-        throw new BindingError(new(location, found.Count == 0 ? $"Unknown type {name}" : $"Ambiguous type {name}"));
+        if (alias?.Type?.Class is { } c) return c;
+        var found = LookupNames(scope, name, location, classes.ContainsKey);
+        if (found.Length == 1) return classes[found[0]];
+        throw new BindingError(new(location, found.Length == 0 ? $"Unknown type {name}" : $"Ambiguous type {name}"));
+    }
+
+    void ValidateSignature(string key, CodeType type, Location at)
+    {
+        if (type.Tag != Kind.Object) return;
+        static string Boundary(Dictionary<string, Policy> rules, string name)
+        {
+            while (name != "" && rules.TryGetValue(name, out var policy))
+            {
+                if (policy.Own == Access.Global) return "";
+                if (policy.Own != Access.Public) return Parent(name);
+                name = Parent(name);
+            }
+            return "";
+        }
+        foreach (var cls in Formula.Of(type).Names())
+            if (!Accessible(cls.Name, Boundary(policies, key)))
+                Errors.Add(new(at, "Signature exposes inaccessible type " + cls.Name));
     }
 
     void DeclareMembers(DeclContext d, string scope, ClassDef? owner, bool lib)
     {
-        CodeType TypeOf(PathContext t)
+        CodeType TypeOf(SpecContext t)
         {
             if (types.TryGetValue(t.GetText(), out var kind)) return kind;
-            try { return ResolveClass(scope, t.GetText(), At(t)).Type; }
+            try { return ResolveType(t, scope, At(t)); }
             catch (BindingError e) { Errors.Add(e.Diagnostic); return Kind.Void; }
         }
 
         Parameter[] Parameters(ParamContext[] parameters)
         {
-            var args = parameters.Select(p => new Parameter(p.ID().GetText(), TypeOf(p.path()))).ToArray();
+            var args = parameters.Select(p => new Parameter(p.ID().GetText(), TypeOf(p.spec()))).ToArray();
             if (args.Any(p => p.Type == Kind.Void || p.Name is "this" or "base") || args.DistinctBy(p => p.Name).Count() != args.Length)
                 Error(d, "Invalid or duplicate parameter");
             return args;
@@ -250,17 +279,23 @@ public sealed partial class Compilation
             foreach (var field in d.field())
             {
                 string name = field.ID().GetText();
-                var type = TypeOf(field.path());
+                var type = TypeOf(field.spec());
                 if (type == Kind.Void || name is "this" or "base" || owner.Bases.Any(b => b.Alias == name) || owner.Fields.Any(f => f.Name == name))
                     Error(field, $"Invalid or duplicate field {name}");
+                ValidateSignature(Join(scope, name), type, At(field));
                 owner.Fields.Add(new(owner, owner.Fields.Count, name, type));
             }
             initializers.Add(owner, d.field());
-            void Constructor(Location at, Parameter[] args, StatementContext[] body, ChainContext[] chain)
+            void Constructor(Location at, Parameter[] args, StatementContext[] body, ChainContext[] chain, string? accessKey = null)
             {
                 if (owner.Constructors.Any(other => other.Parameters.Select(p => p.Type).SequenceEqual(args.Select(p => p.Type))))
                     Errors.Add(new(at, $"Duplicate constructor for {scope}"));
                 var fn = new Function(scope + ".#ctor" + owner.Constructors.Count, at, Kind.Void, args, null, owner);
+                if (accessKey != null)
+                {
+                    policies[fn.Name] = policies[accessKey];
+                    foreach (var p in args) ValidateSignature(fn.Name, p.Type, at);
+                }
                 owner.Constructors.Add(fn);
                 chains.Add(fn, chain);
                 definitions.Add(fn, body);
@@ -268,7 +303,7 @@ public sealed partial class Compilation
             foreach (var ctor in d.constructor())
             {
                 if (ctor.ID().GetText() != d.ID().GetText()) Error(ctor, "Constructor name must match class");
-                Constructor(At(ctor), Parameters(ctor.param()), ctor.block().statement(), ctor.chain());
+                Constructor(At(ctor), Parameters(ctor.param()), ctor.block().statement(), ctor.chain(), Join(scope, "#decl" + ctor.Start.TokenIndex));
             }
             if (owner.Constructors.Count == 0) Constructor(At(d), [], [], []);
         }
@@ -279,12 +314,12 @@ public sealed partial class Compilation
             var name = Join(scope, id);
             if (types.ContainsKey(id)) Error(f, "Function name conflicts with a primitive conversion");
             var parameters = Parameters(f.param());
-            var result = TypeOf(f.path());
+            var result = TypeOf(f.spec());
             Import? import = null;
             if (f.external() is { } ext)
             {
                 var names = ext.STRING().Select(t => t.GetText().Trim('"')).ToArray();
-                if (f.block() != null || owner != null || result.Class != null || parameters.Any(p => p.Type.Class != null) || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
+                if (f.block() != null || owner != null || result.Tag == Kind.Object || parameters.Any(p => p.Type.Tag == Kind.Object) || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
                     || !Regex.IsMatch(names[^1], @"^[A-Za-z_][A-Za-z0-9_]*$"))
                     Error(f, "Invalid external declaration or native name");
                 import = new(names[0], names.Length == 3 ? names[1] : names[0], ext.convention.Text, names[^1]);
@@ -292,6 +327,8 @@ public sealed partial class Compilation
             else if (f.block() == null && owner == null) Error(f, "Expected a function body");
             var fn = new Function(name, At(f), result, parameters, import, owner)
             { Contract = f.block() == null && import == null };
+            var access = overloadKeys[f];
+            functionKeys[fn] = access;
             if (owner != null)
             {
                 if (owner.Fields.Any(field => field.Name == id) || owner.Methods.Any(m => m.Signature == fn.Signature))
@@ -301,10 +338,16 @@ public sealed partial class Compilation
             }
             else
             {
-                if (classes.ContainsKey(name) || spaces.Contains(name) || !functions.TryAdd(name, fn))
-                    Error(f, $"Duplicate symbol {name}");
-                Index(f, name, false, d.Start.Text == "global" || scope == "struct");
+                var global = policies[access].Own == Access.Global;
+                if (groups[name].Any(other => other.Signature == fn.Signature)) Error(f, "Duplicate symbol " + name);
+                else if (global && groups.Any(pair => pair.Key != name && !classes.ContainsKey(Parent(pair.Key)) &&
+                    pair.Value.Any(other => policies[AccessKey(other)].Own == Access.Global && other.Signature == fn.Signature)))
+                    Error(f, "Duplicate global " + id);
+                if (groups[name].Count > 0) fn.Slot = groups[name].Count;
             }
+            groups[name].Add(fn);
+            ValidateSignature(access, result, At(f));
+            foreach (var p in parameters) ValidateSignature(access, p.Type, At(f));
             if (lib) library.Add(fn);
             if (f.block() != null) definitions.Add(fn, f.block().statement());
         }

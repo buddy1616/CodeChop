@@ -1,11 +1,11 @@
 namespace CODE.Compiler;
 
 public enum Kind { Void, Bool, Char, Int, Long, Float, Double, String, Ptr, Object }
-public readonly record struct CodeType(Kind Tag, ClassDef? Class = null)
+public readonly record struct CodeType(Kind Tag, ClassDef? Class = null, Formula? Constraint = null)
 {
     public static implicit operator CodeType(Kind kind) => new(kind);
     public bool Counted => Tag is Kind.String or Kind.Object;
-    public override string ToString() => Class?.Name ?? Tag.ToString();
+    public override string ToString() => Class?.Name ?? Constraint?.ToString() ?? Tag.ToString();
 }
 
 // A field index is local to its declaring layout. Each base occurrence
@@ -59,6 +59,10 @@ public record Member(Value Receiver, Field Field) : Place(Field.Type);
 public record ConvertValue(Kind Kind, Value Source) : Value(Kind);
 public record Operation(Kind Kind, string Op, Value Left, Value Right) : Value(Kind);
 public record Invoke(Function Target, Value[] Arguments, Value? Receiver = null, bool Virtual = false) : Value(Target.Result);
+public record Refine(Value Source, CodeType Target) : Value(Target);
+public record Inspect(Value Source, Formula Test) : Value(Kind.Bool);
+public record Route(View Path, Function? Method = null, Field? Field = null);
+public record ProjectView(Value Source, ClassDef Target, Dictionary<ClassDef, Route> Routes) : Value(Target.Type);
 public record Adjust(Value Source, View Path, bool Qualified = false) : Value(Path.Class.Type);
 public record Construct(ClassDef Class, Function Constructor, Value[] Arguments) : Value(Class.Type);
 public record ByteAt(Value Buffer, Value Index) : Place(Kind.Int);

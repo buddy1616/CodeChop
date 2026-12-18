@@ -40,7 +40,11 @@ Branch keep() {
 
 string last = "";
 for (int i = 0; i < 200000; i++) {
+    Left & Right both = new Pair();
+    if (!(both is Pair)) { break; }
+    Left selected = both;
     let root = keep().get();
+    if (selected != both) { break; }
     root.next.text += "?";
     last = read(root);
     root = root.next;
