@@ -1,4 +1,4 @@
-# CODE language specification · Phase 2
+# CODE language specification · Phase 3
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -23,7 +23,7 @@ double area = Geometry.Area.rectangle(2, 3);
 if (area == 6) { Terminal.sendLine("Six"); }
 ```
 
-The compiler parses application and library files with ANTLR. It indexes all declarations before binding bodies. Lookup searches the enclosing class and namespace chain first, then the root, explicit globals and unique qualified suffixes. For example, `Area.rectangle` or `rectangle` works when unambiguous. Use a full path to resolve an ambiguity. Instance methods need a receiver except within their own class. Duplicate symbols, conflicting global names and ambiguous references are errors. Function overloading is pending.
+The compiler parses application and library files with ANTLR. It indexes all declarations before binding bodies. Lookup searches the enclosing class and namespace chain first, then the root, explicit globals and unique qualified suffixes. For example, `Area.rectangle` or `rectangle` works when unambiguous. Use a full path to resolve an ambiguity. Instance methods need a receiver except within their own class. Duplicate symbols, conflicting global names and ambiguous references are errors. Only constructors support multiple signatures.
 
 All bodies undergo semantic checks, including unused ones. A graph walk from the entry point selects the functions, literals and external declarations to emit, handling cycles. Both sides of a conditional count as reachable. The compiler does not fetch dependencies.
 
@@ -41,7 +41,34 @@ class Program {
 
 The bootstrap invokes the equivalent of `new Program().main();`. Freeball mode executes top-level statements in order in exactly one application file. Library files cannot contain executable top-level statements. Direct builds infer Freeball if any top-level statements exist and Standard otherwise. A project specifies its entry mode explicitly.
 
-Classes group methods. A local such as `let printer = new Printer();` or `Printer printer = new Printer();` records the receiver class. Direct calls on a parameterless construction also work. **Instances currently have no runtime storage, identity or state.** Method calls resolve statically. Fields, constructors with bodies, passing objects by value and inheritance remain unimplemented.
+### Instances and construction
+
+```code
+class Counter {
+    int value = 1;
+    Counter() {}
+    Counter(int value) { this.value = value; }
+    int advance() { return ++value; }
+}
+
+let first = new Counter(10);
+Counter other = new Counter();
+let alias = first;
+alias.advance();
+if (first.value == 11 && other.value == 1) { Terminal.sendLine("Independent"); }
+```
+
+Each `new` produces a distinct heap allocation, including for empty classes. The compiler indexes class names before resolving field, parameter and return types. Class identity follows the resolved declaration, including its namespace. Fields require explicit non-void types and may contain class references, including references to their own class. A local or parameter shadows a same-named field. Use `this.field` to select the field. The current instance is read-only as a binding. Its fields are writable.
+
+Constructors use the unqualified class name without a return type. A class with no declared constructor gets a parameterless constructor. An exact parameter match wins, otherwise exactly one compatible signature must exist. Arguments evaluate left to right before allocation. Fields start as zero, false, empty string or null as appropriate. Explicit initializers run in declaration order in the instance scope, then the constructor body runs. Standard mode uses the same constructor lookup and requires a parameterless Program constructor.
+
+Class locals, arguments, results and fields carry strong references. Assignment shares an instance. Rebinding a parameter changes the local binding, while mutation through it affects the caller's instance. Equality compares identity. Assignment and comparison require the same class or a null literal. Untyped `let p = null;` still infers ptr. Use `Counter p = null;` for a nullable Counter. Null member access terminates via abort.
+
+### Native layout and dispatch
+
+The LLVM backend represents a class payload as a named, unpacked struct in field order. LLVM computes the padded allocation size via a one-element struct stride and field offsets via typed getelementptr. On both x64 targets bool and char take one byte in storage, int and float four, and long, double and references eight, with natural alignment. Empty payloads occupy one byte. A private eight-byte count precedes the payload. These layouts are internal, not an external ABI.
+
+Each reachable method implementation is emitted once, with the receiver pointer as its first parameter. Lookup and calls are statically resolved. Each class owns its own method table and local field indices. A future base subobject can have its own layout and access path. Inheritance, virtual dispatch and aliases are not implemented.
 
 ## Types and execution
 
@@ -56,12 +83,13 @@ Classes group methods. A local such as `let printer = new Printer();` or `Printe
 | double | double | IEEE binary64 |
 | string | ptr | Immutable NUL-terminated byte string |
 | ptr | ptr | Unsafe native byte pointer, including null |
+| class name | ptr | Reference with nominal class identity |
 
 Functions take zero or more typed arguments by value. Non-void functions must return a value on all paths recognized by the binder. Use an initialized local declaration (`int n = 1;` or `let n = 1;`), assignment, a call, `return`, `if` with optional `else`, or `while`. Branches and loops require braces and a boolean condition. Block locals expire at block exit. Redeclaring an active local or parameter is an error.
 
 ### Inferred local declarations
 
-`let` replaces `var`. A `let` local is mutable and its type is fixed at compile time by its initializer. Calls use their declared return type. Parameters, locals and expressions retain their static types. A stateless class alias retains the receiver class. A void call cannot initialize a local.
+`let` replaces `var`. A `let` local is mutable and its type is fixed at compile time by its initializer. Calls use their declared return type. Parameters, locals and expressions retain their static types. An alias or object-returning function preserves the resolved class type. A void call cannot initialize a local.
 
 ```code
 let count = 42;                // int
@@ -77,11 +105,21 @@ Double-quoted literals always infer `string`, including numeric text and leading
 
 Decimal integers default to int or long by range. Use L for long and f or F for float. Decimal fractions default to double. Single quotes denote a byte character. Operators in descending precedence are parentheses and calls, unary minus and !, then `* / %`, then `+ -`, then `< <= > >=`, then `== !=`. Numeric operands promote to at least int and the wider type in the table. Widening is implicit. Numeric conversions such as `int(x)` allow explicit narrowing. Integer division truncates toward zero. Remainder requires integers. Integer add, subtract and multiply wrap. Division by zero, signed division overflow and out-of-range floating-to-integer conversions lack checked semantics. Avoid them. Boolean and pointer equality are supported.
 
+### Control flow and updates
+
+Loops use `while (condition) { ... }`, `do { ... } while (condition);` or `for (initializer; condition; update) { ... }`. Each for clause may be omitted. The default condition is true. The initializer may declare a loop-local variable. Break exits the innermost loop. Continue jumps to the update in a for loop and to the condition in while and do/while loops. Both statements require an enclosing loop.
+
+Boolean `&&` and `||` short-circuit. They bind below equality, with `&&` tighter than `||`. Prefix and postfix `++` and `--` update numeric storage and produce the new and old value respectively. Compound assignment statements support `+=`, `-=`, `*=`, `/=` and `%=` using normal binary typing and assignment checks. String `+=` concatenates. The target address is evaluated once, before the right-hand expression.
+
 ## Strings and ownership
 
-Literals use UTF-8 bytes with a trailing zero. Supported escapes include `\\`, `\"`, `\n`, `\r` and `\t`. Strings cannot contain embedded NUL. Equality compares bytes. Concatenation requires two strings. Arguments, assignments and returns copy the pointer. Literal storage lasts for the process. Concatenation and `string(p)` allocate independent copies, tracked in a linked list and freed on normal return from the generated entry point. Allocation failure aborts. Repeated concatenations retain memory until exit. There is no tracing GC.
+Literals use UTF-8 bytes with a trailing zero. Supported escapes include `\\`, `\"`, `\n`, `\r` and `\t`. Strings cannot contain embedded NUL. Equality compares bytes. Concatenation requires two strings. Literals have static storage and an immortal count. Concatenation and `string(p)` allocate immutable owned copies.
 
-`p[i]` reads a byte as int. Pointer writes store the low eight bits. Strings support reads only. These operations have no bounds checks. `string(p)` requires a valid non-null pointer to terminated bytes. External string results must remain readable for the required lifetime. Use ptr for native allocations, copy text before releasing the underlying buffer and use the allocator's matching release routine. Native code must never free or mutate CODE-owned strings.
+Objects and dynamic strings use non-atomic reference counting. A new allocation owns one reference. Reading a counted value retains it before the source can be released. Assignment transfers the evaluated reference and releases the previous destination, including for self-assignment. Calls borrow operands, with the callee retaining its parameter and receiver slots. Returning a reference transfers ownership to the caller before releasing the callee's locals. Discarded expressions, scope exit, loop transfers and early returns release owned references. At zero, a class-specific destructor releases counted fields recursively and frees storage. Allocation failure aborts.
+
+Strong cycles cannot be collected automatically. Clear a link with `null` while the cycle is reachable. Very deep destruction chains can exhaust the native stack. There is no tracing collector, thread-safe ownership, user-defined finalization or cleanup guarantee on abnormal termination.
+
+`p[i]` reads a byte as int. Pointer writes store the low eight bits. Strings support reads only. These operations have no bounds checks. `string(p)` requires a valid non-null pointer to terminated bytes. The compiler copies a borrowed, non-null external string result immediately, before releasing the arguments. External functions may borrow CODE string bytes only during a call. Raw pointers have no automatic ownership. External declarations cannot take or return class references. Use ptr for native allocations, copy text before releasing the underlying buffer and use the allocator's matching release routine. Native code must never free or mutate CODE-owned strings.
 
 ## Native calls
 

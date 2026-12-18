@@ -249,11 +249,147 @@ try
         let k = 1 + 2L;
         let l = 2.5f;
         """)], "Freeball", "types");
-    Check(literals.Errors.Count == 0 && literals.Entry.Slots.Select(s => s.Type).SequenceEqual(
+    Check(literals.Errors.Count == 0 && literals.Entry.Slots.Select(s => s.Type.Tag).SequenceEqual(
         new[] { Kind.Int, Kind.Long, Kind.Float, Kind.Double, Kind.Bool, Kind.Char, Kind.String,
                 Kind.Ptr, Kind.String, Kind.String, Kind.Long, Kind.Float }), "let infers literal and expression types");
 
+    // Compile native programs from independent files to exercise forward type lookup.
+    var objectDir = Directory.CreateDirectory(Path.Combine(root, "Objects")).FullName;
+    var objProject = Path.Combine(objectDir,"Object.codeproj");
+    var app = Path.Combine(objectDir, "App.code");
+    var types = Path.Combine(objectDir, "Types.code");
+    Project.Save(objProject,new Project("Object"));
+    File.WriteAllText(app, """
+        class Program {
+            Sample first = new Sample(8);
+            Sample second = new Sample();
+            Holder box = new Holder();
+            int constructed;
+            Program() { constructed = first.number; }
+            void main() {
+                if (constructed != 8 || first == second || second.number != 3) { return; }
+                if (second.child != null || second.address != null || second.name != "") { return; }
+                let alias = first;
+                alias.advance();
+                if (first.number != 9 || second.number != 3) { return; }
+                Sample saved = box.set(alias);
+                let inferred = pass(saved);
+                box.item = second;
+                second.child = inferred;
+                second.child.number += 2;
+                if (first.number != 11 || box.item != second || first != inferred) { return; }
+                if (first.self() != alias || new Sample() == new Sample()) { return; }
+                if (second.flag || second.small != 'X' || second.big != 5000000000L) { return; }
+                if (second.single != 1.25f || second.real != 2.5) { return; }
+                first.name = "first" + "!";
+                let old = first.name;
+                first.name = "changed";
+                first = null;
+                if (old == "first!" && alias.name == "changed") { Terminal.sendLine("objects"); }
+            }
+        }
+        Sample pass(Sample x) { return x; }
+        """);
+    File.WriteAllText(types, """
+        class Holder {
+            Sample item;
+            Sample set(Sample value) { item = value; return item; }
+        }
+        class Sample {
+            bool flag;
+            long big = 5000000000L;
+            char small = 'X';
+            int number = 3;
+            float single = 1.25f;
+            double real = 2.5;
+            ptr address;
+            string name;
+            Sample child;
+            Sample() {}
+            Sample(int number) { this.number = number; }
+            void advance() { number++; }
+            Sample self() { return this; }
+        }
+        """);
+    await Native(objProject, "objects");
+    var nativeObjects = await Project.Build(objProject,options:new BuildOptions(EmitIr:true));
+    var objectIr = File.ReadAllText(nativeObjects + ".ll");
+    Check(objectIr.Contains("%class.main.Sample = type { i1, i64, i8, i32, float, double, ptr, ptr, ptr }")
+        && objectIr.Split("define internal void @code.main.Sample.advance(ptr %p0)").Length == 2
+        && objectIr.Contains("getelementptr %class.main.Sample"), "one shared implementation and native mixed-width field layout");
+    Project.Save(objProject,new Project("Object",Target:"win-x64",Optimize:true));
+    var objectPe = await Project.Build(objProject);
+    using (var reader = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(objectPe)))
+        Check(!reader.HasMetadata && reader.PEHeaders.CorHeader == null &&
+            reader.PEHeaders.CoffHeader.Machine == System.Reflection.PortableExecutable.Machine.Amd64,
+            "object executable is x64 with no CLR header");
+    if (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("CODE_WINE") != null)
+    {
+        var result = OperatingSystem.IsWindows() ? await Processes.Run(objectDir,objectPe) :
+            await Processes.Run(objectDir,Environment.GetEnvironmentVariable("CODE_WINE")!,objectPe);
+        Check(result.Exit == 0 && result.Output.Trim() == "objects", "execute Windows object model");
+    }
+
+    File.WriteAllText(hello, """
+        class Tracker {
+            int hits;
+            bool touch() { hits++; return true; }
+            Tracker get() { hits++; return this; }
+        }
+        let t = new Tracker();
+        bool skip = false && t.touch() || true || t.touch();
+        if (!skip || t.hits != 0) { return; }
+        if (true && (false || t.touch())) { t.get().hits += 2; }
+        if (t.hits != 4) { return; }
+        int sum = 0;
+        for (let i = 0; i < 10; ++i) {
+            if (i == 1) { continue; }
+            if (i == 5) { break; }
+            sum += i;
+        }
+        int j = 0;
+        do {
+            j++;
+            if (j == 2) { continue; }
+            sum++;
+        } while (j < 3);
+        if (sum != 11 || j != 3) { return; }
+        sum -= 1;
+        sum *= 4;
+        sum /= 2;
+        sum %= 7;
+        let old = sum--;
+        if (old == 6 && --sum == 4) { Terminal.sendLine("control"); }
+        """);
+    var flow = await Codec("run",hello);
+    Check(flow.Exit == 0 && flow.Output.Trim() == "control", "short circuit, single evaluation, loops and updates");
+
+    File.WriteAllText(hello, """
+        namespace Left { class Item { string text = "left" + "!"; } }
+        class Box { Left.Item item = new Left.Item(); }
+        Left.Item make() { return new Box().item; }
+        let a = make();
+        string text = make().text;
+        a.text += "?";
+        if (text == "left!" && a.text == "left!?") { Terminal.sendLine("temporary"); }
+        """);
+    var tempObject = await Codec("run",hello);
+    Check(tempObject.Exit == 0 && tempObject.Output.Trim() == "temporary", "retain fields beyond temporary receivers");
+
     foreach (var (source, diagnostic) in new[] {
+        ("class A {} class B {} let a = new A(); a = new B();", "Expected main.A"),
+        ("namespace N { class A {} } class A {} A a = new N.A();", "Expected main.A"),
+        ("class A {} class B {} A make() { return new B(); } make();", "Expected main.A"),
+        ("class A {} let a = new A(); a.nope = 1;", "Unknown field"),
+        ("class A { void f() { missing = 1; } } new A().f();", "Unknown variable"),
+        ("class A { A(int x) {} } let a = new A();", "No matching constructor"),
+        ("class A { A(int x) {} } let a = new A(false);", "No matching constructor"),
+        ("class A { A() {} A() {} } let a = new A();", "Duplicate constructor"),
+        ("class A { int x; int x; } let a = new A();", "duplicate field"),
+        ("class A { void f() { this = new A(); } } new A().f();", "Cannot assign this"),
+        ("break;", "Expected enclosing loop"),
+        ("continue;", "Expected enclosing loop"),
+        ("for (int i = 0; i < 1; i++) {} i++;", "Unknown variable"),
         ("var old = 42;", "Use let"),
         ("void action() {} let x = action();", "Cannot store void"),
         ("let x = 1; x = false;", "Expected Int"),

@@ -1,0 +1,27 @@
+class Counter {
+    int value;
+    string label = "counter";
+
+    Counter() {}
+    Counter(string label, int start) {
+        this.label = label;
+        value = start;
+    }
+
+    int advance() {
+        return ++value;
+    }
+}
+
+class Program {
+    Counter first = new Counter("shared", 10);
+    Counter second = new Counter();
+
+    void main() {
+        let alias = first;
+        alias.advance();
+        if (first.value == 11 && second.value == 0) {
+            Terminal.sendLine(first.label + " state");
+        }
+    }
+}

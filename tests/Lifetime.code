@@ -1,0 +1,40 @@
+class Node {
+    Node next;
+    string text;
+
+    Node(string text) { this.text = text; }
+
+    Node attach(Node child) {
+        next = child;
+        return next;
+    }
+}
+
+Node make(string text) {
+    let head = new Node(text);
+    let tail = head.attach(new Node(text + "!"));
+    head.next = head.next;
+    return head;
+}
+
+string read(Node head) {
+    Node tail = head.next;
+    head = null;
+    return tail.text;
+}
+
+string last = "";
+for (int i = 0; i < 200000; i++) {
+    let root = make("ab" + "c");
+    root.next.text += "?";
+    last = read(root);
+    root = root.next;
+    root = root;
+    if (i % 2 == 0) { continue; }
+    while (true) {
+        let temp = new Node(last);
+        temp.attach(root);
+        break;
+    }
+}
+if (last == "abc!?") { Terminal.sendLine(last); }

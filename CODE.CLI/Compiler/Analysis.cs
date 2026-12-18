@@ -26,7 +26,9 @@ public sealed partial class Compilation
     public Function Entry { get; private set; } = null!;
     readonly Dictionary<string, Function> functions = [];
     readonly HashSet<string> spaces = ["main", "struct"];
-    readonly HashSet<string> classes = [];
+    readonly Dictionary<string, ClassDef> classes = [];
+    readonly List<(string File, DeclContext Node, string Scope, ClassDef? Owner, bool Library)> signatures = [];
+    readonly Dictionary<ClassDef, FieldContext[]> initializers = [];
     readonly Dictionary<Function, StatementContext[]> definitions = [];
     readonly Dictionary<(bool IsClass, string Name), string> globals = [];
     readonly Dictionary<(bool IsClass, string Name), List<string>> candidates = [];
@@ -47,7 +49,7 @@ public sealed partial class Compilation
             Error(node, $"Duplicate global {name}");
     }
 
-    readonly Dictionary<string, Kind> types = Enum.GetValues<Kind>().ToDictionary(k => k.ToString().ToLowerInvariant());
+    readonly Dictionary<string, Kind> types = Enum.GetValues<Kind>().Where(k => k != Kind.Object).ToDictionary(k => k.ToString().ToLowerInvariant());
     readonly HashSet<Function> library = [];
     string file = "";
     Location At(ParserRuleContext node) => new(file, node.Start.Line, node.Start.Column + 1);
@@ -91,17 +93,35 @@ public sealed partial class Compilation
         foreach (var source in standard ?? []) Discover(source, true);
         if (Errors.Count > 0) return;
 
-        Entry = new("main.#entry", start, Kind.Void, [], null, false);
+        // Resolve all field and function signatures after every class name is indexed.
+        foreach (var signature in signatures)
+        {
+            file = signature.File;
+            DeclareMembers(signature.Node, signature.Scope, signature.Owner, signature.Library);
+        }
+        if (Errors.Count != 0) return;
+        foreach (var (cls, fields) in initializers)
+        {
+            try { new Binder(this, cls.Initialize).Initialize(cls, fields); }
+            catch (BindingError e) { Errors.Add(e.Diagnostic); }
+        }
+
+        Entry = new("main.#entry", start, Kind.Void, [], null, null);
         mode ??= top.Length > 0 ? "Freeball" : "Standard";
         if (mode == "Standard")
         {
-            if (!functions.TryGetValue("main.Program.main", out var main) || !main.Instance ||
+            if (!functions.TryGetValue("main.Program.main", out var main) || main.Owner == null ||
                 main.Result != Kind.Void || main.Parameters.Length != 0 || library.Contains(main))
                 Errors.Add(new(start, "Expected class Program with void main()"));
             else
             {
-                Entry.Calls.Add(main);
-                Entry.Body.Add(new Evaluate(new Invoke(main, [])));
+                try
+                {
+                    var receiver = new Binder(this, Entry).ConstructObject(start, main.Owner, []);
+                    Entry.Calls.Add(main);
+                    Entry.Body.Add(new Evaluate(new Invoke(main, [], receiver)));
+                }
+                catch (BindingError e) { Errors.Add(e.Diagnostic); }
             }
         }
         else if (mode == "Freeball" && top.Length > 0) definitions.Add(Entry, top);
@@ -141,48 +161,105 @@ public sealed partial class Compilation
             foreach (var part in path.GetText().Split('.'))
             {
                 scope = Join(scope, part);
-                if (functions.ContainsKey(scope) || classes.Contains(scope)) Error(d, $"Duplicate symbol {scope}");
+                if (functions.ContainsKey(scope) || classes.ContainsKey(scope)) Error(d, $"Duplicate symbol {scope}");
                 spaces.Add(scope);
             }
             foreach (var nested in d.decl()) Declare(nested, scope, lib);
             return;
         }
         if (scope == "") scope = "main";
-        bool instance = d.ID() != null;
-        if (instance)
+        ClassDef? owner = null;
+        if (d.ID() != null)
         {
             bool global = scope == "struct";
             scope = Join(scope, d.ID().GetText());
             Index(d, scope, true, global);
-            if (spaces.Contains(scope) || functions.ContainsKey(scope) || !classes.Add(scope))
+            owner = new ClassDef(scope, At(d));
+            if (spaces.Contains(scope) || functions.ContainsKey(scope) || !classes.TryAdd(scope, owner))
                 Error(d, $"Duplicate symbol {scope}");
         }
+        signatures.Add((file, d, scope, owner, lib));
+    }
+
+    ClassDef ResolveClass(string scope, string name, Location location)
+    {
+        for (; ; scope = Parent(scope))
+        {
+            if (classes.TryGetValue(Join(scope, name), out var cls)) return cls;
+            if (scope == "") break;
+        }
+        if (globals.TryGetValue((true, name), out var global)) return classes[global];
+        var found = candidates.GetValueOrDefault((true, name)) ?? [];
+        if (found.Count == 1) return classes[found[0]];
+        throw new BindingError(new(location, found.Count == 0 ? $"Unknown type {name}" : $"Ambiguous type {name}"));
+    }
+
+    void DeclareMembers(DeclContext d, string scope, ClassDef? owner, bool lib)
+    {
+        CodeType TypeOf(PathContext t)
+        {
+            if (types.TryGetValue(t.GetText(), out var kind)) return kind;
+            try { return ResolveClass(scope, t.GetText(), At(t)).Type; }
+            catch (BindingError e) { Errors.Add(e.Diagnostic); return Kind.Void; }
+        }
+
+        Parameter[] Parameters(ParamContext[] parameters)
+        {
+            var args = parameters.Select(p => new Parameter(p.ID().GetText(), TypeOf(p.path()))).ToArray();
+            if (args.Any(p => p.Type == Kind.Void || p.Name == "this") || args.DistinctBy(p => p.Name).Count() != args.Length)
+                Error(d, "Invalid or duplicate parameter");
+            return args;
+        }
+
+        if (owner != null)
+        {
+            foreach (var field in d.field())
+            {
+                string name = field.ID().GetText();
+                var type = TypeOf(field.path());
+                if (type == Kind.Void || name == "this" || owner.Fields.Any(f => f.Name == name))
+                    Error(field, $"Invalid or duplicate field {name}");
+                owner.Fields.Add(new(owner, owner.Fields.Count, name, type));
+            }
+            initializers.Add(owner, d.field());
+            void Constructor(Location at, Parameter[] args, StatementContext[] body)
+            {
+                if (owner.Constructors.Any(other => other.Parameters.Select(p => p.Type).SequenceEqual(args.Select(p => p.Type))))
+                    Errors.Add(new(at, $"Duplicate constructor for {scope}"));
+                var fn = new Function(scope + ".#ctor" + owner.Constructors.Count, at, Kind.Void, args, null, owner);
+                owner.Constructors.Add(fn);
+                definitions.Add(fn, body);
+            }
+            foreach (var ctor in d.constructor())
+            {
+                if (ctor.ID().GetText() != d.ID().GetText()) Error(ctor, "Constructor name must match class");
+                Constructor(At(ctor), Parameters(ctor.param()), ctor.block().statement());
+            }
+            if (owner.Constructors.Count == 0) Constructor(At(d), [], []);
+        }
+
         foreach (var f in d.function())
         {
-            var name = Join(scope, f.ID().GetText());
-            if (types.ContainsKey(f.ID().GetText())) Error(f, "Function name conflicts with a primitive conversion");
-            Kind TypeOf(PathContext t)
-            {
-                if (!types.TryGetValue(t.GetText(), out var kind)) Error(t, $"Unknown type {t.GetText()}");
-                return kind;
-            }
-            var parameters = f.param().Select(p => new Parameter(p.ID().GetText(), TypeOf(p.path()))).ToArray();
-            if (parameters.Any(p => p.Type == Kind.Void) || parameters.DistinctBy(p => p.Name).Count() != parameters.Length)
-                Error(f, "Void or duplicate parameter");
+            var id = f.ID().GetText();
+            var name = Join(scope, id);
+            if (types.ContainsKey(id)) Error(f, "Function name conflicts with a primitive conversion");
+            var parameters = Parameters(f.param());
+            var result = TypeOf(f.path());
             Import? import = null;
             if (f.external() is { } ext)
             {
                 var names = ext.STRING().Select(t => t.GetText().Trim('"')).ToArray();
-                if (f.block() != null || instance || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
+                if (f.block() != null || owner != null || result.Class != null || parameters.Any(p => p.Type.Class != null) || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
                     || !Regex.IsMatch(names[^1], @"^[A-Za-z_][A-Za-z0-9_]*$"))
                     Error(f, "Invalid external declaration or native name");
                 import = new(names[0], names.Length == 3 ? names[1] : names[0], ext.convention.Text, names[^1]);
             }
             else if (f.block() == null) Error(f, "Expected a function body");
-            var fn = new Function(name, At(f), TypeOf(f.path()), parameters, import, instance);
-            if (classes.Contains(name) || spaces.Contains(name) || !functions.TryAdd(name, fn))
+            var fn = new Function(name, At(f), result, parameters, import, owner);
+            if (classes.ContainsKey(name) || spaces.Contains(name) || !functions.TryAdd(name, fn))
                 Error(f, $"Duplicate symbol {name}");
-            if (!instance) Index(f, name, false, d.Start.Text == "global" || scope == "struct");
+            if (owner != null && (owner.Fields.Any(field => field.Name == id) || !owner.Methods.TryAdd(id, fn))) Error(f, $"Duplicate member {name}");
+            if (owner == null) Index(f, name, false, d.Start.Text == "global" || scope == "struct");
             if (lib) library.Add(fn);
             if (f.block() != null) definitions.Add(fn, f.block().statement());
         }

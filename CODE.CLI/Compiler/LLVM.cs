@@ -2,7 +2,7 @@ using System.Text;
 
 namespace CODE.Compiler;
 
-sealed class LLVM(NativeTarget target)
+sealed partial class LLVM(NativeTarget target)
 {
     readonly StringBuilder module = new();
     readonly StringBuilder code = new();
@@ -10,9 +10,9 @@ sealed class LLVM(NativeTarget target)
     public IEnumerable<IGrouping<string, string>> Libraries =>
         imports.Keys.GroupBy(name => imports[name].Library);
     int serial;
-    bool usesHeap;
 
-    static string TypeOf(Kind k) => k switch
+
+    static string TypeOf(CodeType k) => k.Tag switch
     {
         Kind.Int => "i32",
         Kind.Long => "i64",
@@ -20,7 +20,7 @@ sealed class LLVM(NativeTarget target)
         Kind.Double => "double",
         Kind.Char => "i8",
         Kind.Bool => "i1",
-        Kind.String or Kind.Ptr => "ptr",
+        Kind.String or Kind.Ptr or Kind.Object => "ptr",
         Kind.Void => "void",
         _ => throw new ArgumentException()
     };
@@ -54,40 +54,30 @@ sealed class LLVM(NativeTarget target)
                     $"{result} @{ext.Export}({string.Join(", ", types)})");
                 continue;
             }
-            var args = types.Select((t, i) => $"{t} %p{i}");
+            var inputs = f.Parameters.Select(p => p.Type).ToList();
+            if (f.Owner != null) inputs.Insert(0, f.Owner.Type);
+            var args = inputs.Select((t, i) => $"{TypeOf(t)} %p{i}");
             code.AppendLine($"define internal {result} @{Name(f)}({string.Join(", ", args)}) {{");
             foreach (var slot in f.Slots) Line($"%s{slot.Id} = alloca {TypeOf(slot.Type)}");
-            for (int i = 0; i < types.Length; i++) Line($"store {types[i]} %p{i}, ptr %s{i}");
-            if (!Block(f.Body)) Line("ret void");
+            for (int i = 0; i < inputs.Count; i++)
+            {
+                Retain(inputs[i], $"%p{i}");
+                Line($"store {TypeOf(inputs[i])} %p{i}, ptr %s{i}");
+                live.Add(f.Slots[i]);
+            }
+            if (!Block(f.Body))
+            {
+                Cleanup(0);
+                Line("ret void");
+            }
+            live.Clear();
             code.AppendLine("}");
         }
         code.AppendLine("define i32 @main() {");
         Line($"call void @{Name(compilation.Entry)}()");
-        if (usesHeap)
-        {
-            Runtime("free", "void", "ptr");
-            Line("call void @code.release()");
-            module.AppendLine("@code.heap = internal global ptr null");
-            code.AppendLine("  ret i32 0\n}");
-            code.AppendLine("""
-                define internal void @code.release() {
-                entry:
-                  br label %next
-                next:
-                  %node = load ptr, ptr @code.heap
-                  %done = icmp eq ptr %node, null
-                  br i1 %done, label %end, label %release
-                release:
-                  %older = load ptr, ptr %node
-                  store ptr %older, ptr @code.heap
-                  call void @free(ptr %node)
-                  br label %next
-                end:
-                  ret void
-                }
-                """);
-        }
-        else code.AppendLine("  ret i32 0\n}");
+        Line("ret i32 0");
+        code.AppendLine("}");
+        EmitLifetimeHelpers();
         return module.Append(code).ToString();
     }
 
@@ -103,59 +93,165 @@ sealed class LLVM(NativeTarget target)
     void Jump(string label) => Line("br label %" + label);
     void Test(string test, string yes, string no) => Line($"br i1 {test}, label %{yes}, label %{no}");
 
-    // Each block reports whether all its paths have already terminated.
+    readonly List<Slot> live = [];
+    readonly Stack<(string Exit, string Next, int Depth)> loops = new();
+
+    void Cleanup(int depth)
+    {
+        for (int i = live.Count - 1; i >= depth; i--)
+        {
+            var slot = live[i];
+            if (slot.Type.Counted) Release(slot.Type, Temp($"load ptr, ptr %s{slot.Id}"));
+        }
+    }
+
     bool Block(IEnumerable<Step> steps)
     {
-        foreach (var s in steps)
+        int depth = live.Count;
+        bool terminated = false;
+        foreach (var step in steps)
         {
-            switch (s)
-            {
-                case Return r:
-                    Line(r.Expression == null ? "ret void" : "ret " + Typed(r.Expression));
-                    return true;
-                case Evaluate e: EmitValue(e.Expression); break;
-                case Store store: Line($"store {Typed(store.Source)}, ptr %s{store.Slot.Id}"); break;
-                case StoreByte write:
-                    var address = Address(write.Address);
-                    var value = Temp($"trunc {Typed(write.Source)} to i8");
-                    Line($"store i8 {value}, ptr {address}");
-                    break;
-                case Branch b:
-                    string yes = Label(), no = Label(), end = Label();
-                    Test(EmitValue(b.Test), yes, no);
-                    Mark(yes);
-                    bool left = Block(b.Yes);
-                    if (!left) Jump(end);
-                    Mark(no);
-                    bool right = Block(b.No);
-                    if (!right) Jump(end);
-                    if (left && right) return true;
-                    Mark(end);
-                    break;
-                case Loop loop:
-                    string check = Label(), body = Label(), done = Label();
-                    Jump(check);
-                    Mark(check);
-                    Test(EmitValue(loop.Test), body, done);
-                    Mark(body);
-                    if (!Block(loop.Body)) Jump(check);
-                    Mark(done);
-                    break;
-                default: throw new InvalidOperationException();
-            }
+            terminated = EmitStep(step);
+            if (terminated) break;
+        }
+        if (!terminated) Cleanup(depth);
+        live.RemoveRange(depth, live.Count - depth);
+        return terminated;
+    }
+
+    bool EmitStep(Step step)
+    {
+        switch (step)
+        {
+            case Scope s: return Block(s.Steps);
+            case Return r:
+                var result = r.Expression == null ? "void" : Typed(r.Expression);
+                Cleanup(0);
+                Line("ret " + result);
+                return true;
+            case Evaluate e:
+                Release(e.Expression.Type, EmitValue(e.Expression));
+                break;
+            case Declare d:
+                Line($"store {Typed(d.Source)}, ptr %s{d.Slot.Id}");
+                live.Add(d.Slot);
+                break;
+            case Store s:
+                Write(s.Target, s.Source, false, false);
+                break;
+            case Branch b:
+                string yes = Label(), no = Label(), end = Label();
+                Test(EmitValue(b.Test), yes, no);
+                Mark(yes);
+                bool left = Block(b.Yes);
+                if (!left) Jump(end);
+                Mark(no);
+                bool right = Block(b.No);
+                if (!right) Jump(end);
+                if (left && right) return true;
+                Mark(end);
+                break;
+            case Transfer t:
+                var loop = loops.Peek();
+                Cleanup(loop.Depth);
+                Jump(t.Break ? loop.Exit : loop.Next);
+                return true;
+            case Loop w:
+                string check = Label(), body = Label(), next = Label(), done = Label();
+                Jump(w.PostTest ? body : check);
+                Mark(check);
+                Test(EmitValue(w.Test), body, done);
+                Mark(body);
+                loops.Push((done, next, live.Count));
+                if (!Block(w.Body)) Jump(next);
+                loops.Pop();
+                Mark(next);
+                Block(w.Update);
+                Jump(check);
+                Mark(done);
+                break;
+            default: throw new InvalidOperationException();
         }
         return false;
     }
 
     string Typed(Value v) => TypeOf(v.Type) + " " + EmitValue(v);
-    string Address(ByteAt a) => Temp($"getelementptr i8, {Typed(a.Buffer)}, {Typed(a.Index)}");
+    // Keep receiver storage alive across RHS evaluation, including calls that replace a field.
+    (string Address, Action Done) Locate(Place place)
+    {
+        switch (place)
+        {
+            case Load l: return ($"%s{l.Slot.Id}", () => { });
+            case Member m:
+                var obj = EmitValue(m.Receiver);
+                Guard(obj);
+                return (FieldAddress(m.Field, obj), () => Release(m.Receiver.Type, obj));
+            case ByteAt b:
+                var buffer = EmitValue(b.Buffer);
+                return (Temp($"getelementptr i8, ptr {buffer}, {Typed(b.Index)}"), () => Release(b.Buffer.Type, buffer));
+            default: throw new InvalidOperationException();
+        }
+    }
+
+    string Read(Place place, string address)
+    {
+        if (place is ByteAt)
+        {
+            var octet = Temp($"load i8, ptr {address}");
+            return Temp($"zext i8 {octet} to i32");
+        }
+        var value = Temp($"load {TypeOf(place.Type)}, ptr {address}");
+        Retain(place.Type, value);
+        return value;
+    }
+
+    readonly Stack<string> previous = new();
+    string Write(Place place, Value source, bool update, bool postfix)
+    {
+        var (address, done) = Locate(place);
+        if (update) previous.Push(Read(place, address));
+        string value = EmitValue(source);
+        string old = update ? previous.Pop() : "";
+        if (place is ByteAt)
+        {
+            var octet = Temp($"trunc i32 {value} to i8");
+            Line($"store i8 {octet}, ptr {address}");
+        }
+        else
+        {
+            if (place.Type.Counted) Release(place.Type, Temp($"load ptr, ptr {address}"));
+            Line($"store {TypeOf(place.Type)} {value}, ptr {address}");
+            if (update) Retain(place.Type, value);
+        }
+        done();
+        return postfix ? old : value;
+    }
+
     string Literal(string text)
     {
         var bytes = Encoding.UTF8.GetBytes(text + "\0");
         var data = string.Concat(bytes.Select(b => $"\\{b:X2}"));
         string name = "@str." + serial++;
-        module.AppendLine($"{name} = private constant [{bytes.Length} x i8] c\"{data}\"");
-        return name;
+        module.AppendLine($"{name} = private constant {{i64, [{bytes.Length} x i8]}} {{i64 -1, [{bytes.Length} x i8] c\"{data}\"}}");
+        return $"getelementptr (i8, ptr {name}, i64 8)";
+    }
+
+    string Call(Function f, string? receiver, string[] values)
+    {
+        var arguments = new List<string>();
+        if (receiver != null)
+        {
+            Guard(receiver);
+            arguments.Add("ptr " + receiver);
+        }
+        arguments.AddRange(f.Parameters.Select((p, i) => TypeOf(p.Type) + " " + values[i]));
+        string call = $"call {TypeOf(f.Result)} @{Name(f)}({string.Join(", ", arguments)})";
+        string result = "";
+        if (f.Result == Kind.Void) Line(call);
+        else result = Temp(call);
+        if (f.Import != null && f.Result == Kind.String) result = Concat(result, Literal(""));
+        for (int i = 0; i < values.Length; i++) Release(f.Parameters[i].Type, values[i]);
+        return result;
     }
 
     string EmitValue(Value v)
@@ -164,20 +260,28 @@ sealed class LLVM(NativeTarget target)
         switch (v)
         {
             case Constant c: return c.Type == Kind.String ? Literal(c.Data) : c.Data;
-            case Load l: return Temp($"load {type}, ptr %s{l.Slot.Id}");
+            case Place place:
+                var (address, done) = Locate(place);
+                var loaded = Read(place, address);
+                done();
+                return loaded;
+            case Update u: return Write(u.Target, u.Source, true, u.Postfix);
+            case Previous: return previous.Peek();
+            case Construct n:
+                var args = n.Arguments.Select(EmitValue).ToArray();
+                var obj = Allocate(n.Class);
+                Call(n.Class.Initialize, obj, []);
+                Call(n.Constructor, obj, args);
+                return obj;
             case Invoke i:
-                string args = string.Join(", ", i.Arguments.Select(Typed));
-                string call = $"call {type} @{Name(i.Target)}({args})";
-                if (v.Type != Kind.Void) return Temp(call);
-                Line(call);
-                return "";
-            case ByteAt b:
-                var octet = Temp($"load i8, ptr {Address(b)}");
-                return Temp($"zext i8 {octet} to i32");
+                var receiver = i.Receiver == null ? null : EmitValue(i.Receiver);
+                var result = Call(i.Target, receiver, i.Arguments.Select(EmitValue).ToArray());
+                if (i.Receiver != null) Release(i.Receiver.Type, receiver!);
+                return result;
             case ConvertValue cast:
-                var from = cast.Source.Type;
+                var from = cast.Source.Type.Tag;
                 if (cast.Type == Kind.String) return Concat(EmitValue(cast.Source), Literal(""));
-                string op = (from, cast.Type) switch
+                string op = (from, cast.Type.Tag) switch
                 {
                     (Kind.Float, Kind.Double) => "fpext",
                     (Kind.Double, Kind.Float) => "fptrunc",
@@ -186,7 +290,7 @@ sealed class LLVM(NativeTarget target)
                     (Kind.Char, Kind.Float or Kind.Double) => "uitofp",
                     (_, Kind.Float or Kind.Double) => "sitofp",
                     (Kind.Char, _) => "zext",
-                    _ => from > cast.Type ? "trunc" : "sext"
+                    _ => from > cast.Type.Tag ? "trunc" : "sext"
                 };
                 return Temp($"{op} {Typed(cast.Source)} to {type}");
             case Operation o: return Binary(o);
@@ -197,14 +301,36 @@ sealed class LLVM(NativeTarget target)
     string Binary(Operation o)
     {
         var a = EmitValue(o.Left);
+        if (o.Op is "&&" or "||")
+        {
+            string rhs = Label(), skip = Label(), join = Label(), tail = Label();
+            Test(a, o.Op == "&&" ? rhs : skip, o.Op == "&&" ? skip : rhs);
+            Mark(rhs);
+            var right = EmitValue(o.Right);
+            Jump(tail);
+            Mark(tail);
+            Jump(join);
+            Mark(skip);
+            Jump(join);
+            Mark(join);
+            return Temp($"phi i1 [ {a}, %{skip} ], [ {right}, %{tail} ]");
+        }
         var b = EmitValue(o.Right);
-        if (o.Type == Kind.String) return Concat(a, b);
-        var kind = o.Left.Type;
+        if (o.Type == Kind.String)
+        {
+            var combined = Concat(a, b);
+            Release(Kind.String, a);
+            Release(Kind.String, b);
+            return combined;
+        }
+        var kind = o.Left.Type.Tag;
+        var lhs = a;
+        var rhsValue = b;
         if (kind == Kind.String)
         {
             Runtime("strcmp", "i32", "ptr, ptr");
-            a = Temp($"call i32 @strcmp(ptr {a}, ptr {b})");
-            b = "0";
+            lhs = Temp($"call i32 @strcmp(ptr {a}, ptr {b})");
+            rhsValue = "0";
             kind = Kind.Int;
         }
         bool fp = kind is Kind.Float or Kind.Double;
@@ -223,14 +349,16 @@ sealed class LLVM(NativeTarget target)
             ">=" => fp ? "fcmp oge" : "icmp sge",
             _ => throw new InvalidOperationException()
         };
-        return Temp($"{op} {TypeOf(kind)} {a}, {b}");
+        var result = Temp($"{op} {TypeOf(kind)} {lhs}, {rhsValue}");
+        Release(o.Left.Type, a);
+        Release(o.Right.Type, b);
+        return result;
     }
 
-    // Prefix each owned string with a link to the preceding allocation.
     // NUL-terminated inputs live in the x64 address space, so both lengths fit in i64 together.
     string Concat(string a, string b)
     {
-        usesHeap = true;
+
         Runtime("strlen", "i64", "ptr");
         Runtime("malloc", "ptr", "i64");
         Runtime("memcpy", "ptr", "ptr, ptr, i64");
@@ -239,18 +367,7 @@ sealed class LLVM(NativeTarget target)
         var second = Temp($"call i64 @strlen(ptr {b})");
         var tail = Temp($"add i64 {second}, 1");
         var total = Temp($"add i64 {first}, {tail}");
-        var size = Temp($"add i64 {total}, 8");
-        var node = Temp($"call ptr @malloc(i64 {size})");
-        string fail = Label(), ok = Label();
-        Test(Temp($"icmp eq ptr {node}, null"), fail, ok);
-        Mark(fail);
-        Line("call void @abort()");
-        Line("unreachable");
-        Mark(ok);
-        var older = Temp("load ptr, ptr @code.heap");
-        Line($"store ptr {older}, ptr {node}");
-        Line($"store ptr {node}, ptr @code.heap");
-        var buffer = Temp($"getelementptr i8, ptr {node}, i64 8");
+        var buffer = AllocateBytes(total);
         var suffix = Temp($"getelementptr i8, ptr {buffer}, i64 {first}");
         Line($"call ptr @memcpy(ptr {buffer}, ptr {a}, i64 {first})");
         Line($"call ptr @memcpy(ptr {suffix}, ptr {b}, i64 {tail})");
