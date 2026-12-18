@@ -75,7 +75,7 @@ class Program {
         let nested = [[1], [2, 3]];
         if (jagged[1][0] != 3 || nested[1][1] != 3) { return; }
         int total = 0;
-        foreach (let n in [1, 2, 3, 4]) {
+        foreach (n in [1, 2, 3, 4]) {
             if (n == 2) { continue; }
             if (n == 4) { break; }
             total += n;
@@ -118,7 +118,7 @@ class Program {
         if (list.count != 20 || list.capacity < 20 || list[0] != 55 || !list.contains(19)) { return; }
         list[0] = 0;
         int seen = 0;
-        foreach (let n in list) { list.clear(); seen += n; }
+        foreach (n in list) { list.clear(); seen += n; }
         if (seen != 190 || list.count != 0) { return; }
 
         let stack = new Stack<string>();

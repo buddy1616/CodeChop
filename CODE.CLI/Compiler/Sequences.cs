@@ -52,7 +52,7 @@ public sealed partial class Compilation
                 expected = new(candidates[0]);
                 items = items.Select(v => Coerce(At(node), v, expected.Element)).ToArray();
             }
-            return new ArrayNew(expected, Number(items.Length), items);
+            return new ArrayNew(expected, Number(items.Length), items) { Site = At(node) };
         }
 
         Value[] CallValues(ParserRuleContext node, Value? receiver, string name, ExprContext[] expressions)
@@ -68,12 +68,16 @@ public sealed partial class Compilation
         }
 
         Value Method(ParserRuleContext node, Value receiver, string name, params Value[] args) =>
-            Call(node, name, null, receiver, args);
+            Call(node, name, null, receiver, args) with { Site = At(node) };
 
         Scope ForEach(EachContext node)
         {
             var name = node.ID().GetText();
-            if (locals.ContainsKey(name) || name is "this" or "base") throw Fail(node, "Duplicate iteration variable " + name);
+            if (node.spec()?.GetText() == "let") throw Fail(node, "Omit let in foreach declarations");
+            var field = fn.Owner?.Root.Fields(name).Any(p => index.Accessible(Join(p.Class.Name, name), scopeName)) == true;
+            if (name is "this" or "base" || locals.ContainsKey(name) || field ||
+                fn.Owner?.Bases.Any(b => b.Alias == name) == true || index.aliases.ContainsKey(Join(scopeName, name)))
+                throw Fail(node, "Duplicate iteration variable " + name);
             var source = Expr(node.expr());
             facts.Clear();
             var scope = new Scope([]);
@@ -90,8 +94,8 @@ public sealed partial class Compilation
                 var counter = Temporary(Kind.Int);
                 scope.Steps.Add(new Declare(counter, Number(0)));
                 var i = new Load(counter);
-                loop = new(new Operation(Kind.Bool, "<", i, new ArrayLength(read)), [], [new Store(i, new Operation(Kind.Int, "+", i, Number(1)))], false);
-                current = new Element(read, i);
+                loop = new(new Operation(Kind.Bool, "<", i, new ArrayLength(read) { Site = At(node.expr()) }), [], [new Store(i, new Operation(Kind.Int, "+", i, Number(1)))], false);
+                current = new Element(read, i) { Site = At(node.expr()) };
             }
             else
             {
@@ -99,7 +103,7 @@ public sealed partial class Compilation
                 current = Method(node, read, "current");
             }
             if (current.Type == Kind.Void) throw Fail(node, "Expected iteration value");
-            if (node.spec().GetText() != "let") current = Require(node, current, index.ResolveType(node.spec(), scopeName, At(node)));
+            if (node.spec() != null) current = Require(node, current, index.ResolveType(node.spec(), scopeName, At(node)));
             loop.Body.Add(new Declare(DeclareSlot(name, current.Type), current));
             loopDepth++;
             Block(node.block().statement(), loop.Body);

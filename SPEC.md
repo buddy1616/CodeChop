@@ -1,4 +1,4 @@
-# CODE language specification · Phase 6
+# CODE language specification · Phase 6.1
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -112,7 +112,7 @@ Each `new` produces a distinct heap allocation, including for empty classes. The
 
 Constructors use the unqualified class name without a return type. A class with no declared constructor gets a parameterless constructor. Constructors follow the overload rules below. Arguments evaluate left to right before allocation. Fields start as zero, false, empty string or null as appropriate. Explicit initializers run in declaration order in the instance scope, then the constructor body runs. Standard mode uses the same constructor lookup and requires a parameterless Program constructor.
 
-Class locals, arguments, results and fields carry strong references. Assignment shares an instance. Rebinding a parameter changes the local binding, while mutation through it affects the caller's instance. Equality compares identity. References to different branches compare equal when they belong to the same complete allocation. Assignment accepts the same class, a unique superclass conversion or null. Untyped `let p = null;` still infers ptr. Use `Counter p = null;` for a nullable Counter. Null member access terminates via abort.
+Class locals, arguments, results and fields carry strong references. Assignment shares an instance. Rebinding a parameter changes the local binding, while mutation through it affects the caller's instance. Equality compares identity. References to different branches compare equal when they belong to the same complete allocation. Assignment accepts the same class, a unique superclass conversion or null. Untyped `let p = null;` still infers ptr. Use `Counter p = null;` for a nullable Counter. Null member access reports a runtime error.
 
 ### Inheritance and contracts
 
@@ -183,7 +183,7 @@ let name = Terminal.receiveLine(); // string even for numeric input
 
 Double-quoted literals always infer `string`, including numeric text and leading zeros. Single-quoted characters infer `char`. Inference never parses a string as a number.
 
-Decimal integers default to int or long by range. Use L for long and f or F for float. Decimal fractions default to double. Single quotes denote a byte character. Operators in descending precedence are parentheses and calls, unary minus and !, then `* / %`, then `+ -`, then `< <= > >=`, then `== !=`. Numeric operands promote to at least int and the wider type in the table. Widening is implicit. Numeric conversions such as `int(x)` allow explicit narrowing. Integer division truncates toward zero. Remainder requires integers. Integer add, subtract and multiply wrap. Division by zero, signed division overflow and out-of-range floating-to-integer conversions lack checked semantics. Avoid them. Boolean and pointer equality are supported.
+Decimal integers default to int or long by range. Use L for long and f or F for float. Decimal fractions default to double. Single quotes denote a byte character. Operators in descending precedence are parentheses and calls, unary minus and !, then `* / %`, then `+ -`, then `< <= > >=`, then `== !=`. Numeric operands promote to at least int and the wider type in the table. Widening is implicit. Numeric conversions such as `int(x)` allow explicit narrowing. Integer division truncates toward zero. Remainder requires integers. Integer add, subtract and multiply wrap. Integer division and remainder check for zero divisors and signed overflow. Out-of-range floating-to-integer conversions remain unchecked. Boolean and pointer equality are supported.
 
 ### Control flow and updates
 
@@ -195,7 +195,7 @@ Boolean `&&` and `||` short-circuit. They bind below equality, with `&&` tighter
 
 Literals use UTF-8 bytes with a trailing zero. Supported escapes include `\\`, `\"`, `\n`, `\r` and `\t`. Strings cannot contain embedded NUL. Equality compares bytes. Concatenation requires two strings. Literals have static storage and an immortal count. Concatenation and `string(p)` allocate immutable owned copies.
 
-Arrays, objects and dynamic strings use non-atomic reference counting. A new allocation owns one reference. Reading a counted value retains it before the source can be released. Assignment transfers the evaluated reference and releases the previous destination, including for self-assignment. Calls borrow operands, with the callee retaining its parameter and receiver slots. Returning a reference transfers ownership to the caller before releasing the callee's locals. Discarded expressions, scope exit, loop transfers and early returns release owned references. At zero, a class-specific destructor releases counted fields recursively and frees storage. Allocation failure aborts.
+Arrays, objects and dynamic strings use non-atomic reference counting. A new allocation owns one reference. Reading a counted value retains it before the source can be released. Assignment transfers the evaluated reference and releases the previous destination, including for self-assignment. Calls borrow operands, with the callee retaining its parameter and receiver slots. Returning a reference transfers ownership to the caller before releasing the callee's locals. Discarded expressions, scope exit, loop transfers and early returns release owned references. At zero, a class-specific destructor releases counted fields recursively and frees storage. Allocation failure reports a runtime error.
 
 Strong cycles cannot be collected automatically. Clear a link with `null` while the cycle is reachable. Very deep destruction chains can exhaust the native stack. There is no tracing collector, thread-safe ownership, user-defined finalization or cleanup guarantee on abnormal termination.
 
@@ -257,6 +257,52 @@ A .codeproj can also stand alone.
 
 Paths resolve from the containing manifest. Project directories and additional directories are searched recursively for .code files. Exclusions are exact file paths. Omit target for the host default on Windows or Linux x64. Set linux-x64 for native Linux builds or win-x64 for Windows cross-compilation. Run requires a compatible host. Only Exe is implemented. Unknown JSON keys are rejected to avoid silently ignoring build settings.
 
+## Native runtime diagnostics
+
+A checked failure flushes buffered output, writes a diagnostic to standard error and exits with status 1. The report includes the error type, a message, relevant values and the source filename with one-based line and column. The position refers to the start of the failing expression or statement. For calls into the standard library, the report also includes the application call site.
+
+```text
+Runtime error: IndexOutOfBounds
+  Index is outside the array.
+  Index: 100
+  Array length: 3
+  Location: Test.code:4:1
+```
+
+The compiler checks array length and indices, null dereferences, native allocation results, integer division and remainder by zero, and signed division overflow. The same reporter handles terminal input allocation failures, bad collection indices, empty stack or queue reads, duplicate dictionary inserts and missing dictionary reads. It uses constant text, a fixed stack buffer for decimal formatting and descriptor 2. It works with `--no-stdlib` and needs no CODE heap allocation.
+
+Use the terminating statement `runtimeError("InvalidSize", "Expected a positive size.", "Size", size);` in application or library code. The first two strings are required literals. Optionally provide up to two pairs of a literal label and an integer expression convertible to long. Arguments evaluate left to right. This statement ends control flow. There is no handler, recovery or stack unwinding in this phase. Arbitrary external code and non-null unsafe pointers can still cause native faults outside these checks.
+
+## Named struct initialization
+
+```code
+struct Point { int x; int y; }
+struct Line { Point start; Point end; }
+let lines = [new Line {
+    start = new Point { y = 5, x = 2 + 1 },
+    end = new Point { x = 8 }
+}];
+```
+
+`new Point { ... }` allocates a single instance, runs ordinary parameterless construction, then evaluates and stores the named fields in source order. Omitted fields retain their constructed values. Empty braces and a trailing comma are allowed. Each field must be accessible, writable, type-compatible and named at most once. Replacing a counted field releases its old reference. The syntax applies to `struct` declarations only. Assignment and comparison retain normal reference semantics.
+
+## Inline data
+
+```code
+<<DATA as header
+name, path
+"Ada", C:\work
+<<EOF
+
+Terminal.send(header);
+```
+
+The opening and closing markers each occupy a dedicated line. Space and tab indentation and trailing horizontal whitespace on marker lines are ignored. The name must be an identifier. No semicolon follows the closing marker. The payload starts immediately after the opener's LF or CRLF and ends just before the first standalone `<<EOF` line, including the line ending preceding that line. Adjacent markers produce an empty string.
+
+Payload characters retain their original indentation, blank lines, line endings, quotation marks and backslashes. There is no escape or interpolation processing. Comments, CODE syntax and non-standalone markers are ordinary data. Markers in source comments or quoted strings do not open a block. As with other CODE strings, embedded zero bytes are unsupported.
+
+Each declaration binds an immutable string in its enclosing scope using normal name and collision checks. Local declarations are block-scoped. Referenced data is stored in the executable as UTF-8 constant storage. It requires no runtime file access. See [InlineData.code](examples/InlineData.code).
+
 ## Arrays
 
 ```code
@@ -265,12 +311,12 @@ let numbers = make(3);
 numbers[0] = 10;
 let names = ["Buddy", "Nova", "Lavonne"];
 int[][] rows = [[1], [2, 3]];
-foreach (let row in rows) {
+foreach (row in rows) {
     foreach (int n in row) { numbers[1] += n; }
 }
 ```
 
-`T[]` is a fixed-length counted reference. Assignment shares the array and equality compares identity. Element types are invariant. An index or length must convert to int. Indices start at zero and `.length` is read-only. A null access, negative length or index outside the array aborts the program. Zero length is valid. Raw pointer and string byte indexing retain their previous unchecked behavior.
+`T[]` is a fixed-length counted reference. Assignment shares the array and equality compares identity. Element types are invariant. An index or length must convert to int. Indices start at zero and `.length` is read-only. A null access, negative length or index outside the array reports a runtime error. Zero length is valid. Raw pointer and string byte indexing retain their previous unchecked behavior.
 
 An initializer uses the declared element type when available. Otherwise a unique type among the elements must accept all values. Give an empty initializer a type, for example `int[] values = [];`. Use parentheses for a Boolean element type, as in `(Walker & Talker)[]`. Jagged arrays store references to independently allocated rows. `new int[n][]` creates n null row references.
 
@@ -323,7 +369,7 @@ foreach (int score in scores) {
 }
 ```
 
-Compound indexed assignments capture the receiver and key once. Use ordinary assignment or compound assignment for custom indexers. The iteration variable is local to each iteration. `let` infers its type from the element or `current()`. Continue advances to the next element and break exits. Arrays read live elements at each step. Class iterators define their own mutation behavior.
+Compound indexed assignments capture the receiver and key once. Use ordinary assignment or compound assignment for custom indexers. The iteration variable is local to each iteration. Use `foreach (item in items)` to infer the type from the element or `current()`, or `foreach (Point item in items)` to specify it. The loop always introduces a new variable. Reusing an accessible variable name or writing `let` in this declaration is an error. Ordinary inferred locals still require `let`. Continue advances to the next element and break exits. Arrays read live elements at each step. Class iterators define their own mutation behavior.
 
 ## Standard collections
 
@@ -336,7 +382,7 @@ Compound indexed assignments capture the receiver and key once. Use ordinary ass
 | `Queue<T>` | `enqueue`, `dequeue`, `peek`, `clear`, `count`. A growing circular buffer gives amortized constant-time enqueue and constant-time dequeue. |
 | `Dictionary<K, V>` | `add`, `remove`, `containsKey`, `clear`, `count`, brackets. Assignment inserts or replaces. Remove returns whether a key existed. Iteration yields keys in insertion order. |
 
-All four create shallow snapshots for iteration, with linear time and storage. Later collection changes do not change the sequence. Referenced objects remain shared. Removal and clear release obsolete references. Invalid indices, empty pop, peek or dequeue, duplicate dictionary add and missing dictionary reads abort.
+All four create shallow snapshots for iteration, with linear time and storage. Later collection changes do not change the sequence. Referenced objects remain shared. Removal and clear release obsolete references. Invalid indices, empty pop, peek or dequeue, duplicate dictionary add and missing dictionary reads report runtime errors.
 
 The dictionary uses parallel lists and linear key search. It uses CODE equality, including string content, object identity across superclass views, array identity and ordinary numeric comparison. Floating-point NaN does not compare equal to itself. See [the example](examples/Collections.code).
 

@@ -1,6 +1,4 @@
 namespace Collections {
-    private extern "msvcrt.dll" "libc.so.6" cdecl "abort" void invalidAccess();
-
     // Iteration uses a shallow snapshot. Mutating the collection is safe
     // during traversal and never changes the remaining sequence.
     class Cursor<T> {
@@ -36,14 +34,18 @@ namespace Collections {
             count++;
         }
         void insert(int index, T value) {
-            if (index < 0 || index > count) { invalidAccess(); }
+            if (index < 0 || index > count) {
+                runtimeError("IndexOutOfBounds", "Index is outside the list.", "Index", index, "Count", count);
+            }
             reserve();
             for (int i = count; i > index; i--) { items[i] = items[i - 1]; }
             items[index] = value;
             count++;
         }
         void removeAt(int index) {
-            if (index < 0 || index >= count) { invalidAccess(); }
+            if (index < 0 || index >= count) {
+                runtimeError("IndexOutOfBounds", "Index is outside the list.", "Index", index, "Count", count);
+            }
             count--;
             for (int i = index; i < count; i++) { items[i] = items[i + 1]; }
             items[count] = empty;
@@ -58,11 +60,15 @@ namespace Collections {
             return false;
         }
         T get(int index) {
-            if (index >= count) { invalidAccess(); }
+            if (index < 0 || index >= count) {
+                runtimeError("IndexOutOfBounds", "Index is outside the list.", "Index", index, "Count", count);
+            }
             return items[index];
         }
         void set(int index, T value) {
-            if (index >= count) { invalidAccess(); }
+            if (index < 0 || index >= count) {
+                runtimeError("IndexOutOfBounds", "Index is outside the list.", "Index", index, "Count", count);
+            }
             items[index] = value;
         }
         Cursor<T> iterator() {
@@ -77,7 +83,10 @@ namespace Collections {
         int count;
 
         void push(T value) { items.add(value); count++; }
-        T peek() { return items[count - 1]; }
+        T peek() {
+            if (count == 0) { runtimeError("EmptyStack", "Cannot read from an empty stack."); }
+            return items[count - 1];
+        }
         T pop() {
             let result = peek();
             count--;
@@ -111,7 +120,7 @@ namespace Collections {
             count++;
         }
         T peek() {
-            if (count == 0) { invalidAccess(); }
+            if (count == 0) { runtimeError("EmptyQueue", "Cannot read from an empty queue."); }
             return items[head];
         }
         T dequeue() {
@@ -152,7 +161,7 @@ namespace Collections {
             count++;
         }
         void add(K key, V value) {
-            if (containsKey(key)) { invalidAccess(); }
+            if (containsKey(key)) { runtimeError("DuplicateKey", "The dictionary already contains this key."); }
             append(key, value);
         }
         bool remove(K key) {
@@ -163,7 +172,11 @@ namespace Collections {
             count--;
             return true;
         }
-        V get(K key) { return values[find(key)]; }
+        V get(K key) {
+            int i = find(key);
+            if (i < 0) { runtimeError("KeyNotFound", "The dictionary does not contain this key."); }
+            return values[i];
+        }
         void set(K key, V value) {
             int i = find(key);
             if (i < 0) { append(key, value); }

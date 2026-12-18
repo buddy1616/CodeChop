@@ -45,11 +45,14 @@ sealed partial class LLVM(NativeTarget target)
     {
         // MSVC x64 objects reference this marker when they use floating point.
         if (target.Windows) module.AppendLine("@_fltused = global i32 0");
+        program = compilation;
         var reachable = compilation.Reachable();
         allocated.UnionWith(reachable.SelectMany(f => f.Allocations));
         usedSlots.UnionWith(compilation.UsedSlots);
         foreach (var f in reachable)
         {
+            site = f.At;
+            inLibrary = compilation.IsLibrary(f);
             var types = f.Parameters.Select(p => TypeOf(p.Type)).ToArray();
             var result = TypeOf(f.Result);
             if (f.Import is { } ext)
@@ -85,6 +88,7 @@ sealed partial class LLVM(NativeTarget target)
         Line("ret i32 0");
         code.AppendLine("}");
         EmitLifetimeHelpers();
+        EmitDiagnostics();
         return module.Append(code).ToString();
     }
 
@@ -130,6 +134,9 @@ sealed partial class LLVM(NativeTarget target)
     {
         switch (step)
         {
+            case Failure failure:
+                Report(failure.At, failure.Error, failure.Message, failure.Details.Select(d => (d.Label, EmitValue(d.Number))).ToArray());
+                return true;
             case Scope s: return Block(s.Steps);
             case Return r:
                 var result = r.Expression == null ? "void" : Typed(r.Expression);
@@ -201,6 +208,7 @@ sealed partial class LLVM(NativeTarget target)
             case Element e: return LocateElement(e);
             case ByteAt b:
                 var buffer = EmitValue(b.Buffer);
+                Guard(buffer);
                 return (Temp($"getelementptr i8, ptr {buffer}, {Typed(b.Index)}"), () => Release(b.Buffer.Type, buffer));
             default: throw new InvalidOperationException();
         }
@@ -221,6 +229,8 @@ sealed partial class LLVM(NativeTarget target)
     readonly Stack<string> previous = new();
     string Write(Place place, Value source, bool update, bool postfix)
     {
+        var saved = site;
+        site = place.Site ?? site;
         var (address, done) = Locate(place);
         if (update) previous.Push(Read(place, address));
         string value = EmitValue(source);
@@ -237,16 +247,19 @@ sealed partial class LLVM(NativeTarget target)
             if (update) Retain(place.Type, value);
         }
         done();
+        site = saved;
         return postfix ? old : value;
     }
 
+    readonly Dictionary<string, string> literals = [];
     string Literal(string text)
     {
+        if (literals.TryGetValue(text, out var existing)) return existing;
         var bytes = Encoding.UTF8.GetBytes(text + "\0");
         var data = string.Concat(bytes.Select(b => $"\\{b:X2}"));
         string name = "@str." + serial++;
         module.AppendLine($"{name} = private constant {{i64, [{bytes.Length} x i8]}} {{i64 -1, [{bytes.Length} x i8] c\"{data}\"}}");
-        return $"getelementptr (i8, ptr {name}, i64 8)";
+        return literals[text] = $"getelementptr (i8, ptr {name}, i64 8)";
     }
 
     string Call(Function f, string? receiver, string[] values, bool dynamicCall = false, string? slot = null)
@@ -261,15 +274,33 @@ sealed partial class LLVM(NativeTarget target)
         }
         arguments.AddRange(f.Parameters.Select((p, i) => TypeOf(p.Type) + " " + values[i]));
         string call = $"call {TypeOf(f.Result)} {callee}({string.Join(", ", arguments)})";
+        string? caller = null;
+        if (!inLibrary && f.Import == null && program.IsLibrary(f))
+        {
+            tracksCaller = true;
+            caller = Temp("load ptr, ptr @code.caller");
+            var location = Literal($"  Called from: {Position(site)}\n");
+            Line($"store ptr {location}, ptr @code.caller");
+        }
         string result = "";
         if (f.Result == Kind.Void) Line(call);
         else result = Temp(call);
+        if (caller != null) Line($"store ptr {caller}, ptr @code.caller");
         if (f.Import != null && f.Result == Kind.String) result = Concat(result, Literal(""));
         for (int i = 0; i < values.Length; i++) Release(f.Parameters[i].Type, values[i]);
         return result;
     }
 
     string EmitValue(Value v)
+    {
+        var saved = site;
+        site = v.Site ?? site;
+        var result = EmitExpression(v);
+        site = saved;
+        return result;
+    }
+
+    string EmitExpression(Value v)
     {
         string type = TypeOf(v.Type);
         switch (v)
@@ -298,6 +329,14 @@ sealed partial class LLVM(NativeTarget target)
                 var args = n.Arguments.Select(EmitValue).ToArray();
                 var obj = Allocate(n.Class);
                 Call(n.Constructor, obj, args);
+                foreach (var init in n.Fields)
+                {
+                    var receiverPtr = init.Path == null ? obj : AdjustAddress(obj, n.Class, init.Path);
+                    var cell = FieldAddress(init.Field, receiverPtr);
+                    var value = Typed(init.Value);
+                    if (init.Field.Type.Counted) Release(init.Field.Type, Temp($"load ptr, ptr {cell}"));
+                    Line($"store {value}, ptr {cell}");
+                }
                 return obj;
             case Invoke i:
                 string? dynamicSlot = null;
@@ -369,6 +408,7 @@ sealed partial class LLVM(NativeTarget target)
             kind = Kind.Int;
         }
         bool fp = kind is Kind.Float or Kind.Double;
+        if (!fp && o.Op is "/" or "%") CheckDivision(kind, a, b);
         string op = o.Op switch
         {
             "+" => fp ? "fadd" : "add",
@@ -397,7 +437,8 @@ sealed partial class LLVM(NativeTarget target)
         Runtime("strlen", "i64", "ptr");
         Runtime("malloc", "ptr", "i64");
         Runtime("memcpy", "ptr", "ptr, ptr, i64");
-        Runtime("abort", "void", "");
+        Guard(a);
+        Guard(b);
         var first = Temp($"call i64 @strlen(ptr {a})");
         var second = Temp($"call i64 @strlen(ptr {b})");
         var tail = Temp($"add i64 {second}, 1");

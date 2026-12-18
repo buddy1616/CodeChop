@@ -19,6 +19,7 @@ public sealed class ClassDef
     }
 
     public string Name { get; }
+    public bool IsStruct { get; init; }
     public CodeType Type => new(Kind.Object, this);
     public List<Field> Fields { get; } = [];
     public List<Function> Constructors { get; } = [];
@@ -51,7 +52,7 @@ public sealed class Function(string name, Location at, CodeType result, Paramete
     public HashSet<Function> Calls { get; } = [];
 }
 public record Slot(int Id, CodeType Type);
-public abstract record Value(CodeType Type);
+public abstract record Value(CodeType Type) { public Location? Site { get; init; } }
 public record Constant(CodeType Kind, string Data) : Value(Kind);
 public abstract record Place(CodeType StorageType) : Value(StorageType);
 public record Load(Slot Slot) : Place(Slot.Type);
@@ -64,7 +65,12 @@ public record Inspect(Value Source, Formula Test) : Value(Kind.Bool);
 public record Route(View Path, Function? Method = null, Field? Field = null);
 public record ProjectView(Value Source, ClassDef Target, Dictionary<ClassDef, Route> Routes) : Value(Target.Type);
 public record Adjust(Value Source, View Path, bool Qualified = false) : Value(Path.Class.Type);
-public record Construct(ClassDef Class, Function Constructor, Value[] Arguments) : Value(Class.Type);
+public record FieldInit(Field Field, View? Path, Value Value);
+public record Construct(ClassDef Class, Function Constructor, Value[] Arguments) : Value(Class.Type)
+{
+    public List<FieldInit> Fields { get; } = [];
+}
+public record Failure(Location At, string Error, string Message, (string Label, Value Number)[] Details) : Step;
 public record ByteAt(Value Buffer, Value Index) : Place(Kind.Int);
 public record Previous(CodeType Kind) : Value(Kind);
 public record Update(Place Target, Value Source, bool Postfix) : Value(Target.Type);

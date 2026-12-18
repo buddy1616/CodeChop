@@ -17,23 +17,15 @@ sealed partial class LLVM
         return Temp($"getelementptr {ViewType(field.Owner)}, ptr {receiver}, i32 0, i32 2, i32 {field.Index}");
     }
 
-    void Guard(string pointer)
-    {
-        Runtime("abort", "void", "");
-        string fail = Label(), ok = Label();
-        Test(Temp($"icmp eq ptr {pointer}, null"), fail, ok);
-        Mark(fail);
-        Line("call void @abort()");
-        Line("unreachable");
-        Mark(ok);
-    }
+    void Guard(string pointer) =>
+        Check(Temp($"icmp ne ptr {pointer}, null"), "NullReference", "Cannot access a null reference.");
 
     string AllocateBytes(string size)
     {
         Runtime("malloc", "ptr", "i64");
         var total = Temp($"add i64 {size}, 8");
         var header = Temp($"call ptr @malloc(i64 {total})");
-        Guard(header);
+        Check(Temp($"icmp ne ptr {header}, null"), "AllocationFailure", "Native memory allocation failed.", ("Bytes", total));
         Line($"store i64 1, ptr {header}");
         return Temp($"getelementptr i8, ptr {header}, i64 8");
     }
