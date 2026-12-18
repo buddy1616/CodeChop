@@ -54,6 +54,8 @@ The CLI compiles the named application files alongside the selected standard lib
 
 ## Native objects
 
+Run `codec run examples/Constraints.code` to try Boolean class types, aliases and runtime narrowing. The example accepts a walking, talking person and skips a paused subclass.
+
 Run `codec run examples/Inheritance.code --emit-ir` to see a call through a Walker reference dispatch to Person and use both superclass aliases. It prints `Ada is walking`.
 
 Run `codec run examples/Objects.code --emit-ir` to try constructors, field initialization, shared references and independent instances. The Standard bootstrap constructs a real Program. Classes use reference identity, and generated native code reference-counts objects and dynamic strings. See [the specification](SPEC.md) for ownership, loop semantics and limitations.

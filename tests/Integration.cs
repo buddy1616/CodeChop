@@ -317,9 +317,9 @@ try
     Check(objectIr.Contains("%class.main.Sample = type { i1, i64, i8, i32, float, double, ptr, ptr, ptr }")
         && objectIr.Split("define internal void @code.main.Sample.advance(ptr %p0)").Length == 2
         && objectIr.Contains("getelementptr %view.main.Sample"), "one shared implementation and native mixed-width field layout");
-    async Task WindowsObjects(string expected)
+    async Task WindowsObjects(string expected,string defaultSpace="main")
     {
-        Project.Save(objProject,new Project("Object",Target:"win-x64",Optimize:true));
+        Project.Save(objProject,new Project("Object",Target:"win-x64",Optimize:true,DefaultNamespace:defaultSpace));
         var objectPe = await Project.Build(objProject);
         using (var reader = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(objectPe)))
             Check(!reader.HasMetadata && reader.PEHeaders.CorHeader == null &&
@@ -450,7 +450,145 @@ try
     Check(order.Exit == 0 && order.Output.Trim() == "ABC" && !File.ReadAllText(binary + ".ll").Contains("@dead"),
         "construct branches once in declaration order, preserve null and prune unused virtual dependencies");
 
+    File.WriteAllText(types, """
+        namespace Foo {
+            public public class Bar : Middle, Talker {
+                public def say as talk;
+                string talk() { return "talk"; }
+                int sum() { return steps + words; }
+            }
+            global string format(int n) { return "bad"; }
+        }
+        namespace Other {
+            class Bar {}
+            global string format(string s) { return s; }
+        }
+        public protected class Walker {
+            int steps = 3;
+            public string walk() { return "walk"; }
+        }
+        class Middle : Walker {}
+        class Talker { protected int words = 4; string talk(); }
+        class Networked : Foo.Bar {}
+        struct Box { Both item; }
+        global def Both as Walker & Talker;
+        global def Print as Terminal.sendLine;
+        class Cat { int n; string sound() { return "cat"; } }
+        class Dog { int n; void extra() {} string sound() { return "dog"; } }
+        """);
+    File.WriteAllText(app, """
+        def Bar as F.Bar;
+        def F as Foo;
+        Both make() { return new Bar(); }
+        string local(Walker & !Networked item) { return item.walk(); }
+        string describe(Walker | Talker item) {
+            if (item is Walker & Talker && item is !Networked) {
+                Walker w = item;
+                if (w == item) { return local(item) + item.talk(); }
+            }
+            return "";
+        }
+        string sound(Cat | Dog pet) { pet.n = 1; if (pet.n == 1) { return pet.sound(); } return ""; }
+        class Program {
+            void main() {
+                let b = new Box();
+                b.item = make();
+                let x = new Bar();
+                if (x.sum() != 7 || x.say() != "talk") { return; }
+                if (describe(b.item) != "walktalk" || describe(new Networked()) != "") { return; }
+                Walker w = new Networked();
+                if (!(w is Networked) || w is (Walker | Talker) & !Networked) { return; }
+                if (w is Walker | Talker & !Networked) {
+                    if (sound(new Cat()) + sound(new Dog()) == "catdog") { Show(format(message)); }
+                }
+                def Show as Print;
+                def message as "constraints";
+            }
+        }
+        """);
+    Project.Save(objProject,new Project("Object",DefaultNamespace:"Demo.App"));
+    await Native(objProject,"constraints");
+    await WindowsObjects("constraints","Demo.App");
+
+    File.WriteAllText(hello, """
+        class Root { int n; }
+        class Left : Root {}
+        class Right : Root {}
+        class Diamond : Left as left, Right as right {}
+        void select(Left | Right value) {
+            if (value is Diamond) {
+                value.left.n = 4;
+                if (value.left.n != value.right.n) { Terminal.sendLine("separate"); }
+            }
+        }
+        select(new Diamond());
+        """);
+    var selected = await Codec("run",hello);
+    Check(selected.Exit==0 && selected.Output.Trim()=="separate","explicit diamond branch after narrowing");
+
+    File.WriteAllText(hello, """
+        namespace Hidden { private class Symbol {} }
+        namespace Visible { class Symbol { int read() { return 10; } } }
+        namespace Tools {
+            class Value { int number = 5; }
+            global def CreateType as Value;
+            global def Read as Visible.Symbol.read;
+        }
+        namespace main.Tools { class Value { int number = 2; } }
+        class Value { int number = 1; }
+        class Program {
+            private int choose(int x) { return 0; }
+            public int choose(long x) { return 1; }
+            void main() {
+                let a = new CreateType();
+                if (a.number == 5 && new Symbol().Read() == 10) { Terminal.sendLine("scopes"); }
+            }
+        }
+        """);
+    var scoped = await Codec("run",hello);
+    Check(scoped.Exit==0 && scoped.Output.Trim()=="scopes","alias declaration scope, method receiver and accessible suffix lookup");
+
+    foreach (var own in new[]{"public","private","protected","global"})
+    foreach (var contents in new[]{"public","private","protected","global"})
+    {
+        var source = $"namespace Outer {{ {own} {contents} class C {{ void f() {{}} }} }} new Outer.C().f();";
+        var errors = new Compilation([("visibility.code",source)],"Freeball","visibility").Errors;
+        bool allowed = (own is "public" or "global") && (contents is "public" or "global");
+        Check(allowed ? errors.Count==0 : errors.Any(e=>e.Message.Contains("Inaccessible")),
+            $"visibility {own} {contents}");
+    }
+    var nested = new Compilation([("nested.code","""
+        private protected namespace Outer {
+            namespace Inner {
+                public class A { int n; }
+                public class B : A { public int read() { return n; } }
+            }
+            global int read() { return new Inner.B().read(); }
+        }
+        read();
+        """)],"Freeball","nested");
+    Check(nested.Errors.Count==0,"protected namespace preserves protected content default");
+
     foreach (var (source, diagnostic) in new[] {
+        ("class A { private A() {} } new A();", "Inaccessible constructor"),
+        ("namespace N { private class Foo {} } new N.Foo();", "Inaccessible"),
+        ("class A {} class B {} void f(A a) {} void g(A | B x) { if (x is A) { if (true) { x = new B(); } f(x); } } g(null);", "Expected"),
+        ("class A {} class B : A {} void f(B & !A b) {} f(null);", "Contradictory"),
+        ("class A {} class B {} void f(A & B b) {} f(new A());", "Expected"),
+        ("class A {} class B : A {} void f(A & !B a) {} A x = new B(); f(x);", "Expected"),
+        ("class A { void f() {} } class B {} void g(A | B x) { x.f(); } g(new B());", "Unavailable"),
+        ("class A { void f() {} } class B {} void g(A | B x) { if (x is A) { x = new B(); x.f(); } } g(new B());", "Unavailable"),
+        ("class A { int n; } class B : A {} class C : A {} class D : B,C {} void g(B & C x) { A a = x; } g(new D());", "Ambiguous"),
+        ("class A { global int n; } new A();", "Global field"),
+        ("namespace N { private class Hidden {} global Hidden leak() { return null; } } leak();", "exposes inaccessible"),
+        ("namespace N { private class Hidden {} global def Open as Hidden; } new Open();", "Inaccessible"),
+        ("class A { private int n; } let n = new A().n;", "Inaccessible"),
+        ("class A { private void f() {} public def expose as f; } new A().expose();", "Inaccessible"),
+        ("def A as B; def B as A; int n = 0;", "Circular alias"),
+        ("def A as missing; int n = 0;", "Invalid alias target"),
+        ("def A as 1; def A as 2; int n = 0;", "Duplicate"),
+        ("namespace A { global def M as 1; } namespace B { global def M as 2; } int n = 0;", "Duplicate global"),
+        ("namespace A { class C {} } namespace B { class C {} } def T as C; int n = 0;", "Ambiguous"),
         ("class A { void f(); } class B { void f() {} } class C { void f() {} } class D : A, B, C {} new D();", "Ambiguous implementations"),
         ("class A {} class B {} class C : A, B { void f(A a) {} void f(B b) {} } let c = new C(); c.f(c);", "Ambiguous"),
         ("class A : B {} class B : A {}", "Circular inheritance"),

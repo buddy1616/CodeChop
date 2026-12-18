@@ -1,0 +1,35 @@
+def Print as Terminal.sendLine;
+def Active as Walker & Talker & !Paused;
+
+class Walker {
+    string walk() { return "walking"; }
+}
+
+class Talker {
+    string name();
+}
+
+class Person : Walker, Talker {
+    string name() { return "Ada"; }
+}
+
+class Paused : Person {}
+
+struct Task {
+    Walker | Talker subject;
+}
+
+void report(Active person) {
+    Print(person.name() + " is " + person.walk());
+}
+
+void check(Task task) {
+    let subject = task.subject;
+    if (subject is Active) { report(subject); }
+}
+
+let task = new Task();
+task.subject = new Person();
+check(task);
+task.subject = new Paused();
+check(task);

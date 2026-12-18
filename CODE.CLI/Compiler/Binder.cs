@@ -7,13 +7,16 @@ namespace CODE.Compiler;
 
 public sealed partial class Compilation
 {
-    sealed class Binder(Compilation index, Function fn)
+    sealed partial class Binder(Compilation index, Function fn)
     {
         readonly Dictionary<string, Slot> locals = [];
         int loopDepth;
+        string scopeName = Parent(fn.Name);
+        Dictionary<Slot, CodeType> facts = [];
+        Value ReadSlot(Slot slot) => facts.TryGetValue(slot, out var t) ? new Refine(new Load(slot), t) : new Load(slot);
         Location At(ParserRuleContext c) => new(fn.At.File, c.Start.Line, c.Start.Column + 1);
         BindingError Fail(ParserRuleContext c, string message) => new(new(At(c), message));
-        ClassDef Class(PathContext p) => index.ResolveClass(Parent(fn.Name), p.GetText(), At(p));
+        ClassDef Class(PathContext p) => index.ResolveClass(scopeName, p.GetText(), At(p));
         Value Self => new Load(fn.Slots[0]);
 
         void Parameters()
@@ -54,10 +57,14 @@ public sealed partial class Compilation
             if (value.Type == expected) return 0;
             if (Numeric(value.Type) && Numeric(expected) && value.Type.Tag < expected.Tag)
                 return (int)expected.Tag - (int)value.Type.Tag;
-            if (expected.Class != null)
+            if (expected.Tag == Kind.Object)
             {
                 if (value is Constant { Data: "null" } && value.Type == Kind.Ptr) return 1;
-                if (value.Type.Class?.Root.Tree().Any(v => v.Class == expected.Class) == true) return 1;
+                if (value.Type.Tag == Kind.Object)
+                {
+                    var target = Formula.Of(expected);
+                    if (value is Construct fresh ? target.Matches(fresh.Class) : Formula.Of(value.Type).Implies(target)) return 1;
+                }
             }
             return -1;
         }
@@ -65,13 +72,15 @@ public sealed partial class Compilation
         static BindingError Ambiguous(Location at, string name, IEnumerable<string> paths) =>
             new(new(at, $"Ambiguous {name}: {string.Join(", ", paths)}. Qualify a branch with a superclass alias."));
 
-        static Value Coerce(Location at, Value v, CodeType type)
+        Value Coerce(Location at, Value v, CodeType type)
         {
             if (type == Kind.Void || v.Type == Kind.Void) throw new BindingError(new(at, "Expected a value"));
             if (v.Type == type) return v;
             if (Rank(v, type) < 0) throw new BindingError(new(at, $"Expected {type}, got {v.Type}"));
-            if (type.Class == null) return new ConvertValue(type.Tag, v);
-            if (v.Type.Class == null) return new Constant(type, "null");
+            if (type.Tag != Kind.Object) return new ConvertValue(type.Tag, v);
+            if (v.Type.Tag != Kind.Object) return new Constant(type, "null");
+            if (type.Constraint != null) return new Refine(v, type);
+            if (v.Type.Class == null) return ProjectTo(at, v, type.Class!);
             var paths = v.Type.Class.Root.Tree().Where(p => p.Class == type.Class).ToArray();
             if (paths.Length != 1) throw Ambiguous(at, "conversion to " + type, paths.Select(p => p.Label));
             return new Adjust(v, paths[0]);
@@ -87,16 +96,19 @@ public sealed partial class Compilation
             bool Better(int[] a, int[] b) => a.Zip(b).All(p => p.First <= p.Second) && !a.SequenceEqual(b);
             var best = applicable.Where(c => !applicable.Any(o => Better(o.Ranks, c.Ranks))).ToArray();
             if (best.Length == 0) throw new BindingError(new(at, "No matching " + name));
-            if (best.Length > 1) throw Ambiguous(at, name, best.Select(o => o.Choice.Path.Label + "." + o.Choice.Method.Signature));
+            if (best.Length > 1) throw Ambiguous(at, name, best.Select(o => (o.Choice.Path?.Label ?? o.Choice.Method.Name) + "." + o.Choice.Method.Signature));
             return best[0].Choice;
         }
 
-        static Value[] Arguments(Location at, Function target, Value[] args) =>
+        Value[] Arguments(Location at, Function target, Value[] args) =>
             args.Select((v, i) => Coerce(at, v, target.Parameters[i].Type)).ToArray();
 
         Function Constructor(Location at, ClassDef cls, Value[] args)
         {
-            var target = Select(at, "constructor for " + cls.Name, cls.Constructors.Select(c => new MethodChoice(cls.Root, c)), args).Method;
+            var visible = cls.Constructors.Where(c => index.Accessible(c.Name, scopeName)).ToArray();
+            if (visible.Length == 0) throw new BindingError(new(at, "Inaccessible constructor for " + cls.Name));
+            var target = Select(at, "constructor for " + cls.Name, visible.Select(c => new MethodChoice(cls.Root, c)), args).Method;
+            index.Check(target.Name, scopeName, at);
             fn.Calls.Add(target);
             return target;
         }
@@ -136,14 +148,20 @@ public sealed partial class Compilation
 
         Value? Find(ParserRuleContext node, string name)
         {
-            if (locals.TryGetValue(name, out var slot)) return new Load(slot);
+            if (locals.TryGetValue(name, out var slot)) return ReadSlot(slot);
+            index.ExpandName(scopeName, name, At(node), out var alias);
+            if (alias?.Literal != null) return Literal(alias.Literal);
             return fn.Owner == null ? null : Lookup(node, Self, name, false);
         }
 
         Value? Lookup(ParserRuleContext node, Value receiver, string name, bool inherited)
         {
+            if (receiver.Type.Constraint != null) return BooleanField(node, receiver, name);
             if (receiver.Type.Class is not { } cls) return null;
             var paths = cls.Root.Fields(name, inherited).ToArray();
+            var visible = paths.Where(p => index.Accessible(Join(p.Class.Name, name), scopeName)).ToArray();
+            if (paths.Length > 0 && visible.Length == 0) throw Fail(node, "Inaccessible field " + name);
+            paths = visible;
             var aliases = cls.Root.Children.Where(p => p.Edge!.Alias == name).ToArray();
             if (paths.Length + aliases.Length > 1)
                 throw Ambiguous(At(node), name, paths.Concat(aliases).Select(p => p.Label));
@@ -151,6 +169,7 @@ public sealed partial class Compilation
             if (paths.Length == 0) return null;
             var path = paths[0];
             var field = path.Class.Fields.Single(f => f.Name == name);
+            index.Check(Join(path.Class.Name, name), scopeName, At(node));
             return new Member(path.Parent == null ? receiver : new Adjust(receiver, path), field);
         }
 
@@ -159,7 +178,7 @@ public sealed partial class Compilation
 
         Place Writable(ExprContext node)
         {
-            var value = Expr(node);
+            var value = node is VariableContext && locals.TryGetValue(node.GetText(), out var slot) ? new Load(slot) : Expr(node);
             if (value is Load l && fn.Owner != null && l.Slot.Id == 0) throw Fail(node, "Cannot assign this");
             if (value is ByteAt b && b.Buffer.Type == Kind.String) throw Fail(node, "Strings are immutable");
             return value as Place ?? throw Fail(node, "Expected writable variable or field");
@@ -170,13 +189,13 @@ public sealed partial class Compilation
             switch (s)
             {
                 case LocalContext l:
-                    string id = l.ID().GetText(), type = l.path().GetText();
-                    if (id is "this" or "base" || locals.ContainsKey(id)) throw Fail(l, $"Duplicate local {id}");
+                    string id = l.ID().GetText(), type = l.spec().GetText();
+                    if (id is "this" or "base" || locals.ContainsKey(id) || index.aliases.ContainsKey(Join(scopeName, id))) throw Fail(l, $"Duplicate local {id}");
                     if (type == "var") throw Fail(l, "Use let instead of var for inferred declarations");
                     var value = Expr(l.expr());
                     if (type != "let")
                     {
-                        CodeType declared = index.types.TryGetValue(type, out var kind) ? kind : Class(l.path()).Type;
+                        CodeType declared = index.ResolveType(l.spec(), scopeName, At(l));
                         value = Require(l, value, declared);
                     }
                     if (value.Type == Kind.Void) throw Fail(l, "Cannot store void");
@@ -186,6 +205,7 @@ public sealed partial class Compilation
                 case AssignContext a:
                     var target = Writable(a.expr(0));
                     var rhs = Expr(a.expr(1));
+                    if (target is Load changed) facts.Remove(changed.Slot);
                     if (a.op.Text != "=")
                     {
                         rhs = Binary(a, a.op.Text[..1], new Previous(target.Type), rhs);
@@ -203,16 +223,28 @@ public sealed partial class Compilation
 
         Loop BindLoop(ExprContext? test, BlockContext block, bool post = false)
         {
+            facts.Clear();
             Value condition = test == null ? new Constant(Kind.Bool, "true") : Require(test, Expr(test), Kind.Bool);
             var loop = new Loop(condition, [], [], post);
+            if (!post) Narrow(condition, true);
             loopDepth++;
             Block(block.statement(), loop.Body);
             loopDepth--;
+            facts.Clear();
             return loop;
         }
 
         bool Block(StatementContext[] statements, List<Step> body)
         {
+            var outer = scopeName;
+            var macros = statements.OfType<AliasStatementContext>().Select(x => x.macro()).ToArray();
+            if (macros.Length != 0)
+            {
+                scopeName = Join(scopeName, "#block" + index.policies.Count);
+                index.policies[scopeName] = new(Access.Private, Access.Private);
+                foreach (var macro in macros) index.AddAlias(scopeName, macro, macro.access());
+                foreach (var macro in macros) index.ResolveAlias(Join(scopeName, macro.ID().GetText()), scopeName, At(macro));
+            }
             var names = new List<string>();
             bool returned = false;
             foreach (var s in statements)
@@ -229,8 +261,16 @@ public sealed partial class Compilation
                     case ConditionContext b:
                         var branch = new Branch(Require(b, Expr(b.expr()), Kind.Bool), [], []);
                         body.Add(branch);
+                        var before = facts;
+                        facts = new(before);
+                        Narrow(branch.Test, true);
                         bool yes = Block(b.block(0).statement(), branch.Yes);
+                        var afterYes = facts;
+                        facts = new(before);
+                        Narrow(branch.Test, false);
                         bool no = b.block().Length == 2 && Block(b.block(1).statement(), branch.No);
+                        if (no) facts = afterYes;
+                        else if (!yes) facts = facts.Where(k => afterYes.TryGetValue(k.Key, out var t) && t == k.Value).ToDictionary();
                         returned = yes && no;
                         break;
                     case LoopContext w: body.Add(BindLoop(w.expr(), w.block())); break;
@@ -254,6 +294,7 @@ public sealed partial class Compilation
                 }
             }
             foreach (var name in names) locals.Remove(name);
+            scopeName = outer;
             return returned;
         }
 
@@ -267,10 +308,13 @@ public sealed partial class Compilation
                     return arg.Type == to ? arg : new ConvertValue(to, arg);
                 throw Fail(node, $"Invalid conversion from {arg.Type} to {to}");
             }
+            var requested = name;
+            if (receiver == null && !locals.ContainsKey(name.Split('.')[0])) name = index.ExpandName(scopeName, name, At(node), out _);
+            bool canonical = requested != name && index.groups.ContainsKey(name);
             var parts = name.Split('.');
             bool inherited = receiver == null && parts.Length > 1 && parts[0] == "base";
             if (inherited && fn.Owner == null) throw Fail(node, "base requires an instance");
-            if (receiver == null && parts.Length > 1)
+            if (!canonical && receiver == null && parts.Length > 1)
             {
                 receiver = inherited ? Self : Find(node, parts[0]);
                 if (receiver != null)
@@ -283,14 +327,38 @@ public sealed partial class Compilation
                     name = parts[^1];
                 }
             }
-            if (receiver == null && fn.Owner != null && fn.Owner.Root.Methods(name).Any()) receiver = Self;
+            if (receiver == null && fn.Owner != null)
+            {
+                if (name.StartsWith(fn.Owner.Name + ".", StringComparison.Ordinal)) name = Short(name);
+                if (fn.Owner.Root.Methods(name).Any()) receiver = Self;
+            }
             var values = args.expr().Select(Expr).ToArray();
             if (receiver != null)
             {
+                Alias? methodAlias = null;
+                if (receiver.Type.Class is { } owner)
+                {
+                    if (index.aliases.ContainsKey(Join(owner.Name, name)))
+                        methodAlias = index.ResolveAlias(Join(owner.Name, name), scopeName, At(node));
+                    else if (!owner.Root.Methods(name).Any())
+                        index.ExpandName(scopeName, name, At(node), out methodAlias);
+                }
+                if (methodAlias?.Target is { } memberName)
+                {
+                    if (!receiver.Type.Class!.Root.Tree().Any(v => v.Class.Name == Parent(memberName)))
+                        throw Fail(node, "Method alias requires a compatible receiver");
+                    index.Check(memberName, scopeName, At(node));
+                    name = Short(memberName);
+                }
+                if (receiver.Type.Constraint != null) return BooleanCall(node, receiver, name, values);
                 if (receiver.Type.Class is not { } cls) throw Fail(node, "Expected class receiver");
                 var methods = cls.Root.Methods(name, inherited).ToArray();
+                var accessible = methods.Where(m => index.Accessible(index.AccessKey(m.Method), scopeName)).ToArray();
+                if (methods.Length > 0 && accessible.Length == 0) throw Fail(node, "Inaccessible method " + name);
+                methods = accessible;
                 if (methods.Length == 0) throw Fail(node, $"Unknown method {name} on {cls.Name}");
                 var chosen = Select(At(node), "method " + name, methods, values);
+                index.Check(index.AccessKey(chosen.Method), scopeName, At(node));
                 bool direct = inherited || receiver is Adjust { Qualified: true };
                 if (direct && chosen.Method.Contract) throw Fail(node, "No direct implementation of " + name);
                 if (direct) fn.Calls.Add(chosen.Method);
@@ -298,27 +366,26 @@ public sealed partial class Compilation
                 var view = chosen.Path.Parent == null ? receiver : new Adjust(receiver, chosen.Path);
                 return new Invoke(chosen.Method, Arguments(At(node), chosen.Method, values), view, !direct);
             }
-            var target = ResolveCall(node, name);
+            var target = ResolveCall(node, name, values, canonical);
             if (target.Parameters.Length != values.Length) throw Fail(node, $"Wrong argument count for {target.Name}");
             fn.Calls.Add(target);
             return new Invoke(target, Arguments(At(node), target, values));
         }
 
-        Function ResolveCall(ParserRuleContext node, string name)
+        Function ResolveCall(ParserRuleContext node, string name, Value[] args, bool canonical)
         {
-            for (string scope = Parent(fn.Name); ; scope = Parent(scope))
+            if (canonical)
             {
-                if (index.functions.TryGetValue(Join(scope, name), out var f)) return f;
-                if (scope == "") break;
+                index.Check(name, scopeName, At(node));
+                if (index.classes.ContainsKey(Parent(name))) throw Fail(node, "Method alias requires an instance");
             }
-            if (index.globals.TryGetValue((false, name), out var global)) return index.functions[global];
-            var found = index.candidates.GetValueOrDefault((false, name)) ?? [];
-            return found.Count switch
-            {
-                1 => index.functions[found[0]],
-                0 => throw Fail(node, $"Unknown symbol {name}"),
-                _ => throw Fail(node, $"Ambiguous {name}: {string.Join(", ", found)}")
-            };
+            string[] names = canonical ? [name] : index.LookupNames(scopeName, name, At(node), k => index.groups.ContainsKey(k) && !index.classes.ContainsKey(Parent(k)));
+            if (names.Length == 0) throw Fail(node, "Unknown symbol " + name);
+            if (names.Length > 1 && names.Any(n => index.policies[n].Own != Access.Global)) throw Fail(node, "Ambiguous " + name);
+            var functions = names.SelectMany(n => index.groups[n]).Where(f => index.Accessible(index.AccessKey(f), scopeName)).ToArray();
+            if (functions.Length == 0) throw Fail(node, "Inaccessible function " + name);
+            if (functions.Length == 1) return functions[0];
+            return Select(At(node), "function " + name, functions.Select(f => new MethodChoice(null!, f)), args).Method;
         }
 
         Value Increment(ExprContext node, ExprContext operand, string op, bool post)
@@ -328,33 +395,47 @@ public sealed partial class Compilation
             return new Update(target, new Operation(target.Type.Tag, op[..1], new Previous(target.Type),
                 new Constant(target.Type, target.Type.Tag is Kind.Float or Kind.Double ? "1.0" : "1")), post);
         }
+        Value Literal(LiteralValueContext l)
+        {
+            var text = l.GetText();
+            if (text == "null") return new Constant(Kind.Ptr, text);
+            if (text is "true" or "false") return new Constant(Kind.Bool, text);
+            if (text.StartsWith('"')) return new Constant(Kind.String, JsonSerializer.Deserialize<string>(text)!);
+            if (text.StartsWith('\''))
+            {
+                string raw = text[1..^1];
+                char ch = raw.Length == 1 ? raw[0] : raw == "\\'" ? '\'' : JsonSerializer.Deserialize<string>("\"" + raw + "\"")![0];
+                if (ch > 255) throw Fail(l, "Character exceeds byte range");
+                return new Constant(Kind.Char, ((int)ch).ToString());
+            }
+            bool single = text[^1] is 'f' or 'F';
+            if (single || text.Contains('.'))
+            {
+                if (!double.TryParse(text.TrimEnd('f', 'F'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n)
+                    || !double.IsFinite(n) || single && !float.IsFinite((float)n)) throw Fail(l, "Invalid floating literal");
+                return new Constant(single ? Kind.Float : Kind.Double, $"0x{BitConverter.DoubleToInt64Bits(single ? (float)n : n):X16}");
+            }
+            if (!long.TryParse(text.TrimEnd('L'), out var number)) throw Fail(l, "Integer out of range");
+            return new Constant(text.EndsWith('L') || number > int.MaxValue ? Kind.Long : Kind.Int, number.ToString());
+        }
+
         Value Expr(ExprContext c)
         {
             switch (c)
             {
-                case LiteralContext l:
-                    var text = l.GetText();
-                    if (text == "null") return new Constant(Kind.Ptr, text);
-                    if (text is "true" or "false") return new Constant(Kind.Bool, text);
-                    if (text.StartsWith('"')) return new Constant(Kind.String, JsonSerializer.Deserialize<string>(text)!);
-                    if (text.StartsWith('\''))
-                    {
-                        string raw = text[1..^1];
-                        char ch = raw.Length == 1 ? raw[0] : raw == "\\'" ? '\'' : JsonSerializer.Deserialize<string>("\"" + raw + "\"")![0];
-                        if (ch > 255) throw Fail(l, "Character exceeds byte range");
-                        return new Constant(Kind.Char, ((int)ch).ToString());
-                    }
-                    bool single = text[^1] is 'f' or 'F';
-                    if (single || text.Contains('.'))
-                    {
-                        if (!double.TryParse(text.TrimEnd('f', 'F'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n)
-                            || !double.IsFinite(n) || single && !float.IsFinite((float)n)) throw Fail(l, "Invalid floating literal");
-                        return new Constant(single ? Kind.Float : Kind.Double, $"0x{BitConverter.DoubleToInt64Bits(single ? (float)n : n):X16}");
-                    }
-                    if (!long.TryParse(text.TrimEnd('L'), out var number)) throw Fail(l, "Integer out of range");
-                    return new Constant(text.EndsWith('L') || number > int.MaxValue ? Kind.Long : Kind.Int, number.ToString());
+                case LiteralContext l: return Literal(l.literalValue());
+                case InspectionContext test:
+                    var source = Expr(test.expr());
+                    var constraint = index.ResolveType(test.spec(), scopeName, At(test));
+                    if (source.Type.Tag != Kind.Object || constraint.Tag != Kind.Object) throw Fail(test, "is requires class types");
+                    return new Inspect(source, Formula.Of(constraint));
                 case VariableContext v: return Find(v, v.GetText()) ?? throw Fail(v, $"Unknown variable {v.GetText()}");
                 case MemberContext m:
+                    if (m.arguments() == null && !locals.ContainsKey(m.GetText().Split('.')[0]))
+                    {
+                        index.ExpandName(scopeName, m.GetText(), At(m), out var constant);
+                        if (constant?.Literal is { } literal) return Literal(literal);
+                    }
                     if (m.expr().GetText() == "base" && fn.Owner != null)
                         return m.arguments() == null ? FieldOf(m, Self, m.ID().GetText(), true) :
                             Call(m, "base." + m.ID().GetText(), m.arguments());
@@ -375,7 +456,14 @@ public sealed partial class Compilation
                     if (u.op.Text == "!") return new Operation(Kind.Bool, "==", Require(u, operand, Kind.Bool), new Constant(Kind.Bool, "false"));
                     if (!Numeric(operand.Type)) throw Fail(u, "Expected numeric operand");
                     return Binary(u, "-", new Constant(Kind.Int, "0"), operand);
-                case BinaryContext b: return Binary(b, b.op.Text, Expr(b.expr(0)), Expr(b.expr(1)));
+                case BinaryContext b:
+                    var left = Expr(b.expr(0));
+                    var saved = facts;
+                    facts = new(saved);
+                    if (b.op.Text is "&&" or "||") Narrow(left, b.op.Text == "&&");
+                    var right = Expr(b.expr(1));
+                    facts = saved;
+                    return Binary(b, b.op.Text, left, right);
                 default: throw Fail(c, "Expected value or method call");
             }
         }
@@ -384,10 +472,10 @@ public sealed partial class Compilation
         {
             if (op is "&&" or "||")
                 return new Operation(Kind.Bool, op, Require(node, a, Kind.Bool), Require(node, b, Kind.Bool));
-            if (a.Type.Class != null && b.Type.Class != null && op is "==" or "!=")
+            if (a.Type.Tag == Kind.Object && b.Type.Tag == Kind.Object && op is "==" or "!=")
                 return new Operation(Kind.Bool, op, a, b);
-            if (a.Type.Class != null) b = Require(node, b, a.Type);
-            if (b.Type.Class != null) a = Require(node, a, b.Type);
+            if (a.Type.Tag == Kind.Object) b = Require(node, b, a.Type);
+            if (b.Type.Tag == Kind.Object) a = Require(node, a, b.Type);
             if (Numeric(a.Type) && Numeric(b.Type))
             {
                 var k = (Kind)Math.Max((int)Kind.Int, Math.Max((int)a.Type.Tag, (int)b.Type.Tag));

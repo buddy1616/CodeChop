@@ -1,9 +1,9 @@
 # CODE roadmap
 
-Phase 4 implements native multiple inheritance, polymorphic instance methods, overloads, contracts, superclass aliases and constructor chaining. See [SPEC.md](SPEC.md) for current semantics. The following work is pending.
+Phase 5 adds Boolean class types, runtime membership checks, flow narrowing, scoped aliases, two-layer visibility, namespace overloads, configurable default namespaces and reference-based structs to the native compiler. See [SPEC.md](SPEC.md) for current semantics. The following work is pending.
 
 1. Validate execution on a Windows runner, including console code pages, text mode and packaging. Extend foreign calls to additional ABIs and data layouts. Specify checked division, numeric conversion and pointer safety.
 2. Evaluate weak references, cycle handling and iterative destruction of deep object graphs. Improve input error reporting and Unicode character semantics. Extend standard library coverage to Math, IO, Memory, System and Time.
-3. Add configurable default namespaces, two-level visibility, inherited access defaults, protected namespace rules, project references, versioned dependencies and library export boundaries. Never silently download CODE dependencies.
-4. Extend overload resolution to namespace functions. Evaluate dispatch table size and devirtualization on larger inheritance graphs.
-5. Design intersection, union and exclusion types. Add scoped def aliases with cycle and access checks. Decide how data-only structs should be enforced without introducing a separate object representation.
+3. Add project references, versioned dependencies and library export boundaries. Never silently download CODE dependencies.
+4. Evaluate faster runtime membership lookup and compact dispatch tables for large projects. Improve constraint solving for deeply nested expressions and track more flow facts across loops.
+5. Reuse Boolean constraints for generic parameters. Decide how to enforce the data-only struct convention. Consider constant expressions beyond literal aliases.
