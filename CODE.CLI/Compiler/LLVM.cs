@@ -14,13 +14,13 @@ sealed partial class LLVM(NativeTarget target)
 
     static string TypeOf(CodeType k) => k.Tag switch
     {
-        Kind.Int => "i32",
+        Kind.Int or Kind.Enum => "i32",
         Kind.Long => "i64",
         Kind.Float => "float",
         Kind.Double => "double",
         Kind.Char => "i8",
         Kind.Bool => "i1",
-        Kind.String or Kind.Ptr or Kind.Object => "ptr",
+        Kind.String or Kind.Ptr or Kind.Array or Kind.Object => "ptr",
         Kind.Void => "void",
         _ => throw new ArgumentException()
     };
@@ -198,6 +198,7 @@ sealed partial class LLVM(NativeTarget target)
                 var obj = EmitValue(m.Receiver);
                 Guard(obj);
                 return (FieldAddress(m.Field, obj), () => Release(m.Receiver.Type, obj));
+            case Element e: return LocateElement(e);
             case ByteAt b:
                 var buffer = EmitValue(b.Buffer);
                 return (Temp($"getelementptr i8, ptr {buffer}, {Typed(b.Index)}"), () => Release(b.Buffer.Type, buffer));
@@ -273,6 +274,13 @@ sealed partial class LLVM(NativeTarget target)
         string type = TypeOf(v.Type);
         switch (v)
         {
+            case ArrayNew n: return NewArray(n);
+            case ArrayLength l:
+                var array = EmitValue(l.Source);
+                Guard(array);
+                var length = Temp($"load i32, ptr {array}");
+                Release(l.Source.Type, array);
+                return length;
             case Constant c: return c.Type == Kind.String ? Literal(c.Data) : c.Data;
             case Place place:
                 var (address, done) = Locate(place);

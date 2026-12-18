@@ -68,20 +68,11 @@ public sealed partial class Compilation
 {
     CodeType ResolveType(SpecContext syntax, string scope, Location at)
     {
-        CodeType Atom(AtomContext atom)
-        {
-            if (atom.spec() is { } nested) return ResolveType(nested, scope, at);
-            if (atom.atom() is { } child) return new Formula.Not(Object(Atom(child))).AsType();
-            var name = ExpandName(scope, atom.path().GetText(), at, out var alias);
-            if (alias?.Type is { } t) return t;
-            if (types.TryGetValue(name, out var kind)) return kind;
-            return ResolveClass(scope, atom.path().GetText(), at).Type;
-        }
         Formula Object(CodeType t) => t.Tag == Kind.Object ? Formula.Of(t) :
             throw new BindingError(new(at, "Boolean constraints require class types"));
         CodeType Combine(IEnumerable<CodeType> parts, bool and) =>
             parts.Aggregate((a, b) => new Formula.Pair(Object(a), Object(b), and).AsType());
-        var result = Combine(syntax.term().Select(t => Combine(t.atom().Select(Atom), true)), false);
+        var result = Combine(syntax.term().Select(t => Combine(t.atom().Select(a => ResolveAtom(a, scope, at)), true)), false);
         if (result.Constraint is { } constraint) constraints.TryAdd(constraint, at);
         return result;
     }

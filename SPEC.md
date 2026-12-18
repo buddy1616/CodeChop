@@ -1,4 +1,4 @@
-# CODE language specification · Phase 5
+# CODE language specification · Phase 6
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -25,7 +25,7 @@ if (area == 6) { Terminal.sendLine("Six"); }
 
 The compiler parses application and library files with ANTLR. It indexes all declarations before binding bodies. Lookup searches the enclosing class and namespace chain first, then the root, explicit globals and unique qualified suffixes. For example, `Area.rectangle` or `rectangle` works when unambiguous. Use a full path to resolve an ambiguity. Instance methods need a receiver except within their own class. Duplicate symbols, conflicting global names and ambiguous references are errors. Constructors, instance methods and namespace functions support multiple signatures.
 
-All bodies undergo semantic checks, including unused ones. A graph walk from the entry point selects the functions, literals and external declarations to emit, handling cycles. Both sides of a conditional count as reachable. The compiler does not fetch dependencies.
+Non-generic bodies and instantiated generic bodies undergo semantic checks, including unused ones. A graph walk from the entry point selects the functions, literals and external declarations to emit, handling cycles. Both sides of a conditional count as reachable. The compiler does not fetch dependencies.
 
 ### Visibility and project scope
 
@@ -162,6 +162,8 @@ Each reachable implementation is emitted once. Per-path table entries supply a f
 | string | ptr | Immutable NUL-terminated byte string |
 | ptr | ptr | Unsafe native byte pointer, including null |
 | class name | ptr | Reference with nominal class identity |
+| enum name | i32 | Distinct enumeration type |
+| T[] | ptr | Fixed-length native array |
 
 Functions take zero or more typed arguments by value. Non-void functions must return a value on all paths recognized by the binder. Use an initialized local declaration (`int n = 1;` or `let n = 1;`), assignment, a call, `return`, `if` with optional `else`, or `while`. Branches and loops require braces and a boolean condition. Block locals expire at block exit. Redeclaring an active local or parameter is an error.
 
@@ -193,11 +195,11 @@ Boolean `&&` and `||` short-circuit. They bind below equality, with `&&` tighter
 
 Literals use UTF-8 bytes with a trailing zero. Supported escapes include `\\`, `\"`, `\n`, `\r` and `\t`. Strings cannot contain embedded NUL. Equality compares bytes. Concatenation requires two strings. Literals have static storage and an immortal count. Concatenation and `string(p)` allocate immutable owned copies.
 
-Objects and dynamic strings use non-atomic reference counting. A new allocation owns one reference. Reading a counted value retains it before the source can be released. Assignment transfers the evaluated reference and releases the previous destination, including for self-assignment. Calls borrow operands, with the callee retaining its parameter and receiver slots. Returning a reference transfers ownership to the caller before releasing the callee's locals. Discarded expressions, scope exit, loop transfers and early returns release owned references. At zero, a class-specific destructor releases counted fields recursively and frees storage. Allocation failure aborts.
+Arrays, objects and dynamic strings use non-atomic reference counting. A new allocation owns one reference. Reading a counted value retains it before the source can be released. Assignment transfers the evaluated reference and releases the previous destination, including for self-assignment. Calls borrow operands, with the callee retaining its parameter and receiver slots. Returning a reference transfers ownership to the caller before releasing the callee's locals. Discarded expressions, scope exit, loop transfers and early returns release owned references. At zero, a class-specific destructor releases counted fields recursively and frees storage. Allocation failure aborts.
 
 Strong cycles cannot be collected automatically. Clear a link with `null` while the cycle is reachable. Very deep destruction chains can exhaust the native stack. There is no tracing collector, thread-safe ownership, user-defined finalization or cleanup guarantee on abnormal termination.
 
-`p[i]` reads a byte as int. Pointer writes store the low eight bits. Strings support reads only. These operations have no bounds checks. `string(p)` requires a valid non-null pointer to terminated bytes. The compiler copies a borrowed, non-null external string result immediately, before releasing the arguments. External functions may borrow CODE string bytes only during a call. Raw pointers have no automatic ownership. External declarations cannot take or return class references. Use ptr for native allocations, copy text before releasing the underlying buffer and use the allocator's matching release routine. Native code must never free or mutate CODE-owned strings.
+`p[i]` reads a byte as int. Pointer writes store the low eight bits. Strings support reads only. These operations have no bounds checks. `string(p)` requires a valid non-null pointer to terminated bytes. The compiler copies a borrowed, non-null external string result immediately, before releasing the arguments. External functions may borrow CODE string bytes only during a call. Raw pointers have no automatic ownership. External declarations cannot take or return class or array references. Use ptr for native allocations, copy text before releasing the underlying buffer and use the allocator's matching release routine. Native code must never free or mutate CODE-owned strings.
 
 ## Native calls
 
@@ -254,3 +256,102 @@ A .codeproj can also stand alone.
 `defaultNamespace` accepts a dotted identifier path and applies to unqualified declarations and entry lookup in both modes. Explicit file-level namespaces remain at the root. The reserved `struct` namespace cannot be the project default.
 
 Paths resolve from the containing manifest. Project directories and additional directories are searched recursively for .code files. Exclusions are exact file paths. Omit target for the host default on Windows or Linux x64. Set linux-x64 for native Linux builds or win-x64 for Windows cross-compilation. Run requires a compatible host. Only Exe is implemented. Unknown JSON keys are rejected to avoid silently ignoring build settings.
+
+## Arrays
+
+```code
+int[] make(int size) { return new int[size]; }
+let numbers = make(3);
+numbers[0] = 10;
+let names = ["Buddy", "Nova", "Lavonne"];
+int[][] rows = [[1], [2, 3]];
+foreach (let row in rows) {
+    foreach (int n in row) { numbers[1] += n; }
+}
+```
+
+`T[]` is a fixed-length counted reference. Assignment shares the array and equality compares identity. Element types are invariant. An index or length must convert to int. Indices start at zero and `.length` is read-only. A null access, negative length or index outside the array aborts the program. Zero length is valid. Raw pointer and string byte indexing retain their previous unchecked behavior.
+
+An initializer uses the declared element type when available. Otherwise a unique type among the elements must accept all values. Give an empty initializer a type, for example `int[] values = [];`. Use parentheses for a Boolean element type, as in `(Walker & Talker)[]`. Jagged arrays store references to independently allocated rows. `new int[n][]` creates n null row references.
+
+A single native allocation stores a reference count, length, cleanup callback and aligned contiguous payload. Elements use their specialized native widths. The default is zero for numbers, characters and enums, false for bool, the empty string for string and null for other references. This also applies to fields typed by a type parameter. Reading an element retains a counted result. Replacing it releases the previous reference, and destroying the array releases its remaining elements. Arrays and collections can participate in strong cycles. Clear the relevant links explicitly.
+
+## Generics
+
+```code
+class Box<T> {
+    T item;
+    Box(T item) { this.item = item; }
+    T read() { return item; }
+    U echo<U>(U value) { return value; }
+}
+T identity<T>(T value) { return value; }
+def Wrapped<T> as Box<T>;
+let a = new Box(42);
+let b = new Wrapped<string>("hello");
+let c = identity(a);
+Terminal.sendLine(c.echo(b.read()));
+```
+
+Classes, namespace functions and methods accept comma-separated type parameters. Constructors use their enclosing class parameters. A superclass may be a specialization, as in `class Child<T> : Box<T> { Child(T item) : Box<T>(item) {} }`. Separate type argument lists produce distinct invariant types. Type arguments may include primitives, enums, class constraints, arrays and nested specializations. Use `def Names as List<string>;` for a closed alias.
+
+The compiler indexes templates before resolving uses. It infers parameters from argument types, including array elements and nested generic arguments. Supply explicit types when there is no unique binding, for example `new List<int>()`. Return context alone does not infer arguments. This version supports one generic function or method template per qualified name. Generic methods require bodies.
+
+A constraint follows a colon, for example `class Group<T : Walker & Talker> { T leader; void move() { leader.walk(); } }`. Arguments must imply their constraint under the same Boolean rules as other class references. An unconstrained ancestor cannot prove an exclusion. A caller can narrow a value before passing it to a generic function. Constraints describe types, so a concrete type argument must itself establish the requested facts.
+
+The binder specializes parsed declarations with resolved type bindings. Member bodies and operations are checked at specialization time, including operations on unconstrained parameters. Unused templates receive syntax and discovery checks. The compiler caches specializations and emits reachable native implementations. Recursion through an existing specialization is allowed. Growing instantiation chains are limited to 48 levels to diagnose runaway expansion. No managed runtime or generic wrapper objects are required.
+
+## Indexed classes and iteration
+
+Declare ordinary methods `T get(K key)` and `void set(K key, T value)` to support `obj[key]` and `obj[key] = value`. Each operation requires only its own method. Access checks, overload selection, inheritance and virtual dispatch follow normal method rules.
+
+For class iteration, `iterator()` returns an ordinary object with `bool moveNext()` and `T current()`. The loop evaluates its source once and keeps the iterator alive through loop exit. Arrays iterate directly by index.
+
+```code
+class Scores {
+    private int[] values = new int[4];
+    int get(int i) { return values[i]; }
+    void set(int i, int value) { values[i] = value; }
+    Collections.Cursor<int> iterator() { return new Collections.Cursor<int>(values); }
+}
+let scores = new Scores();
+scores[0] = 4;
+scores[0] += 2;
+foreach (int score in scores) {
+    if (score == 0) { continue; }
+    if (score == 6) { break; }
+}
+```
+
+Compound indexed assignments capture the receiver and key once. Use ordinary assignment or compound assignment for custom indexers. The iteration variable is local to each iteration. `let` infers its type from the element or `current()`. Continue advances to the next element and break exits. Arrays read live elements at each step. Class iterators define their own mutation behavior.
+
+## Standard collections
+
+[Collections.code](StandardLibrary/Collections.code) provides these classes under `Collections`. Automatic lookup allows their short names when unambiguous. The classes can be replaced with other CODE source. Treat the exposed count and capacity fields as read-only metadata.
+
+| Type | Operations and behavior |
+| --- | --- |
+| `List<T>` | `add`, `insert`, `removeAt`, `clear`, `contains`, brackets, `count`, `capacity`. Capacity grows geometrically from four. Clear retains capacity. |
+| `Stack<T>` | `push`, `pop`, `peek`, `clear`, `count`. Iteration starts at the top. |
+| `Queue<T>` | `enqueue`, `dequeue`, `peek`, `clear`, `count`. A growing circular buffer gives amortized constant-time enqueue and constant-time dequeue. |
+| `Dictionary<K, V>` | `add`, `remove`, `containsKey`, `clear`, `count`, brackets. Assignment inserts or replaces. Remove returns whether a key existed. Iteration yields keys in insertion order. |
+
+All four create shallow snapshots for iteration, with linear time and storage. Later collection changes do not change the sequence. Referenced objects remain shared. Removal and clear release obsolete references. Invalid indices, empty pop, peek or dequeue, duplicate dictionary add and missing dictionary reads abort.
+
+The dictionary uses parallel lists and linear key search. It uses CODE equality, including string content, object identity across superclass views, array identity and ordinary numeric comparison. Floating-point NaN does not compare equal to itself. See [the example](examples/Collections.code).
+
+## Enumerations and switch
+
+```code
+enum GameState { Menu, Playing = 4, Paused, GameOver }
+let state = GameState.Playing;
+switch (state) {
+    case GameState.Menu, GameState.Paused: Terminal.sendLine("Waiting");
+    case GameState.Playing: Terminal.sendLine("Playing");
+    default: Terminal.sendLine("Finished");
+}
+```
+
+An enum is a distinct signed 32-bit type. Numbering starts at zero and increments after each implicit or explicit integer value. Use `int(state)` and `GameState(4)` for explicit conversions. Integer conversion to an enum permits unnamed values. Enum members are qualified and checked at compile time.
+
+Switch evaluates an int, long, enum or string once. Use comma-separated labels or adjacent empty case labels to share a body. Labels must be compatible constants. Duplicate values and multiple defaults are errors. Each body exits automatically. A trailing break is optional. Explicit fallthrough is unsupported.

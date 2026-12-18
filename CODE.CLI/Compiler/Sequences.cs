@@ -1,0 +1,163 @@
+using Antlr4.Runtime;
+using static CODE.Compiler.CodeParser;
+
+namespace CODE.Compiler;
+
+public sealed partial class Compilation
+{
+    readonly Dictionary<string, EnumDef> enums = [];
+    void DeclareEnum(DeclContext d, string scope)
+    {
+        var name = Join(scope, d.ID().GetText());
+        Register(name, d.access());
+        var enumeration = new EnumDef(name, []);
+        enums.TryAdd(name, enumeration);
+        long next = 0;
+        foreach (var item in d.enumItem())
+        {
+            if (item.NUMBER() != null && !long.TryParse(item.GetText().Split('=')[1], out next))
+                Error(item, "Expected integer enum value");
+            if (next < int.MinValue || next > int.MaxValue) Error(item, "Enum value outside int range");
+            if (!enumeration.Values.TryAdd(item.ID().GetText(), (int)next++)) Error(item, "Duplicate enum member");
+        }
+    }
+
+    sealed partial class Binder
+    {
+        EnumDef? Enumeration(string name, Location at)
+        {
+            name = index.ExpandName(scopeName, name, at, out var alias);
+            if (alias?.Type?.Enum is { } e) return e;
+            var found = index.LookupNames(scopeName, name, at, index.enums.ContainsKey);
+            if (found.Length > 1) throw Problem(at, "Ambiguous enum " + name);
+            return found.Length == 1 ? index.enums[found[0]] : null;
+        }
+
+        static Constant Number(int n) => new(Kind.Int, n.ToString());
+        Slot Temporary(CodeType t)
+        {
+            var slot = new Slot(fn.Slots.Count, t);
+            fn.Slots.Add(slot);
+            return slot;
+        }
+        Value Expected(ExprContext e, CodeType type) => e is ArrayLiteralContext items && type.Array != null ?
+            ArrayItems(items, type.Array) : Require(e, Expr(e), type);
+        Value ArrayItems(ArrayLiteralContext node, ArrayDef? expected = null)
+        {
+            var items = node.expr().Select(e => expected == null ? Expr(e) : Expected(e, expected.Element)).ToArray();
+            if (expected == null)
+            {
+                var candidates = items.Select(v => v.Type).Distinct().Where(t => t != Kind.Void && items.All(v => Rank(v, t) >= 0)).ToArray();
+                if (candidates.Length != 1) throw Fail(node, "Cannot infer array element type");
+                expected = new(candidates[0]);
+                items = items.Select(v => Coerce(At(node), v, expected.Element)).ToArray();
+            }
+            return new ArrayNew(expected, Number(items.Length), items);
+        }
+
+        Value[] CallValues(ParserRuleContext node, Value? receiver, string name, ExprContext[] expressions)
+        {
+            if (!expressions.Any(e => e is ArrayLiteralContext)) return expressions.Select(Expr).ToArray();
+            IEnumerable<Function> options = receiver?.Type.Class is { } cls ?
+                cls.Root.Methods(name).Select(m => m.Method) :
+                index.LookupNames(scopeName, name, At(node), k => index.groups.ContainsKey(k) && !index.classes.ContainsKey(Parent(k)))
+                    .SelectMany(k => index.groups[k]);
+            var matching = options.Where(f => f.Parameters.Length == expressions.Length && index.Accessible(index.AccessKey(f), scopeName)).ToArray();
+            return expressions.Select((e, i) => e is ArrayLiteralContext items && matching.Length == 1 &&
+                matching[0].Parameters[i].Type.Array is { } array ? ArrayItems(items, array) : Expr(e)).ToArray();
+        }
+
+        Value Method(ParserRuleContext node, Value receiver, string name, params Value[] args) =>
+            Call(node, name, null, receiver, args);
+
+        Scope ForEach(EachContext node)
+        {
+            var name = node.ID().GetText();
+            if (locals.ContainsKey(name) || name is "this" or "base") throw Fail(node, "Duplicate iteration variable " + name);
+            var source = Expr(node.expr());
+            facts.Clear();
+            var scope = new Scope([]);
+            var array = source.Type.Array != null;
+            var iterator = array ? source : Method(node, source, "iterator");
+            if (iterator.Type == Kind.Void) throw Fail(node, "Expected iterator object");
+            var holder = Temporary(iterator.Type);
+            scope.Steps.Add(new Declare(holder, iterator));
+            var read = new Load(holder);
+            Loop loop;
+            Value current;
+            if (array)
+            {
+                var counter = Temporary(Kind.Int);
+                scope.Steps.Add(new Declare(counter, Number(0)));
+                var i = new Load(counter);
+                loop = new(new Operation(Kind.Bool, "<", i, new ArrayLength(read)), [], [new Store(i, new Operation(Kind.Int, "+", i, Number(1)))], false);
+                current = new Element(read, i);
+            }
+            else
+            {
+                loop = new(Require(node, Method(node, read, "moveNext"), Kind.Bool), [], [], false);
+                current = Method(node, read, "current");
+            }
+            if (current.Type == Kind.Void) throw Fail(node, "Expected iteration value");
+            if (node.spec().GetText() != "let") current = Require(node, current, index.ResolveType(node.spec(), scopeName, At(node)));
+            loop.Body.Add(new Declare(DeclareSlot(name, current.Type), current));
+            loopDepth++;
+            Block(node.block().statement(), loop.Body);
+            loopDepth--;
+            locals.Remove(name);
+            facts.Clear();
+            scope.Steps.Add(loop);
+            return scope;
+        }
+
+        Scope Switch(SelectionContext node, out bool returns)
+        {
+            var value = Expr(node.expr());
+            if (value.Type.Tag is not (Kind.Int or Kind.Long or Kind.String or Kind.Enum)) throw Fail(node, "Invalid switch type");
+            var slot = Temporary(value.Type);
+            var scope = new Scope([new Declare(slot, value)]);
+            var tail = scope.Steps;
+            var seen = new HashSet<string>();
+            var pending = new List<ExprContext>();
+            List<Step>? fallback = null;
+            returns = true;
+            foreach (var arm in node.arm())
+            {
+                pending.AddRange(arm.expr());
+                var statements = arm.statement();
+                if (statements.Length == 0 && arm.expr().Length != 0 && arm != node.arm().Last()) continue;
+                if (statements.LastOrDefault() is TransferContext { op.Text: "break" }) statements = statements[..^1];
+                var body = new List<Step>();
+                facts.Clear();
+                returns &= Block(statements, body);
+                if (arm.expr().Length == 0)
+                {
+                    if (fallback != null) throw Fail(arm, "Duplicate default");
+                    fallback = body;
+                }
+                Value? test = null;
+                foreach (var expr in pending)
+                {
+                    var literal = Expr(expr);
+                    if (literal is Operation { Op: "-", Left: Constant { Data: "0" }, Right: Constant n })
+                        literal = new Constant(literal.Type, n.Data == "0" ? "0" : "-" + n.Data);
+                    if (literal is not Constant label) throw Fail(expr, "Expected constant case");
+                    if (!seen.Add(label.Data)) throw Fail(expr, "Duplicate case " + label.Data);
+                    var match = Binary(expr, "==", new Load(slot), Require(expr, label, value.Type));
+                    test = test == null ? match : new Operation(Kind.Bool, "||", test, match);
+                }
+                if (test != null)
+                {
+                    var branch = new Branch(test, body, []);
+                    tail.Add(branch);
+                    tail = branch.No;
+                }
+                pending.Clear();
+            }
+            if (fallback != null) tail.AddRange(fallback);
+            else returns = false;
+            facts.Clear();
+            return scope;
+        }
+    }
+}

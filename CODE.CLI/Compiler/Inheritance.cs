@@ -112,7 +112,8 @@ public sealed partial class Compilation
         foreach (var cls in classes.Values) if (!Visit(cls)) return;
         foreach (var cls in classes.Values)
         {
-            cls.Root = new View(cls);
+            cls.Root ??= new View(cls);
+            cls.Missing.Clear();
             foreach (var method in cls.Methods)
             {
                 foreach (var inherited in cls.Root.Tree().Skip(1).SelectMany(v => v.Class.Methods))
@@ -124,7 +125,7 @@ public sealed partial class Compilation
                 {
                     var implementation = view.Implementation(method, out var failure);
                     if (implementation == null) cls.Missing.Add(failure);
-                    else view.Dispatch.Add(method, implementation);
+                    else view.Dispatch[method] = implementation;
                 }
         }
     }

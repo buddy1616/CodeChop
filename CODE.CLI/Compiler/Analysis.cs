@@ -30,7 +30,7 @@ public sealed partial class Compilation
     readonly Dictionary<Function, ChainContext[]> chains = [];
     readonly Dictionary<ClassDef, FieldContext[]> initializers = [];
     readonly Dictionary<Function, StatementContext[]> definitions = [];
-    readonly Dictionary<string, Kind> types = Enum.GetValues<Kind>().Where(k => k != Kind.Object).ToDictionary(k => k.ToString().ToLowerInvariant());
+    readonly Dictionary<string, Kind> types = Enum.GetValues<Kind>().Where(k => k < Kind.Object).ToDictionary(k => k.ToString().ToLowerInvariant());
     readonly HashSet<Function> library = [];
     string file = "";
     Location At(ParserRuleContext node) => new(file, node.Start.Line, node.Start.Column + 1);
@@ -85,7 +85,7 @@ public sealed partial class Compilation
         foreach (var source in standard ?? []) Discover(source, true);
         if (Errors.Count > 0) return;
 
-        foreach (var (key, a) in aliases)
+        foreach (var (key, a) in aliases.ToArray())
             try { ResolveAlias(key, a.Scope, a.At); }
             catch (BindingError e) { Errors.Add(e.Diagnostic); }
         if (Errors.Count != 0) return;
@@ -98,11 +98,7 @@ public sealed partial class Compilation
         if (Errors.Count != 0) return;
         BuildHierarchies();
         if (Errors.Count > 0) return;
-        foreach (var (cls, fields) in initializers)
-        {
-            try { new Binder(this, cls.Initialize).Initialize(cls, fields); }
-            catch (BindingError e) { Errors.Add(e.Diagnostic); }
-        }
+        binding = true;
 
         Entry = new(defaultSpace + ".#entry", start, Kind.Void, [], null, null);
         mode ??= top.Length > 0 ? "Freeball" : "Standard";
@@ -128,11 +124,38 @@ public sealed partial class Compilation
         else if (mode == "Freeball" && top.Length > 0) definitions.Add(Entry, top);
         else Errors.Add(new(start, "Expected Standard or Freeball with top-level statements"));
 
-        foreach (var (fn, body) in definitions)
+        // Binding a body can request more concrete signatures and bodies.
+        var initialized = new HashSet<ClassDef>();
+        var bound = new HashSet<Function>();
+        while (true)
         {
-            try { new Binder(this, fn).Bind(body); }
-            catch (BindingError e) { Errors.Add(e.Diagnostic); }
+            try { ExpandOverrides(); }
+            catch (BindingError error) { Errors.Add(error.Diagnostic); return; }
+            var pending = definitions.Keys.Where(f => !bound.Contains(f)).ToArray();
+            var fields = initializers.Keys.Where(c => !initialized.Contains(c)).ToArray();
+            if (pending.Length + fields.Length == 0) break;
+            foreach (var cls in fields)
+            {
+                initialized.Add(cls);
+                bodyDepth = classDepth.GetValueOrDefault(cls);
+                environment = classArguments.GetValueOrDefault(cls) ?? [];
+                try { new Binder(this, cls.Initialize).Initialize(cls, initializers[cls]); }
+                catch (BindingError e) { Errors.Add(e.Diagnostic); if (classes.Values.Any(c => c.Root == null)) return; }
+            }
+            foreach (var fn in pending)
+            {
+                bound.Add(fn);
+                bodyDepth = functionDepth.GetValueOrDefault(fn, fn.Owner == null ? 0 : classDepth.GetValueOrDefault(fn.Owner));
+                environment = functionArguments.GetValueOrDefault(fn) ?? (fn.Owner == null ? [] : classArguments.GetValueOrDefault(fn.Owner) ?? []);
+                try { new Binder(this, fn).Bind(definitions[fn]); }
+                catch (BindingError e) { Errors.Add(e.Diagnostic); if (classes.Values.Any(c => c.Root == null)) return; }
+            }
         }
+        foreach (var resolve in projections)
+            try { resolve(); } catch (BindingError e) { Errors.Add(e.Diagnostic); }
+        foreach (var (actual, required, at) in requirements)
+            if (actual.Tag != Kind.Object || required.Tag != Kind.Object || !Formula.Of(actual).Implies(Formula.Of(required)))
+                Errors.Add(new(at, $"Generic argument {actual} does not satisfy constraint {required}"));
         foreach (var (formula, at) in constraints)
             if (!formula.Alternatives().Any()) Errors.Add(new(at, "Contradictory constraint " + formula));
     }
@@ -173,7 +196,7 @@ public sealed partial class Compilation
         return dot < 0 ? "" : name[..dot];
     }
 
-    void Declare(DeclContext d, string scope, bool lib)
+    void Declare(DeclContext d, string scope, bool lib, string? concrete = null)
     {
         if (d.path() is { } path)
         {
@@ -190,9 +213,15 @@ public sealed partial class Compilation
         ClassDef? owner = null;
         if (d.ID() != null)
         {
+            if (d.enumItem().Length != 0) { DeclareEnum(d, scope); return; }
             bool data = d.shape.Text == "struct";
-            scope = Join(data ? "struct" : scope, d.ID().GetText());
+            scope = concrete ?? Join(data ? "struct" : scope, d.ID().GetText());
             Register(scope, d.access(), force: data);
+            if (d.parameters() != null && concrete == null)
+            {
+                templates.TryAdd(scope, new(d, lib, file));
+                return;
+            }
             owner = new ClassDef(scope, At(d));
             if (!classes.TryAdd(scope, owner)) Error(d, "Duplicate symbol " + scope);
             foreach (var field in d.field())
@@ -203,32 +232,35 @@ public sealed partial class Compilation
             }
             foreach (var ctor in d.constructor()) Register(Join(scope, "#decl" + ctor.Start.TokenIndex), ctor.access(), true);
         }
-        foreach (var m in d.macro()) AddAlias(scope, m, owner == null ? d.access() : m.access());
+        foreach (var m in d.macro())
+        {
+            var access = owner == null ? d.access() : m.access();
+            if (m.parameters() == null) AddAlias(scope, m, access);
+            else
+            {
+                var key = Join(scope, m.ID().GetText());
+                Register(key, access, owner != null);
+                genericAliases.TryAdd(key, m);
+            }
+        }
         foreach (var f in d.function())
         {
             var key = Join(scope, f.ID().GetText());
             RegisterFunction(key, f, owner == null ? d.access() : f.access(), owner != null);
+            if (f.parameters() != null && !genericFunctions.TryAdd(key, new(f, scope, owner, file)))
+                Error(f, "Duplicate generic function " + key);
         }
-        signatures.Add((file, d, scope, owner, lib));
-    }
-
-    ClassDef ResolveClass(string scope, string name, Location location)
-    {
-        var original = name;
-        name = ExpandName(scope, name, location, out var alias);
-        if (name != original && classes.TryGetValue(name, out var resolved))
-        {
-            Check(name, scope, location);
-            return resolved;
-        }
-        if (alias?.Type?.Class is { } c) return c;
-        var found = LookupNames(scope, name, location, classes.ContainsKey);
-        if (found.Length == 1) return classes[found[0]];
-        throw new BindingError(new(location, found.Length == 0 ? $"Unknown type {name}" : $"Ambiguous type {name}"));
+        if (concrete == null) signatures.Add((file, d, scope, owner, lib));
     }
 
     void ValidateSignature(string key, CodeType type, Location at)
     {
+        // Member access on a specialization is already bounded by the
+        // visibility of its arguments. Check them where that type escapes.
+        if (classes.TryGetValue(Parent(key), out var owner) && classArguments.ContainsKey(owner)
+            && environment.Values.Contains(type)) return;
+        if (type.Array != null) { ValidateSignature(key, type.Array.Element, at); return; }
+        if (type.Enum != null && !Accessible(type.Enum.Name, Boundary(policies, key))) Errors.Add(new(at, "Signature exposes inaccessible type " + type));
         if (type.Tag != Kind.Object) return;
         static string Boundary(Dictionary<string, Policy> rules, string name)
         {
@@ -241,8 +273,12 @@ public sealed partial class Compilation
             return "";
         }
         foreach (var cls in Formula.Of(type).Names())
+        {
             if (!Accessible(cls.Name, Boundary(policies, key)))
                 Errors.Add(new(at, "Signature exposes inaccessible type " + cls.Name));
+            if (classArguments.TryGetValue(cls, out var arguments))
+                foreach (var argument in arguments.Values) ValidateSignature(key, argument, at);
+        }
     }
 
     void DeclareMembers(DeclContext d, string scope, ClassDef? owner, bool lib)
@@ -251,7 +287,12 @@ public sealed partial class Compilation
         {
             if (types.TryGetValue(t.GetText(), out var kind)) return kind;
             try { return ResolveType(t, scope, At(t)); }
-            catch (BindingError e) { Errors.Add(e.Diagnostic); return Kind.Void; }
+            catch (BindingError e)
+            {
+                if (depth != 0) throw;
+                Errors.Add(e.Diagnostic);
+                return Kind.Void;
+            }
         }
 
         Parameter[] Parameters(ParamContext[] parameters)
@@ -269,7 +310,7 @@ public sealed partial class Compilation
                 var alias = parent.ID()?.GetText();
                 try
                 {
-                    var cls = ResolveClass(Parent(scope), parent.path().GetText(), At(parent));
+                    var cls = NamedType(parent.path(), parent.typeArgs(), scope, At(parent)).Class ?? throw new BindingError(new(At(parent), "Expected superclass"));
                     if (alias is "base" or "this" || alias != null && owner.Bases.Any(b => b.Alias == alias))
                         Error(parent, "Invalid or duplicate superclass alias");
                     owner.Bases.Add(new(cls, alias, owner.Bases.Count));
@@ -310,6 +351,7 @@ public sealed partial class Compilation
 
         foreach (var f in d.function())
         {
+            if (f.parameters() != null) continue;
             var id = f.ID().GetText();
             var name = Join(scope, id);
             if (types.ContainsKey(id)) Error(f, "Function name conflicts with a primitive conversion");
@@ -319,7 +361,7 @@ public sealed partial class Compilation
             if (f.external() is { } ext)
             {
                 var names = ext.STRING().Select(t => t.GetText().Trim('"')).ToArray();
-                if (f.block() != null || owner != null || result.Tag == Kind.Object || parameters.Any(p => p.Type.Tag == Kind.Object) || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
+                if (f.block() != null || owner != null || result.Tag is Kind.Object or Kind.Array || parameters.Any(p => p.Type.Tag is Kind.Object or Kind.Array) || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
                     || !Regex.IsMatch(names[^1], @"^[A-Za-z_][A-Za-z0-9_]*$"))
                     Error(f, "Invalid external declaration or native name");
                 import = new(names[0], names.Length == 3 ? names[1] : names[0], ext.convention.Text, names[^1]);
@@ -327,7 +369,7 @@ public sealed partial class Compilation
             else if (f.block() == null && owner == null) Error(f, "Expected a function body");
             var fn = new Function(name, At(f), result, parameters, import, owner)
             { Contract = f.block() == null && import == null };
-            var access = overloadKeys[f];
+            var access = overloadKeys[(name, f)];
             functionKeys[fn] = access;
             if (owner != null)
             {

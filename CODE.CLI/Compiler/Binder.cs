@@ -16,7 +16,6 @@ public sealed partial class Compilation
         Value ReadSlot(Slot slot) => facts.TryGetValue(slot, out var t) ? new Refine(new Load(slot), t) : new Load(slot);
         Location At(ParserRuleContext c) => new(fn.At.File, c.Start.Line, c.Start.Column + 1);
         BindingError Fail(ParserRuleContext c, string message) => new(new(At(c), message));
-        ClassDef Class(PathContext p) => index.ResolveClass(scopeName, p.GetText(), At(p));
         Value Self => new Load(fn.Slots[0]);
 
         void Parameters()
@@ -31,7 +30,7 @@ public sealed partial class Compilation
             foreach (var field in owner.Fields)
             {
                 if (fields[field.Index].expr() is { } expr)
-                    fn.Body.Add(new Store(new Member(Self, field), Require(expr, Expr(expr), field.Type)));
+                    fn.Body.Add(new Store(new Member(Self, field), Expected(expr, field.Type)));
             }
         }
 
@@ -55,6 +54,7 @@ public sealed partial class Compilation
         static int Rank(Value value, CodeType expected)
         {
             if (value.Type == expected) return 0;
+            if (expected.Array != null && value is Constant { Data: "null" } && value.Type == Kind.Ptr) return 1;
             if (Numeric(value.Type) && Numeric(expected) && value.Type.Tag < expected.Tag)
                 return (int)expected.Tag - (int)value.Type.Tag;
             if (expected.Tag == Kind.Object)
@@ -77,6 +77,7 @@ public sealed partial class Compilation
             if (type == Kind.Void || v.Type == Kind.Void) throw new BindingError(new(at, "Expected a value"));
             if (v.Type == type) return v;
             if (Rank(v, type) < 0) throw new BindingError(new(at, $"Expected {type}, got {v.Type}"));
+            if (type.Array != null) return new Constant(type, "null");
             if (type.Tag != Kind.Object) return new ConvertValue(type.Tag, v);
             if (v.Type.Tag != Kind.Object) return new Constant(type, "null");
             if (type.Constraint != null) return new Refine(v, type);
@@ -115,6 +116,7 @@ public sealed partial class Compilation
 
         public Construct ConstructObject(Location at, ClassDef cls, Value[] args)
         {
+            if (cls.Root == null) throw Problem(at, "Invalid class hierarchy " + cls.Name);
             if (cls.Missing.Count != 0) throw new BindingError(new(at,
                 $"Cannot construct {cls.Name}. Unresolved contracts: {string.Join(", ", cls.Missing)}"));
             var ctor = Constructor(at, cls, args);
@@ -128,7 +130,9 @@ public sealed partial class Compilation
             foreach (var call in chain)
             {
                 string name = call.path().GetText();
-                var paths = owner.Root.Children.Where(c => c.Edge!.Alias == name || c.Class.Name == name ||
+                var concrete = call.typeArgs() == null ? null : index.NamedType(call.path(), call.typeArgs(), scopeName, At(call)).Class;
+                var paths = owner.Root.Children.Where(c => concrete != null ? c.Class == concrete : c.Edge!.Alias == name || c.Class.Name == name ||
+                    index.origins.TryGetValue(c.Class, out var original) && (original == name || Short(original) == name) ||
                     c.Class.Name.Split('.').Last() == name).ToArray();
                 if (paths.Length == 0) throw Fail(call, "Unknown direct superclass " + name);
                 if (paths.Length > 1) throw Ambiguous(At(call), name, paths.Select(p => p.Label));
@@ -156,6 +160,7 @@ public sealed partial class Compilation
 
         Value? Lookup(ParserRuleContext node, Value receiver, string name, bool inherited)
         {
+            if (receiver.Type.Array != null && name == "length") return new ArrayLength(receiver);
             if (receiver.Type.Constraint != null) return BooleanField(node, receiver, name);
             if (receiver.Type.Class is not { } cls) return null;
             var paths = cls.Root.Fields(name, inherited).ToArray();
@@ -192,19 +197,36 @@ public sealed partial class Compilation
                     string id = l.ID().GetText(), type = l.spec().GetText();
                     if (id is "this" or "base" || locals.ContainsKey(id) || index.aliases.ContainsKey(Join(scopeName, id))) throw Fail(l, $"Duplicate local {id}");
                     if (type == "var") throw Fail(l, "Use let instead of var for inferred declarations");
-                    var value = Expr(l.expr());
-                    if (type != "let")
-                    {
-                        CodeType declared = index.ResolveType(l.spec(), scopeName, At(l));
-                        value = Require(l, value, declared);
-                    }
+                    var value = type == "let" ? Expr(l.expr()) : Expected(l.expr(), index.ResolveType(l.spec(), scopeName, At(l)));
                     if (value.Type == Kind.Void) throw Fail(l, "Cannot store void");
                     names.Add(id);
                     body.Add(new Declare(DeclareSlot(id, value.Type), value));
                     break;
                 case AssignContext a:
+                    if (a.expr(0) is IndexContext access && Expr(access.expr(0)) is { Type.Tag: Kind.Object } instance)
+                    {
+                        // Preserve the receiver and key across get, RHS and set.
+                        var steps = new Scope([]);
+                        var key = Expr(access.expr(1));
+                        if (key.Type == Kind.Void) throw Fail(a, "Expected index value");
+                        var obj = Temporary(instance.Type);
+                        var at = Temporary(key.Type);
+                        steps.Steps.Add(new Declare(obj, instance));
+                        steps.Steps.Add(new Declare(at, key));
+                        var next = Expr(a.expr(1));
+                        if (a.op.Text != "=")
+                        {
+                            var old = Method(a, new Load(obj), "get", new Load(at));
+                            next = Binary(a, a.op.Text[..1], old, next);
+                        }
+                        var setter = Method(a, new Load(obj), "set", new Load(at), next);
+                        if (setter.Type != Kind.Void) throw Fail(a, "Indexed setter must return void");
+                        steps.Steps.Add(new Evaluate(setter));
+                        body.Add(steps);
+                        break;
+                    }
                     var target = Writable(a.expr(0));
-                    var rhs = Expr(a.expr(1));
+                    var rhs = a.op.Text == "=" ? Expected(a.expr(1), target.Type) : Expr(a.expr(1));
                     if (target is Load changed) facts.Remove(changed.Slot);
                     if (a.op.Text != "=")
                     {
@@ -252,10 +274,12 @@ public sealed partial class Compilation
                 if (returned) throw Fail(s, "Unreachable statement");
                 switch (s)
                 {
+                    case EachContext each: body.Add(ForEach(each)); break;
+                    case SelectionContext selection: body.Add(Switch(selection, out returned)); break;
                     case BasicContext basic: Simple(basic.simple(), body, names); break;
                     case RetContext r:
                         if ((r.expr() == null) != (fn.Result == Kind.Void)) throw Fail(r, "Return type mismatch");
-                        body.Add(new Return(r.expr() == null ? null : Require(r, Expr(r.expr()), fn.Result)));
+                        body.Add(new Return(r.expr() == null ? null : Expected(r.expr(), fn.Result)));
                         returned = true;
                         break;
                     case ConditionContext b:
@@ -298,12 +322,20 @@ public sealed partial class Compilation
             return returned;
         }
 
-        Value Call(ExprContext node, string name, ArgumentsContext args, Value? receiver = null)
+        Value Call(ParserRuleContext node, string name, ArgumentsContext? args, Value? receiver = null, Value[]? supplied = null)
         {
-            if (receiver == null && index.types.TryGetValue(name, out var to))
+            var typeArgs = node switch { InvokeContext i => i.typeArgs(), MemberContext m => m.typeArgs(), _ => null };
+            if (receiver == null && args != null && args.expr().Length == 1 && Enumeration(name, At(node)) is { } enumeration)
+            {
+                var number = Expr(args.expr(0));
+                if (number.Type != Kind.Int) throw Fail(node, "Enum conversion requires int");
+                return new Refine(number, enumeration.Type);
+            }
+            if (receiver == null && args != null && index.types.TryGetValue(name, out var to))
             {
                 if (args.expr().Length != 1) throw Fail(node, "Expected one conversion argument");
                 var arg = Expr(args.expr(0));
+                if (to == Kind.Int && arg.Type.Enum != null) return new Refine(arg, Kind.Int);
                 if (Numeric(arg.Type) && Numeric(to) || arg.Type == Kind.Ptr && to == Kind.String)
                     return arg.Type == to ? arg : new ConvertValue(to, arg);
                 throw Fail(node, $"Invalid conversion from {arg.Type} to {to}");
@@ -330,9 +362,15 @@ public sealed partial class Compilation
             if (receiver == null && fn.Owner != null)
             {
                 if (name.StartsWith(fn.Owner.Name + ".", StringComparison.Ordinal)) name = Short(name);
-                if (fn.Owner.Root.Methods(name).Any()) receiver = Self;
+                if (fn.Owner.Root.Methods(name).Any() || fn.Owner.Root.Tree().Any(v => index.genericFunctions.ContainsKey(Join(v.Class.Name, name)))) receiver = Self;
             }
-            var values = args.expr().Select(Expr).ToArray();
+            var values = supplied ?? CallValues(node, receiver, name, args!.expr());
+            if (index.genericFunctions.Count > 0 || typeArgs != null)
+            {
+                var generic = GenericCall(node, name, receiver, values, typeArgs, inherited);
+                if (generic != null) return generic;
+                if (typeArgs != null) throw Fail(node, "Not a generic function " + name);
+            }
             if (receiver != null)
             {
                 Alias? methodAlias = null;
@@ -423,6 +461,11 @@ public sealed partial class Compilation
         {
             switch (c)
             {
+                case ArrayLiteralContext items: return ArrayItems(items);
+                case ArrayNewContext create:
+                    var element = index.ResolveAtom(create.atom(), scopeName, At(create));
+                    foreach (var dim in create.dimensions()) element = ArrayOf(element, At(create));
+                    return new ArrayNew(ArrayOf(element, At(create)).Array!, Require(create, Expr(create.expr()), Kind.Int), []);
                 case LiteralContext l: return Literal(l.literalValue());
                 case InspectionContext test:
                     var source = Expr(test.expr());
@@ -433,6 +476,11 @@ public sealed partial class Compilation
                 case MemberContext m:
                     if (m.arguments() == null && !locals.ContainsKey(m.GetText().Split('.')[0]))
                     {
+                        if (Enumeration(m.expr().GetText(), At(m)) is { } enumeration)
+                        {
+                            if (!enumeration.Values.TryGetValue(m.ID().GetText(), out var ordinal)) throw Fail(m, "Unknown enum member " + m.GetText());
+                            return new Constant(enumeration.Type, ordinal.ToString());
+                        }
                         index.ExpandName(scopeName, m.GetText(), At(m), out var constant);
                         if (constant?.Literal is { } literal) return Literal(literal);
                     }
@@ -443,12 +491,16 @@ public sealed partial class Compilation
                     return m.arguments() == null ? FieldOf(m, receiver, m.ID().GetText()) : Call(m, m.ID().GetText(), m.arguments(), receiver);
                 case IndexContext i:
                     var buffer = Expr(i.expr(0));
+                    if (buffer.Type.Array != null) return new Element(buffer, Require(i, Expr(i.expr(1)), Kind.Int));
+                    if (buffer.Type.Tag == Kind.Object) return Method(i, buffer, "get", Expr(i.expr(1)));
                     if (buffer.Type != Kind.Ptr && buffer.Type != Kind.String) throw Fail(i, "Expected pointer or string");
                     return new ByteAt(buffer, Require(i, Expr(i.expr(1)), Kind.Long));
                 case ParenContext p: return Expr(p.expr());
                 case InvokeContext i: return Call(i, i.path().GetText(), i.arguments());
                 case ConstructContext ctor:
-                    return ConstructObject(At(ctor), Class(ctor.path()), ctor.arguments().expr().Select(Expr).ToArray());
+                    var values = ctor.arguments().expr().Select(Expr).ToArray();
+                    var cls = index.NamedType(ctor.path(), ctor.typeArgs(), scopeName, At(ctor), values).Class ?? throw Fail(ctor, "Expected class");
+                    return ConstructObject(At(ctor), cls, values);
                 case PostfixContext p: return Increment(p, p.expr(), p.op.Text, true);
                 case UnaryContext u when u.op.Text is "++" or "--": return Increment(u, u.expr(), u.op.Text, false);
                 case UnaryContext u:
@@ -474,8 +526,8 @@ public sealed partial class Compilation
                 return new Operation(Kind.Bool, op, Require(node, a, Kind.Bool), Require(node, b, Kind.Bool));
             if (a.Type.Tag == Kind.Object && b.Type.Tag == Kind.Object && op is "==" or "!=")
                 return new Operation(Kind.Bool, op, a, b);
-            if (a.Type.Tag == Kind.Object) b = Require(node, b, a.Type);
-            if (b.Type.Tag == Kind.Object) a = Require(node, a, b.Type);
+            if (a.Type.Tag is Kind.Object or Kind.Array) b = Require(node, b, a.Type);
+            if (b.Type.Tag is Kind.Object or Kind.Array) a = Require(node, a, b.Type);
             if (Numeric(a.Type) && Numeric(b.Type))
             {
                 var k = (Kind)Math.Max((int)Kind.Int, Math.Max((int)a.Type.Tag, (int)b.Type.Tag));
