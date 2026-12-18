@@ -4,7 +4,17 @@ CODE (C-based Omni-Directional Envisionizer) is an experimental native language 
 
 ## Start
 
-Install the .NET 10 SDK, LLVM with `llc` (tested with 19), and LLD with `lld-link` on PATH. Linux native linking also needs `cc` and the C development runtime. Use a full LLVM distribution that includes the command-line tools. Verify with `llc --version` and `lld-link --version`. The editor requires a graphical desktop. On the Debian x64 Codex image run `bash scripts/cloud-setup.sh` once and `source scripts/cloud-env.sh` in each shell instead.
+Install the .NET 10 SDK and LLVM 19 or newer with either `llc` or `clang`. Windows output requires `lld-link`. Linux output requires `cc` and the C development runtime. The compiler searches `CODE_LLVM_BIN`, then absolute directories on PATH, then `%ProgramFiles%\LLVM\bin` on Windows. It prefers `llc` within a directory and can compile LLVM IR with Clang when `llc` is absent.
+
+On Windows, install LLVM from Command Prompt if needed.
+
+```bat
+winget install --id LLVM.LLVM -e
+```
+
+For a custom installation, set the tool directory in the shell that launches the CLI or IDE. For example, in Command Prompt use `set "CODE_LLVM_BIN=D:\LLVM\bin"`. Verify that the directory contains `clang.exe` or `llc.exe` plus `lld-link.exe`.
+
+The editor requires a graphical desktop. On the Debian x64 Codex image run `bash scripts/cloud-setup.sh` once and `source scripts/cloud-env.sh` in each shell instead.
 
 ```sh
 dotnet build CodeChop.sln
