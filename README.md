@@ -21,6 +21,20 @@ Open a trusted .sln, .slnx or .csproj. Select an executable startup project in t
 
 Only build trusted projects. MSBuild can execute arbitrary tasks and restore NuGet dependencies. Install any SDKs, platform workloads or package access your solution needs. The IDE does not emulate Visual Studio's project system, evaluate conditional items in the tree, or supply legacy .NET Framework tooling. The console captures output without interactive input. Stop cancels managed builds and running applications.
 
+## Compile without a project
+
+Save `Console.WriteLine("Hello, World!");` in Hello.code. With the built `codec` apphost on PATH, run these commands in the source directory.
+
+```sh
+codec Hello.code
+codec run Hello.code
+codec Hello.code -o MyProgram.exe
+```
+
+From a repository checkout you can also use `dotnet run --project CODE.CLI -- run /path/to/Hello.code`. To compile several files as one program, use `codec Hello.code Utilities.code` or `codec build "*.code"`. The CLI expands * and ? in filenames within a single directory. Quote patterns for deterministic ordinal ordering by the compiler.
+
+Only the named files participate. Any top-level statements select Freeball, even if Program.Main exists. Otherwise the compiler looks for Program.Main. The output sits beside the first source, named Hello.exe on Windows or Hello on Linux. An explicit `-o` path is relative to the working directory and uses the exact filename. The host determines the binary format regardless of extension. Use a project to cross-compile.
+
 ## CLI and tests
 
 ```sh

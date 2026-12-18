@@ -15,6 +15,37 @@ async Task Native(string file, string expected)
 }
 try
 {
+    var loose = Directory.CreateDirectory(Path.Combine(root, "Loose files")).FullName;
+    var cli = Path.Combine(AppContext.BaseDirectory, "codec.dll");
+    Task<(int Exit, string Output)> Codec(params string[] arguments) =>
+        Processes.Run(loose, "dotnet", [cli, .. arguments]);
+    var hello = Path.Combine(loose, "Hello.code");
+    var helper = Path.Combine(loose, "Utilities.code");
+    File.WriteAllText(hello, Project.Hello);
+    File.WriteAllText(helper, "invalid");
+    var direct = await Codec("Hello.code");
+    var binary = Path.Combine(loose, OperatingSystem.IsWindows() ? "Hello.exe" : "Hello");
+    Check(direct.Exit == 0 && direct.Output.Trim() == binary &&
+          (await Processes.Run(loose, binary)).Output.Trim() == "Hello, World!", "single file ignores siblings");
+    File.WriteAllText(hello, Project.Template);
+    var standard = await Codec("run", "Hello.code");
+    Check(standard.Exit == 0 && standard.Output.Trim() == "Hello, World!", "infer Standard and rebuild");
+    File.WriteAllText(hello, "print();");
+    File.WriteAllText(helper, "void print() { Console.WriteLine(\"multi\"); }");
+    var custom = OperatingSystem.IsWindows() ? "My App.exe" : "My App";
+    var multi = await Codec("run", "Hello.code", "Utilities.code", "-o", custom);
+    Check(multi.Exit == 0 && multi.Output.Trim() == "multi" && File.Exists(Path.Combine(loose, custom)),
+        "multiple sources and custom output");
+    var glob = await Codec("build", "*.code", "Hello.code");
+    Check(glob.Exit == 0 && (await Processes.Run(loose, binary)).Output.Trim() == "multi",
+        "expand wildcard and deduplicate sources");
+    Check((await Codec("Missing*.code")).Exit != 0, "reject empty wildcard");
+    Check((await Codec("*.code", "-o")).Exit != 0, "reject missing output argument");
+    Check((await Codec("*.code", "-o", "Hello.code")).Exit != 0 && File.ReadAllText(hello) == "print();",
+        "preserve input files");
+    File.WriteAllText(helper, Project.Hello);
+    var conflict = await Codec("run", "*.code");
+    Check(conflict.Exit != 0 && conflict.Output.Contains("Only one Freeball"), "reject multiple entry files");
     foreach (var free in new[] { false, true })
     {
         var path = Path.Combine(root, free ? "Free" : "Standard", "Demo.codeproj");

@@ -1,21 +1,71 @@
 using CODE.Compiler;
 
+const string usage = """
+    codec [build|run] file.code [more.code ...] [-o output]
+    codec build|rebuild|clean|run file.codeproj|file.codesln
+    codec new path/name.codeproj [--freeball]
+    """;
+
 try
 {
-    if (args is ["new", _] or ["new", _, "--freeball"])
-        Console.WriteLine(Project.Create(Path.ChangeExtension(args[1], ".codeproj"), args.Length == 3));
-    else if (args.Length == 2 && args[0] is "build" or "rebuild" or "clean" or "run")
+    if (args is ["--help"] or ["-h"])
     {
-        var exe = await Project.Build(args[1], args[0]);
-        if (args[0] == "run")
-        {
-            var result = await Processes.Run(Path.GetDirectoryName(exe)!, exe);
-            Console.Write(result.Output);
-            return result.Exit;
-        }
-        Console.WriteLine(exe);
+        Console.WriteLine(usage);
+        return 0;
     }
-    else throw new ArgumentException("codec new path/name.codeproj [--freeball] | build|rebuild|clean|run file");
+    if (args is ["new", _] or ["new", _, "--freeball"])
+    {
+        Console.WriteLine(Project.Create(Path.ChangeExtension(args[1], ".codeproj"), args.Length == 3));
+        return 0;
+    }
+
+    var action = "build";
+    if (args.Length > 0 && args[0] is "build" or "run" or "rebuild" or "clean")
+    {
+        action = args[0];
+        args = args[1..];
+    }
+
+    string exe;
+    if (args.Length == 1 && Path.GetExtension(args[0]) is ".codeproj" or ".codesln")
+        exe = await Project.Build(args[0], action);
+    else
+    {
+        if (args.Length == 0 || action is "clean" or "rebuild") throw new ArgumentException(usage);
+        string? output = null;
+        var files = new List<string>();
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "-o")
+            {
+                if (output != null || ++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i] == "-o")
+                    throw new ArgumentException("Specify -o once with an output path.");
+                output = args[i];
+                continue;
+            }
+            if (!args[i].EndsWith(".code", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"Expected a .code file, got '{args[i]}'.\n{usage}");
+            var path = Path.GetFullPath(args[i]);
+            var name = Path.GetFileName(path);
+            if (name.IndexOfAny(['*', '?']) < 0)
+                files.Add(path);
+            else
+            {
+                var matches = Directory.GetFiles(Path.GetDirectoryName(path)!, name);
+                if (matches.Length == 0) throw new FileNotFoundException($"No sources match {args[i]}");
+                files.AddRange(matches.Order(StringComparer.Ordinal));
+            }
+        }
+        exe = await Project.BuildSources(files.Distinct(OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray(), output);
+    }
+    if (action == "run")
+    {
+        var result = await Processes.Run(Path.GetDirectoryName(exe)!, exe);
+        Console.Write(result.Output);
+        return result.Exit;
+    }
+    Console.WriteLine(exe);
     return 0;
 }
 catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }

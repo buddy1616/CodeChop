@@ -71,10 +71,11 @@ public class Compilation
     public Dictionary<string, List<BoundCall>> Bodies { get; } = [];
     readonly HashSet<string> classes = ["Console"];
 
-    public Compilation(IEnumerable<(string Path, string Text)> sources, string mode, string project)
+    public Compilation(IEnumerable<(string Path, string Text)> sources, string? mode, string project)
     {
         var units = sources.Select(s => Syntax.Parse(s.Path, s.Text, Errors)).OfType<Unit>().ToList();
         if (Errors.Count > 0) return;
+        mode ??= units.Any(u => u.Top.Length > 0) ? "Freeball" : "Standard";
         var start = new Location(project, 1, 1);
         foreach (var u in units)
         {
