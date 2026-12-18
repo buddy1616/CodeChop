@@ -1,5 +1,6 @@
 using Antlr4.Runtime;
-using System.Text.Json;
+using System.Text.RegularExpressions;
+using static CODE.Compiler.CodeParser;
 
 namespace CODE.Compiler;
 
@@ -8,16 +9,6 @@ public record Diagnostic(Location At, string Message)
 {
     public override string ToString() => $"{At.File}({At.Line},{At.Column}): error CODE001: {Message}";
 }
-
-public abstract record Statement(Location At);
-public record Local(Location At, string Type, string Name, string Construct) : Statement(At);
-public record Call(Location At, string? Receiver, string? Construct, string Name,
-    string? Literal, string? Argument) : Statement(At);
-public record Method(Location At, string Owner, string Name, string? Parameter, Statement[] Body)
-{
-    public string Key => Owner + "." + Name;
-}
-public record Unit(string File, (string Name, Location At)[] Classes, Method[] Methods, Statement[] Top);
 
 class Errors(string file, List<Diagnostic> errors) : BaseErrorListener, IAntlrErrorListener<int>
 {
@@ -29,107 +20,177 @@ class Errors(string file, List<Diagnostic> errors) : BaseErrorListener, IAntlrEr
         => errors.Add(new(new(file, line, column + 1), message));
 }
 
-public static class Syntax
-{
-    public static Unit? Parse(string file, string text, List<Diagnostic> errors)
-    {
-        var listener = new Errors(file, errors);
-        var lexer = new CodeLexer(new AntlrInputStream(text));
-        lexer.RemoveErrorListeners();
-        lexer.AddErrorListener(listener);
-        var parser = new CodeParser(new CommonTokenStream(lexer));
-        parser.RemoveErrorListeners();
-        parser.AddErrorListener(listener);
-        var count = errors.Count;
-        var root = parser.unit();
-        if (errors.Count != count) return null;
-
-        Location At(ParserRuleContext c) => new(file, c.Start.Line, c.Start.Column + 1);
-        Statement Convert(CodeParser.StatementContext s)
-        {
-            if (s.construction() is { } ctor)
-                return new Local(At(s), s.Start.Text, s.ID().Last().GetText(), ctor.ID().GetText());
-            var c = s.call();
-            return new Call(At(s), c.receiver?.Text, c.construction()?.ID().GetText(), c.name.Text,
-                c.STRING() is { } str ? JsonSerializer.Deserialize<string>(str.GetText()) : null,
-                c.argument?.Text);
-        }
-        Method Read(CodeParser.MethodContext m, string owner) =>
-            new(At(m), owner, m.ID(0).GetText(), m.ID(1)?.GetText(), m.statement().Select(Convert).ToArray());
-        return new(file, root.typeDecl().Select(t => (t.ID().GetText(), At(t))).ToArray(),
-            root.typeDecl().SelectMany(t => t.method().Select(m => Read(m, t.ID().GetText())))
-                .Concat(root.method().Select(m => Read(m, ""))).ToArray(),
-            root.statement().Select(Convert).ToArray());
-    }
-}
-
-public record BoundCall(string Target, string? Literal, bool ForwardParameter);
-public class Compilation
+public sealed partial class Compilation
 {
     public List<Diagnostic> Errors { get; } = [];
-    public Dictionary<string, Method> Symbols { get; } = [];
-    public Dictionary<string, List<BoundCall>> Bodies { get; } = [];
-    readonly HashSet<string> classes = ["Console"];
+    public Function Entry { get; private set; } = null!;
+    readonly Dictionary<string, Function> functions = [];
+    readonly HashSet<string> spaces = ["main", "struct"];
+    readonly HashSet<string> classes = [];
+    readonly Dictionary<Function, StatementContext[]> definitions = [];
+    readonly Dictionary<(bool IsClass, string Name), string> globals = [];
+    readonly Dictionary<(bool IsClass, string Name), List<string>> candidates = [];
 
-    public Compilation(IEnumerable<(string Path, string Text)> sources, string? mode, string project)
+    // Index suffixes once so import-free calls do not scan every symbol.
+    void Index(ParserRuleContext node, string fullName, bool isClass, bool global)
     {
-        var units = sources.Select(s => Syntax.Parse(s.Path, s.Text, Errors)).OfType<Unit>().ToList();
+        var name = fullName;
+        int dot;
+        while ((dot = name.IndexOf('.')) >= 0)
+        {
+            name = name[(dot + 1)..];
+            var key = (isClass, name);
+            if (!candidates.TryGetValue(key, out var matches)) candidates.Add(key, matches = []);
+            matches.Add(fullName);
+        }
+        if (global && !globals.TryAdd((isClass, name), fullName))
+            Error(node, $"Duplicate global {name}");
+    }
+
+    readonly Dictionary<string, Kind> types = Enum.GetValues<Kind>().ToDictionary(k => k.ToString().ToLowerInvariant());
+    readonly HashSet<Function> library = [];
+    string file = "";
+    Location At(ParserRuleContext node) => new(file, node.Start.Line, node.Start.Column + 1);
+    void Error(ParserRuleContext node, string message) => Errors.Add(new(At(node), message));
+
+    public Compilation(IEnumerable<(string Path, string Text)> sources, string? mode, string project,
+        IEnumerable<(string Path, string Text)>? standard = null)
+    {
+        StatementContext[] top = [];
+        Location start = new(project, 1, 1);
+        void Discover((string Path, string Text) source, bool lib)
+        {
+            file = source.Path;
+            var listener = new Errors(file, Errors);
+            var lexer = new CodeLexer(new AntlrInputStream(source.Text));
+            lexer.RemoveErrorListeners();
+            lexer.AddErrorListener(listener);
+            var parser = new CodeParser(new CommonTokenStream(lexer));
+            parser.RemoveErrorListeners();
+            parser.AddErrorListener(listener);
+            int before = Errors.Count;
+            var unit = parser.unit();
+            if (Errors.Count != before) return;
+            foreach (var d in unit.decl()) Declare(d, "", lib);
+            if (unit.statement().Length == 0) return;
+            if (lib || mode == "Standard")
+                Error(unit.statement(0), "Top-level statements require a Freeball application");
+            else if (top.Length > 0)
+            {
+                const string message = "Only one Freeball application file can have top-level statements";
+                Errors.Add(new(start, message));
+                Error(unit.statement(0), message);
+            }
+            else
+            {
+                top = unit.statement();
+                start = At(top[0]);
+            }
+        }
+        foreach (var source in sources) Discover(source, false);
+        foreach (var source in standard ?? []) Discover(source, true);
         if (Errors.Count > 0) return;
-        mode ??= units.Any(u => u.Top.Length > 0) ? "Freeball" : "Standard";
-        var start = new Location(project, 1, 1);
-        foreach (var u in units)
-        {
-            foreach (var (name, at) in u.Classes)
-                if (!classes.Add(name)) Errors.Add(new(at, $"Duplicate class {name}"));
-            foreach (var m in u.Methods)
-                if (!Symbols.TryAdd(m.Key, m)) Errors.Add(new(m.At, $"Duplicate method {m.Key}"));
-            if (u.Top.Length == 0) continue;
-            if (mode != "Freeball" || Symbols.ContainsKey(".#entry"))
-                Errors.Add(new(u.Top[0].At, "Only one Freeball file can have top-level statements"));
-            else Symbols.Add(".#entry", new(u.Top[0].At, "", "#entry", null, u.Top));
-        }
+
+        Entry = new("main.#entry", start, Kind.Void, [], null, false);
+        mode ??= top.Length > 0 ? "Freeball" : "Standard";
         if (mode == "Standard")
-            Symbols.Add(".#entry", new(start, "", "#entry", null,
-                [new Call(start, null, "Program", "Main", null, null)]));
-        else if (mode != "Freeball" || !Symbols.ContainsKey(".#entry"))
-            Errors.Add(new(start, "Expected Standard or Freeball with top-level statements"));
-        foreach (var m in Symbols.Values) Bind(m);
+        {
+            if (!functions.TryGetValue("main.Program.main", out var main) || !main.Instance ||
+                main.Result != Kind.Void || main.Parameters.Length != 0 || library.Contains(main))
+                Errors.Add(new(start, "Expected class Program with void main()"));
+            else
+            {
+                Entry.Calls.Add(main);
+                Entry.Body.Add(new Evaluate(new Invoke(main, [])));
+            }
+        }
+        else if (mode == "Freeball" && top.Length > 0) definitions.Add(Entry, top);
+        else Errors.Add(new(start, "Expected Standard or Freeball with top-level statements"));
+
+        foreach (var (fn, body) in definitions)
+        {
+            try { new Binder(this, fn).Bind(body); }
+            catch (BindingError e) { Errors.Add(e.Diagnostic); }
+        }
     }
 
-    void Bind(Method m)
+    public IEnumerable<Function> Reachable()
     {
-        var locals = new Dictionary<string, string>();
-        var body = Bodies[m.Key] = [];
-        foreach (var s in m.Body)
+        var seen = new HashSet<Function>();
+        var pending = new Stack<Function>();
+        pending.Push(Entry);
+        while (pending.TryPop(out var fn))
         {
-            void Error(string message) => Errors.Add(new(s.At, message));
-            if (s is Local l)
-            {
-                if (!classes.Contains(l.Construct) || l.Construct == "Console" ||
-                    (l.Type != "var" && l.Type != l.Construct))
-                    Error($"Cannot construct {l.Construct} as {l.Type}");
-                if (l.Name == m.Parameter || !locals.TryAdd(l.Name, l.Construct))
-                    Error($"Duplicate local {l.Name}");
-                continue;
-            }
-            var c = (Call)s;
-            if (c.Argument != null && c.Argument != m.Parameter) Error($"Unknown string {c.Argument}");
-            string owner = c.Construct ?? m.Owner;
-            if (c.Construct == "Console") Error("Console is a namespace");
-            if (c.Receiver != null)
-                owner = locals.GetValueOrDefault(c.Receiver) ??
-                    (c.Receiver == "Console" && m.Parameter != "Console" ? "Console" : "?");
-            var key = owner + "." + c.Name;
-            if (c.Receiver == null && c.Construct == null && !Symbols.ContainsKey(key)) key = "." + c.Name;
-            bool hasArg = c.Literal != null || c.Argument != null;
-            if (key == StandardLibrary.ConsoleApi.WriteLine)
-            {
-                if (!hasArg) Error("Console.WriteLine expects a string");
-            }
-            else if (!Symbols.TryGetValue(key, out var target))
-                Error($"Unknown method {c.Receiver ?? owner}.{c.Name}");
-            else if ((target.Parameter != null) != hasArg) Error($"Wrong argument count for {key}");
-            body.Add(new(key, c.Literal, c.Argument != null));
+            if (!seen.Add(fn)) continue;
+            yield return fn;
+            foreach (var child in fn.Calls) pending.Push(child);
         }
     }
+
+    static string Join(string scope, string name) => scope.Length == 0 ? name : scope + "." + name;
+    static string Parent(string name)
+    {
+        int dot = name.LastIndexOf('.');
+        return dot < 0 ? "" : name[..dot];
+    }
+
+    void Declare(DeclContext d, string scope, bool lib)
+    {
+        if (d.path() is { } path)
+        {
+            foreach (var part in path.GetText().Split('.'))
+            {
+                scope = Join(scope, part);
+                if (functions.ContainsKey(scope) || classes.Contains(scope)) Error(d, $"Duplicate symbol {scope}");
+                spaces.Add(scope);
+            }
+            foreach (var nested in d.decl()) Declare(nested, scope, lib);
+            return;
+        }
+        if (scope == "") scope = "main";
+        bool instance = d.ID() != null;
+        if (instance)
+        {
+            bool global = scope == "struct";
+            scope = Join(scope, d.ID().GetText());
+            Index(d, scope, true, global);
+            if (spaces.Contains(scope) || functions.ContainsKey(scope) || !classes.Add(scope))
+                Error(d, $"Duplicate symbol {scope}");
+        }
+        foreach (var f in d.function())
+        {
+            var name = Join(scope, f.ID().GetText());
+            if (types.ContainsKey(f.ID().GetText())) Error(f, "Function name conflicts with a primitive conversion");
+            Kind TypeOf(PathContext t)
+            {
+                if (!types.TryGetValue(t.GetText(), out var kind)) Error(t, $"Unknown type {t.GetText()}");
+                return kind;
+            }
+            var parameters = f.param().Select(p => new Parameter(p.ID().GetText(), TypeOf(p.path()))).ToArray();
+            if (parameters.Any(p => p.Type == Kind.Void) || parameters.DistinctBy(p => p.Name).Count() != parameters.Length)
+                Error(f, "Void or duplicate parameter");
+            Import? import = null;
+            if (f.external() is { } ext)
+            {
+                var names = ext.STRING().Select(t => t.GetText().Trim('"')).ToArray();
+                if (f.block() != null || instance || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
+                    || !Regex.IsMatch(names[^1], @"^[A-Za-z_][A-Za-z0-9_]*$"))
+                    Error(f, "Invalid external declaration or native name");
+                import = new(names[0], names.Length == 3 ? names[1] : names[0], ext.convention.Text, names[^1]);
+            }
+            else if (f.block() == null) Error(f, "Expected a function body");
+            var fn = new Function(name, At(f), TypeOf(f.path()), parameters, import, instance);
+            if (classes.Contains(name) || spaces.Contains(name) || !functions.TryAdd(name, fn))
+                Error(f, $"Duplicate symbol {name}");
+            if (!instance) Index(f, name, false, d.Start.Text == "global" || scope == "struct");
+            if (lib) library.Add(fn);
+            if (f.block() != null) definitions.Add(fn, f.block().statement());
+        }
+    }
+
+    sealed class BindingError(Diagnostic diagnostic) : Exception(diagnostic.Message)
+    {
+        public Diagnostic Diagnostic => diagnostic;
+    }
+
 }

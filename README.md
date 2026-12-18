@@ -36,11 +36,11 @@ Deploy the entire fresh publish folder. Self-contained publishing includes the .
 
 ## What runs a .code file?
 
-The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and Native.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void Main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
+The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and LLVM.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
 
 ## Compile without a project
 
-Save `Console.WriteLine("Hello, World!");` in Hello.code. With the built `codec` apphost on PATH, run these commands in the source directory.
+Save `Terminal.sendLine("Hello, World!");` in Hello.code. With the built `codec` apphost on PATH, run these commands in the source directory.
 
 ```sh
 codec Hello.code
@@ -50,7 +50,25 @@ codec Hello.code -o MyProgram.exe
 
 From a repository checkout you can also use `dotnet run --project CODE.CLI -- run /path/to/Hello.code`. To compile several files as one program, use `codec Hello.code Utilities.code` or `codec build "*.code"`. The CLI expands * and ? in filenames within a single directory. Quote patterns for deterministic ordinal ordering by the compiler.
 
-Only the named files participate. Any top-level statements select Freeball, even if Program.Main exists. Otherwise the compiler looks for Program.Main. The output sits beside the first source, named Hello.exe on Windows or Hello on Linux. An explicit `-o` path is relative to the working directory and uses the exact filename. The host determines the binary format regardless of extension. Use a project to cross-compile.
+The CLI compiles the named application files alongside the selected standard library. Any top-level statements select Freeball, even if Program.main exists. Otherwise the compiler looks for Program.main. The output sits beside the first source, named Hello.exe on Windows or Hello on Linux. An explicit `-o` path is relative to the working directory and uses the exact filename. The host determines the binary format regardless of extension. Use a project to cross-compile.
+
+## Terminal I/O and compiler options
+
+Phase 2 changes the Standard entry method to `Program.main()`. Migrate old line output calls to `Terminal.sendLine(text)`.
+
+```code
+Terminal.send("Name? ");
+string name = Terminal.receiveLine();
+Terminal.sendLine("Hello, " + name + "!");
+```
+
+```sh
+codec run examples/Greeting.code --emit-ir
+codec build Hello.code --stdlib path/to/library
+codec build Arithmetic.code --no-stdlib
+```
+
+Run inherits the terminal streams. `--emit-ir` preserves LLVM IR beside each executable, appending .ll to its output path. To inspect a Windows DLL call, build examples/Windows.code on Windows. The compiler copies [StandardLibrary](StandardLibrary) into build and publish outputs. Keep that directory beside codec or choose a different tree. Changes to deployed .code files take effect on the next compilation. Only reachable functions and their native dependencies enter code generation.
 
 ## CLI and tests
 
@@ -62,11 +80,11 @@ dotnet run --project CODE.CLI -- build free/App.codeproj
 dotnet run --file tests/Integration.cs
 ```
 
-The CLI apphost is named `codec`. It also accepts `clean` and `rebuild`. Tests are executable integration checks and return nonzero on failure.
+The CLI apphost is named `codec`. It also accepts `clean` and `rebuild`. Tests return nonzero on failure. The Windows DLL execution test runs on Windows or with CODE_WINE set to the path to wine64 on Linux. Both hosts verify the PE format.
 
 ## Development
 
-The solution contains one project, `CODE.CLI`. Its `Compiler` directory contains parsing, binding and LLVM code generation. `StandardLibrary` supplies the native console routine. The integration checks run as a .NET 10 file-based app.
+The solution contains one project, `CODE.CLI`. Under `Compiler`, Analysis.cs indexes declarations, Binder.cs resolves bodies into the typed operations in Bound.cs, LLVM.cs lowers them and Native.cs invokes the toolchain. Terminal.code uses the same parser and binder as user sources. The integration checks run as a .NET 10 file-based app.
 
 Generated ANTLR C# sources are checked in. After editing Code.g4, run this in `CODE.CLI/Compiler` with Java and the ANTLR 4.13.1 complete jar.
 

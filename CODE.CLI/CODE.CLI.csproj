@@ -7,6 +7,7 @@
     <AssemblyName>codec</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="../StandardLibrary/**/*.code" Link="StandardLibrary/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Antlr4.Runtime.Standard" Version="4.13.1" />
   </ItemGroup>
   <Import Project="../build/BundleLLVM.targets" />

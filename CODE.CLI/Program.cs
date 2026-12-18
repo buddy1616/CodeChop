@@ -3,6 +3,7 @@ using CODE.Compiler;
 const string usage = """
     codec [build|run] file.code [more.code ...] [-o output]
     codec build|rebuild|clean|run file.codeproj|file.codesln
+    Build options: --emit-ir  --stdlib DIR | --no-stdlib
     codec new path/name.codeproj [--freeball]
     """;
 
@@ -26,9 +27,26 @@ try
         args = args[1..];
     }
 
+    var inputs = new List<string>();
+    var options = new BuildOptions();
+    for (int i = 0; i < args.Length; i++)
+    {
+        switch (args[i])
+        {
+            case "--emit-ir": options = options with { EmitIr = true }; break;
+            case "--no-stdlib": options = options with { NoStdlib = true }; break;
+            case "--stdlib":
+                if (++i == args.Length || options.Stdlib != null) throw new ArgumentException(usage);
+                options = options with { Stdlib = args[i] };
+                break;
+            default: inputs.Add(args[i]); break;
+        }
+    }
+    if (options.NoStdlib && options.Stdlib != null) throw new ArgumentException(usage);
+    args = inputs.ToArray();
     string exe;
     if (args.Length == 1 && Path.GetExtension(args[0]) is ".codeproj" or ".codesln")
-        exe = await Project.Build(args[0], action);
+        exe = await Project.Build(args[0], action, options);
     else
     {
         if (args.Length == 0 || action is "clean" or "rebuild") throw new ArgumentException(usage);
@@ -57,13 +75,17 @@ try
             }
         }
         exe = await Project.BuildSources(files.Distinct(OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray(), output);
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray(), output, options);
     }
     if (action == "run")
     {
-        var result = await Processes.Run(Path.GetDirectoryName(exe)!, exe);
-        Console.Write(result.Output);
-        return result.Exit;
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe)
+        {
+            WorkingDirectory = Path.GetDirectoryName(exe)!,
+            UseShellExecute = false
+        })!;
+        await process.WaitForExitAsync();
+        return process.ExitCode;
     }
     Console.WriteLine(exe);
     return 0;
