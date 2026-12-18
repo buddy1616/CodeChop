@@ -1,0 +1,212 @@
+namespace Environment {
+    extern "msvcrt.dll" "libc.so.6" cdecl "exit" void exit(int code);
+    void validateName(string name) {
+        if (name == "" || name.contains("=")) { throw new InvalidArgumentException("Invalid variable name."); }
+    }
+}
+
+namespace Path {
+    void validate(string path) {
+        if (path == "") { throw new InvalidArgumentException("Empty path."); }
+    }
+    private string normal(string path) {
+        if (Platform.separator() == "/") { return path; }
+        return path.replace("/", "\\");
+    }
+    private bool rooted(string path) {
+        return path.startsWith(Platform.separator()) ||
+            (Platform.separator() != "/" && path.length >= 3 && path[1] == 58 && path[2] == 92);
+    }
+    string combine(string first, string second) {
+        let a = normal(first);
+        let b = normal(second);
+        if (a == "" || rooted(b)) { return b; }
+        if (b == "" || a.endsWith(Platform.separator())) { return a + b; }
+        return a + Platform.separator() + b;
+    }
+    private int last(string text, int value) {
+        for (int i = text.length - 1; i >= 0; i--) {
+            if (text[i] == value) { return i; }
+        }
+        return -1;
+    }
+    string getFileName(string path) {
+        let text = normal(path);
+        int start = last(text, Platform.separator()[0]) + 1;
+        return text.substring(start, text.length - start);
+    }
+    string getExtension(string path) {
+        let name = getFileName(path);
+        int start = last(name, 46);
+        if (start <= 0 || start == name.length - 1) { return ""; }
+        return name.substring(start, name.length - start);
+    }
+    string getDirectoryName(string path) {
+        let text = normal(path);
+        int end = last(text, Platform.separator()[0]);
+        if (end < 0) { return ""; }
+        if (end == 0 || (end == 2 && text[1] == 58 && Platform.separator() != "/")) { end++; }
+        return text.substring(0, end);
+    }
+    string getFullPath(string path) {
+        validate(path);
+        return Platform.absolute(normal(path));
+    }
+}
+namespace Directory {
+    bool exists(string path) { return Platform.kind(path) == 4; }
+    string getCurrent() { return Platform.current(); }
+    void setCurrent(string path) {
+        Path.validate(path);
+        if (Platform.changeDirectory(path) != 0) { throw new IOException("Cannot change directory to " + path); }
+    }
+    void create(string path) {
+        Path.validate(path);
+        if (exists(path)) { return; }
+        let parent = Path.getDirectoryName(path);
+        if (parent != "" && parent != path && !exists(parent)) { create(parent); }
+        if (Platform.createDirectory(path) != 0 && !exists(path)) { throw new IOException("Cannot create directory " + path); }
+    }
+    void delete(string path) {
+        Path.validate(path);
+        if (Platform.removeDirectory(path) != 0) { throw new IOException("Cannot delete directory " + path); }
+    }
+    void includeEntry(string path, string name, bool directories, Collections.List<string> result) {
+        if (name == "." || name == "..") { return; }
+        let entry = Path.combine(path, name);
+        int kind = Platform.kind(entry);
+        if ((directories && kind == 4) || (!directories && kind == 8)) { result.add(entry); }
+    }
+    private string[] list(string path, bool directories) {
+        Path.validate(path);
+        let items = new Collections.List<string>();
+        Platform.enumerate(path, directories, items);
+        let result = new string[items.count];
+        for (int i = 0; i < items.count; i++) { result[i] = items[i]; }
+        return result;
+    }
+    string[] getFiles(string path) { return list(path, false); }
+    string[] getDirectories(string path) { return list(path, true); }
+}
+namespace File {
+    namespace Native {
+        extern "msvcrt.dll" "libc.so.6" cdecl "fclose" int close(ptr stream);
+        extern "msvcrt.dll" "libc.so.6" cdecl "fgetc" int read(ptr stream);
+        extern "msvcrt.dll" "libc.so.6" cdecl "fputc" int write(int b, ptr stream);
+        extern "msvcrt.dll" "libc.so.6" cdecl "ferror" int failed(ptr stream);
+    }
+    bool exists(string path) { return Platform.kind(path) == 8; }
+    private ptr openStream(string path, string mode) {
+        Path.validate(path);
+        let stream = Platform.open(path, mode);
+        if (stream == null) {
+            if (Platform.missing()) { throw new FileNotFoundException("File not found " + path); }
+            throw new IOException("Cannot open " + path);
+        }
+        return stream;
+    }
+    byte[] readAllBytes(string path) {
+        let stream = openStream(path, "rb");
+        try {
+            let buffer = new byte[4096];
+            int size = 0;
+            int next = Native.read(stream);
+            while (next >= 0) {
+                if (size == buffer.length) {
+                    if (size >= 1073741824) { throw new IOException("File exceeds 1 GiB."); }
+                    let larger = new byte[size * 2];
+                    for (int i = 0; i < size; i++) { larger[i] = buffer[i]; }
+                    buffer = larger;
+                }
+                buffer[size] = byte(next);
+                size++;
+                next = Native.read(stream);
+            }
+            if (Native.failed(stream) != 0) { throw new IOException("Cannot read " + path); }
+            let result = new byte[size];
+            for (int i = 0; i < size; i++) { result[i] = buffer[i]; }
+            return result;
+        } finally { Native.close(stream); }
+    }
+    // Decode enough to reject truncated, overlong, surrogate and out-of-range
+    // sequences. CODE strings also reserve zero for the byte terminator.
+    private bool validText(byte[] bytes) {
+        int remaining = 0;
+        int low = 128;
+        int high = 191;
+        foreach (octet in bytes) {
+            if (remaining > 0) {
+                if (octet < low || octet > high) { return false; }
+                low = 128;
+                high = 191;
+                remaining--;
+                continue;
+            }
+            if (octet == 0) { return false; }
+            if (octet < 128) { continue; }
+            if (octet < 194 || octet > 244) { return false; }
+            remaining = 1;
+            if (octet >= 224) { remaining = 2; }
+            if (octet >= 240) { remaining = 3; }
+            if (octet == 224) { low = 160; }
+            if (octet == 237) { high = 159; }
+            if (octet == 240) { low = 144; }
+            if (octet == 244) { high = 143; }
+        }
+        return remaining == 0;
+    }
+    string readAllText(string path) {
+        let bytes = readAllBytes(path);
+        if (!validText(bytes)) { throw new IOException("Expected NUL-free UTF-8 text in " + path); }
+        let data = Buffers.reserve(long(bytes.length) + 1);
+        try {
+            for (int i = 0; i < bytes.length; i++) {
+                data[i] = int(bytes[i]);
+            }
+            data[bytes.length] = 0;
+            return string(data);
+        } finally { Buffers.release(data); }
+    }
+    private void writeStream(string path, string mode, byte[] content) {
+        let stream = openStream(path, mode);
+        try {
+            foreach (b in content) {
+                if (Native.write(int(b), stream) < 0) { throw new IOException("Cannot write " + path); }
+            }
+        } finally {
+            if (Native.close(stream) != 0) { throw new IOException("Cannot close " + path); }
+        }
+    }
+    private byte[] encode(string text) {
+        let bytes = new byte[text.length];
+        for (int i = 0; i < bytes.length; i++) { bytes[i] = byte(text[i]); }
+        return bytes;
+    }
+    void writeAllBytes(string path, byte[] content) { writeStream(path, "wb", content); }
+    void writeAllBytes(string path, int[] content) {
+        let bytes = new byte[content.length];
+        for (int i = 0; i < bytes.length; i++) {
+            if (content[i] < 0 || content[i] > 255) { throw new InvalidArgumentException("Invalid byte."); }
+            bytes[i] = byte(content[i]);
+        }
+        writeStream(path, "wb", bytes);
+    }
+    void writeAllText(string path, string content) { writeStream(path, "wb", encode(content)); }
+    void appendText(string path, string content) { writeStream(path, "ab", encode(content)); }
+    void delete(string path) {
+        Path.validate(path);
+        if (Platform.removeFile(path) != 0) {
+            if (Platform.missing()) { throw new FileNotFoundException("File not found " + path); }
+            throw new IOException("Cannot delete " + path);
+        }
+    }
+    void copy(string source, string destination) { writeAllBytes(destination, readAllBytes(source)); }
+    void move(string source, string destination) {
+        Path.validate(source);
+        Path.validate(destination);
+        if (Platform.renameFile(source, destination) != 0) {
+            if (Platform.missing()) { throw new FileNotFoundException("Cannot move " + source); }
+            throw new IOException("Cannot move " + source);
+        }
+    }
+}

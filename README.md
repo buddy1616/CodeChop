@@ -38,6 +38,12 @@ Deploy the entire fresh publish folder. Self-contained publishing includes the .
 
 The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and LLVM.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
 
+## Phase 7
+
+The [language specification](SPEC.md#exceptions) covers native exceptions, callbacks and escaping closures. The [library reference](StandardLibrary/README.md) covers UTF-8 strings, files, directories, paths, process state and collections.
+
+Try `codec run examples/ReadLines.code -- ../README.md` from the repository root. Arguments after `--` go to the executable in either entry mode. The CLI starts the program in the executable directory.
+
 ## Compile without a project
 
 Save `Terminal.sendLine("Hello, World!");` in Hello.code. With the built `codec` apphost on PATH, run these commands in the source directory.
@@ -54,7 +60,7 @@ The CLI compiles the named application files alongside the selected standard lib
 
 ## Native objects
 
-Run `codec run examples/InlineData.code` to try embedded text, named struct fields and `foreach (item in items)`. Inferred loop variables now omit `let`. Checked runtime failures print diagnostics to stderr and exit with status 1.
+Run `codec run examples/InlineData.code` to try embedded text, named struct fields and `foreach (item in items)`. Inferred loop variables now omit `let`. Recoverable failures can be caught by type. Fatal failures and unhandled exceptions report to stderr and exit with status 1.
 
 Run `codec run examples/Collections.code` to try generic lists, dictionary indexing and foreach. The [collection implementations](StandardLibrary/Collections.code) are written in CODE.
 
@@ -94,7 +100,7 @@ dotnet run --file tests/Integration.cs
 
 The CLI apphost is named `codec`. It also accepts `clean` and `rebuild`. Tests return nonzero on failure. The Windows DLL execution test runs on Windows or with CODE_WINE set to the path to wine64 on Linux. Both hosts verify the PE format.
 
-For an additional Linux x64 lifetime check run `bash scripts/test-lifetime.sh`. It runs 200,000 iterations under a 16 MiB address-space limit, then instruments the emitted LLVM IR with AddressSanitizer and checks for leaks. This requires opt, llc, GCC with libasan and prlimit.
+For an additional Linux x64 lifetime check run `bash scripts/test-lifetime.sh`. It runs 200,000 iterations under a 16 MiB address-space limit, then instruments the emitted LLVM IR with AddressSanitizer and checks for leaks. It also exercises escaping closures and unwinding, and runs the Phase 7 fixture with a 32-descriptor limit. This requires opt, llc, GCC with libasan and prlimit.
 
 ## Development
 

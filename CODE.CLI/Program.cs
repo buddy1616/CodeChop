@@ -3,6 +3,7 @@ using CODE.Compiler;
 const string usage = """
     codec [build|run] file.code [more.code ...] [-o output]
     codec build|rebuild|clean|run file.codeproj|file.codesln
+    Append -- args... to run to pass program arguments.
     Build options: --emit-ir  --stdlib DIR | --no-stdlib
     codec new path/name.codeproj [--freeball]
     """;
@@ -27,6 +28,9 @@ try
         args = args[1..];
     }
 
+    int separator = action == "run" ? Array.IndexOf(args, "--") : -1;
+    string[] arguments = separator < 0 ? [] : args[(separator + 1)..];
+    if (separator >= 0) args = args[..separator];
     var inputs = new List<string>();
     var options = new BuildOptions();
     for (int i = 0; i < args.Length; i++)
@@ -79,11 +83,13 @@ try
     }
     if (action == "run")
     {
-        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe)
+        var start = new System.Diagnostics.ProcessStartInfo(exe)
         {
             WorkingDirectory = Path.GetDirectoryName(exe)!,
             UseShellExecute = false
-        })!;
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var process = System.Diagnostics.Process.Start(start)!;
         await process.WaitForExitAsync();
         return process.ExitCode;
     }

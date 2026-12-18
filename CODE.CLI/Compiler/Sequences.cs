@@ -40,8 +40,13 @@ public sealed partial class Compilation
             fn.Slots.Add(slot);
             return slot;
         }
-        Value Expected(ExprContext e, CodeType type) => e is ArrayLiteralContext items && type.Array != null ?
-            ArrayItems(items, type.Array) : Require(e, Expr(e), type);
+        Value Expected(ExprContext e, CodeType type)
+        {
+            if (e is ArrayLiteralContext items && type.Array != null) return ArrayItems(items, type.Array);
+            if (type == Kind.Char && e is LiteralContext && byte.TryParse(e.GetText(), out byte value))
+                return new Constant(Kind.Char, value.ToString());
+            return Require(e, Expr(e), type);
+        }
         Value ArrayItems(ArrayLiteralContext node, ArrayDef? expected = null)
         {
             var items = node.expr().Select(e => expected == null ? Expr(e) : Expected(e, expected.Element)).ToArray();

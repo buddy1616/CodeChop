@@ -1,0 +1,101 @@
+namespace Buffers {
+    extern "msvcrt.dll" "libc.so.6" cdecl "malloc" ptr allocate(long size);
+    extern "msvcrt.dll" "libc.so.6" cdecl "free" void release(ptr buffer);
+    extern "code.runtime" cdecl "code_load_pointer" ptr pointerAt(ptr address);
+
+    ptr reserve(long size) {
+        let buffer = allocate(size);
+        if (buffer == null) { runtimeError("AllocationFailure", "Cannot allocate native buffer.", "Bytes", size); }
+        return buffer;
+    }
+    string finish(ptr buffer, int size) {
+        buffer[size] = 0;
+        let result = string(buffer);
+        release(buffer);
+        return result;
+    }
+}
+
+namespace Strings {
+    int length(string text) {
+        int size = 0;
+        while (text[size] != 0) { size++; }
+        return size;
+    }
+    private bool boundary(string text, int i) { return text[i] < 128 || text[i] >= 192; }
+    string substring(string text, int start, int size) {
+        if (start < 0 || size < 0 || start > text.length - size) {
+            throw new IndexOutOfBoundsException("Invalid substring range.");
+        }
+        if (!boundary(text, start) || !boundary(text, start + size)) {
+            throw new InvalidArgumentException("Substring splits a UTF-8 character.");
+        }
+        let data = Buffers.reserve(long(size) + 1);
+        for (int i = 0; i < size; i++) { data[i] = text[start + i]; }
+        return Buffers.finish(data, size);
+    }
+    private bool matches(string text, int start, string value) {
+        for (int i = 0; value[i] != 0; i++) {
+            if (text[start + i] != value[i]) { return false; }
+        }
+        return true;
+    }
+    private int search(string text, string value, int start) {
+        for (int i = start; text[i] != 0; i++) {
+            if (matches(text, i, value)) { return i; }
+        }
+        return -1;
+    }
+    int indexOf(string text, string value) {
+        if (value == "") { return 0; }
+        return search(text, value, 0);
+    }
+    bool contains(string text, string value) { return indexOf(text, value) >= 0; }
+    bool startsWith(string text, string value) { return matches(text, 0, value); }
+    bool endsWith(string text, string value) {
+        int offset = text.length - value.length;
+        return offset >= 0 && matches(text, offset, value);
+    }
+    string[] split(string text, string delimiter) {
+        if (delimiter == "") { throw new InvalidArgumentException("Empty delimiter."); }
+        let parts = new Collections.List<string>();
+        int start = 0;
+        int next = search(text, delimiter, start);
+        while (next >= 0) {
+            parts.add(substring(text, start, next - start));
+            start = next + delimiter.length;
+            next = search(text, delimiter, start);
+        }
+        parts.add(substring(text, start, text.length - start));
+        let result = new string[parts.count];
+        for (int i = 0; i < parts.count; i++) { result[i] = parts[i]; }
+        return result;
+    }
+    string replace(string text, string oldValue, string newValue) {
+        let parts = split(text, oldValue);
+        let result = parts[0];
+        for (int i = 1; i < parts.length; i++) { result += newValue + parts[i]; }
+        return result;
+    }
+    private bool whitespace(int b) { return b == 32 || (b >= 9 && b <= 13); }
+    string trim(string text) {
+        int start = 0;
+        int end = text.length;
+        while (start < end && whitespace(text[start])) { start++; }
+        while (end > start && whitespace(text[end - 1])) { end--; }
+        return substring(text, start, end - start);
+    }
+    private string changeCase(string text, bool upper) {
+        int size = text.length;
+        let data = Buffers.reserve(long(size) + 1);
+        for (int i = 0; i < size; i++) {
+            int b = text[i];
+            if (upper && b >= 97 && b <= 122) { b -= 32; }
+            if (!upper && b >= 65 && b <= 90) { b += 32; }
+            data[i] = b;
+        }
+        return Buffers.finish(data, size);
+    }
+    string toUpper(string text) { return changeCase(text, true); }
+    string toLower(string text) { return changeCase(text, false); }
+}

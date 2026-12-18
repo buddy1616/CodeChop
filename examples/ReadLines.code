@@ -1,0 +1,15 @@
+let args = Environment.getArguments();
+if (args.length != 1) {
+    Terminal.sendLine("Supply a text file path.");
+    Environment.exit(2);
+}
+try {
+    let lines = new List<string>();
+    foreach (line in File.readAllText(args[0]).split("\n")) { lines.add(line); }
+    lines.map((string line) => line.trim())
+         .filter((string line) => line.length > 0)
+         .forEach(Terminal.sendLine);
+} catch (IOException error) {
+    Terminal.sendLine(error.message);
+    Environment.exit(1);
+}

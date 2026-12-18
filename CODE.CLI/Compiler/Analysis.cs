@@ -40,6 +40,7 @@ public sealed partial class Compilation
     public Compilation(IEnumerable<(string Path, string Text)> sources, string? mode, string project,
         IEnumerable<(string Path, string Text)>? standard = null, string defaultNamespace = "main")
     {
+        types["byte"] = Kind.Char;
         defaultSpace = defaultNamespace;
         if (string.IsNullOrEmpty(defaultSpace) || !Regex.IsMatch(defaultSpace, @"^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*$") || defaultSpace.Split('.')[0] == "struct")
         {

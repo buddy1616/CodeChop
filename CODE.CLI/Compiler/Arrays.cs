@@ -10,7 +10,7 @@ sealed partial class LLVM
 
     (string, Action) LocateElement(Element place)
     {
-        var array = EmitValue(place.Source);
+        var array = EvaluateHeld(place.Source);
         var index = EmitValue(place.Index);
         Guard(array);
         var length = Temp($"load i32, ptr {array}");
@@ -54,12 +54,13 @@ sealed partial class LLVM
             cleanup = "@array.release." + element.Tag;
         }
         Line($"store ptr {cleanup}, ptr {Temp($"getelementptr ptr, ptr {array}, i64 1")}");
-        if (expression.Items.Length == 0)
+        Hold(expression.Type, array);
+        if (expression.Items.Length == 0 || element.Counted)
         {
             var initial = element == Kind.String ? Literal("") : "zeroinitializer";
             EachCell(array, element, cell => Line($"store {type} {initial}, ptr {cell}"));
         }
-        else
+        if (expression.Items.Length > 0)
         {
             var data = Data(array);
             for (int i = 0; i < expression.Items.Length; i++)

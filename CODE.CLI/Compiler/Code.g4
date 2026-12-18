@@ -13,7 +13,10 @@ macro: access ('def' ID parameters? 'as' (spec | literalValue) ';' | DATA_BLOCK)
 literalValue: STRING | CHARACTER | NUMBER | 'true' | 'false' | 'null';
 spec: term ('|' term)*;
 term: atom ('&' atom)*;
-atom: '!' atom | ('(' spec ')' | path typeArgs?) dimensions*;
+atom: '!' atom | ('(' spec ')' | path typeArgs? | callback) dimensions*;
+callback: '(' (spec (',' spec)*)? ')' '->' spec;
+handler: 'catch' '(' spec ID ')' block;
+lambda: '(' (param (',' param)*)? ')' '=>' (expr | block);
 dimensions: '[' ']';
 field: access spec ID ('=' expr)? ';';
 superclass: path typeArgs? ('as' ID)?;
@@ -25,7 +28,9 @@ param: spec ID;
 path: (ID | 'struct') ('.' ID)*;
 block: '{' statement* '}';
 arm: ('case' expr (',' expr)* | 'default') ':' statement*;
-statement: 'foreach' '(' spec? ID 'in' expr ')' block # each
+statement: 'try' block (handler+ ('finally' block)? | 'finally' block) # attempt
+         | 'throw' expr? ';' # raise
+         | 'foreach' '(' spec? ID 'in' expr ')' block # each
          | 'runtimeError' '(' STRING ',' STRING (',' STRING ',' expr)? (',' STRING ',' expr)? ')' ';' # failure
          | 'switch' '(' expr ')' '{' arm+ '}' # selection
          | macro # aliasStatement
@@ -43,7 +48,8 @@ simple: spec ID '=' expr                               # local
       ;
 initializer: '{' (assignment (',' assignment)* ','?)? '}';
 assignment: ID '=' expr;
-expr: '(' expr ')'                                     # paren
+expr: lambda # anonymous
+    | '(' expr ')'                                     # paren
     | '[' (expr (',' expr)* ','?)? ']' # arrayLiteral
     | 'new' atom '[' expr ']' dimensions* # arrayNew
     | 'new' path typeArgs? (arguments | initializer)                             # construct
@@ -51,6 +57,7 @@ expr: '(' expr ')'                                     # paren
     | ID                                               # variable
     | literalValue # literal
     | expr '.' ID (typeArgs? arguments)?                           # member
+    | expr arguments # apply
     | expr '[' expr ']'                                # index
     | expr op=('++'|'--')                              # postfix
     | op=('-'|'!'|'++'|'--') expr                      # unary

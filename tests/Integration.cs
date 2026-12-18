@@ -609,6 +609,38 @@ try
     await Native(objProject,"updated");
     await WindowsObjects("updated");
 
+    File.WriteAllText(app,File.ReadAllText(Fixture("Phase7.code")));
+    Project.Save(objProject,new Project("Object"));
+    await Native(objProject,"phase7");
+    await WindowsObjects("phase7");
+
+    File.WriteAllText(hello, """
+        let args = Environment.getArguments();
+        if (args.length == 2 && args[0] == "two words" && args[1] == "--flag" &&
+            File.exists(Environment.getExecutablePath())) { Environment.exit(23); }
+        """);
+    var forwarded = await Codec("run","Hello.code","--","two words","--flag");
+    Check(forwarded.Exit == 23, "Freeball arguments preserve boundaries and exit code");
+
+    File.WriteAllText(hello, """
+        try { throw new IOException("unhandled test"); }
+        finally { Terminal.sendLine("cleanup"); }
+        """);
+    var escaped = await Codec("run","Hello.code");
+    Check(escaped.Exit == 1 && escaped.Output.StartsWith("cleanup") &&
+          escaped.Output.Contains("Unhandled IOException: unhandled test") && escaped.Output.Contains("Hello.code:1:"),
+          "unhandled exception identifies the original throw after cleanup");
+    foreach (var (invalid, diagnostic) in new[] {
+        ("throw;", "Rethrow"),
+        ("try {} catch (int n) {}", "Catch type"),
+        ("try {} catch (Exception e) {} catch (IOException e) {}", "Unreachable catch"),
+        ("let op = (int n) => n; op();", "Wrong callback argument count")
+    }) {
+        File.WriteAllText(hello, invalid);
+        var rejected = await Codec("Hello.code");
+        Check(rejected.Exit != 0 && rejected.Output.Contains(diagnostic), "reject " + diagnostic);
+    }
+
     // Check exact bytes in CODE before any console text-mode conversion.
     string raw = "   \"quotes\" \\n // /* untouched */\r\n\r\n\tlet x = 3; <<EOF  \n";
     File.WriteAllText(hello,

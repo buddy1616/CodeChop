@@ -98,7 +98,12 @@ static class Native
                 foreach (var group in backend.Libraries)
                 {
                     string prefix = "import" + args.Count;
-                    File.WriteAllLines(Path.Combine(dir, prefix + ".def"), ["LIBRARY " + group.Key, "EXPORTS", .. group]);
+                    // LLVM can turn initialization and copy loops into CRT
+                    // calls after IR generation. LLD pulls only used symbols.
+                    IEnumerable<string> exports = group.Key == target.CRuntime
+                        ? group.Union(["memset", "memcpy", "memmove"])
+                        : group;
+                    File.WriteAllLines(Path.Combine(dir, prefix + ".def"), ["LIBRARY " + group.Key, "EXPORTS", .. exports]);
                     await Tool(linker, "/lib", "/machine:x64", "/def:" + prefix + ".def", "/out:" + prefix + ".lib");
                     args.Add(prefix + ".lib");
                 }

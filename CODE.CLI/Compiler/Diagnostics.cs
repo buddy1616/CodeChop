@@ -20,6 +20,14 @@ sealed partial class LLVM
     // One terminal edge for both language checks and source-level failures.
     void Report(Location at, string error, string message, params (string Label, string Number)[] details)
     {
+        if (faults.TryGetValue(error, out var cls))
+        {
+            var obj = Allocate(cls);
+            var view = AdjustAddress(obj, cls, cls.Root.Tree().Single(p => p.Class == exception));
+            Line($"store ptr {Literal(message)}, ptr {ExceptionField(view, "message")}");
+            RaiseException(view, at);
+            return;
+        }
         needsDiagnostics = true;
         var heading = Literal($"Runtime error: {error}\n  {message}\n");
         var location = Literal($"  Location: {Position(at)}\n");

@@ -53,11 +53,33 @@ namespace Collections {
         void clear() {
             while (count > 0) { count--; items[count] = empty; }
         }
-        bool contains(T value) {
+        int indexOf(T value) {
             for (int i = 0; i < count; i++) {
-                if (items[i] == value) { return true; }
+                if (items[i] == value) { return i; }
             }
-            return false;
+            return -1;
+        }
+        bool contains(T value) { return indexOf(value) >= 0; }
+        bool remove(T value) {
+            let index = indexOf(value);
+            if (index < 0) { return false; }
+            removeAt(index);
+            return true;
+        }
+        void forEach((T) -> void action) {
+            foreach (item in this) { action(item); }
+        }
+        List<T> filter((T) -> bool predicate) {
+            let result = new List<T>();
+            foreach (item in this) {
+                if (predicate(item)) { result.add(item); }
+            }
+            return result;
+        }
+        List<U> map<U>((T) -> U transform) {
+            let result = new List<U>();
+            foreach (item in this) { result.add(transform(item)); }
+            return result;
         }
         T get(int index) {
             if (index < 0 || index >= count) {
@@ -82,6 +104,13 @@ namespace Collections {
         private List<T> items = new List<T>();
         int count;
 
+        bool contains(T value) { return items.contains(value); }
+        bool remove(T value) {
+            for (int i = count - 1; i >= 0; i--) {
+                if (items[i] == value) { items.removeAt(i); count--; return true; }
+            }
+            return false;
+        }
         void push(T value) { items.add(value); count++; }
         T peek() {
             if (count == 0) { runtimeError("EmptyStack", "Cannot read from an empty stack."); }
@@ -107,6 +136,22 @@ namespace Collections {
         private int head;
         int count;
 
+        bool contains(T value) {
+            for (int i = 0; i < count; i++) {
+                if (items[(head + i) % items.length] == value) { return true; }
+            }
+            return false;
+        }
+        bool remove(T value) {
+            let size = count;
+            bool removed = false;
+            for (int i = 0; i < size; i++) {
+                let item = dequeue();
+                if (!removed && item == value) { removed = true; }
+                else { enqueue(item); }
+            }
+            return removed;
+        }
         void enqueue(T value) {
             if (count == items.length) {
                 let larger = new T[count * 2];
@@ -144,20 +189,31 @@ namespace Collections {
     }
 
     class Dictionary<K, V> {
-        private List<K> keys = new List<K>();
-        private List<V> values = new List<V>();
+        private List<K> keyList = new List<K>();
+        private List<V> valueList = new List<V>();
         int count;
 
         private int find(K key) {
             for (int i = 0; i < count; i++) {
-                if (keys[i] == key) { return i; }
+                if (keyList[i] == key) { return i; }
             }
             return -1;
         }
+        List<K> keys() {
+            let result = new List<K>();
+            foreach (item in keyList) { result.add(item); }
+            return result;
+        }
+        List<V> values() {
+            let result = new List<V>();
+            foreach (item in valueList) { result.add(item); }
+            return result;
+        }
+        bool contains(K key) { return containsKey(key); }
         bool containsKey(K key) { return find(key) >= 0; }
         private void append(K key, V value) {
-            keys.add(key);
-            values.add(value);
+            keyList.add(key);
+            valueList.add(value);
             count++;
         }
         void add(K key, V value) {
@@ -167,22 +223,22 @@ namespace Collections {
         bool remove(K key) {
             int i = find(key);
             if (i < 0) { return false; }
-            keys.removeAt(i);
-            values.removeAt(i);
+            keyList.removeAt(i);
+            valueList.removeAt(i);
             count--;
             return true;
         }
         V get(K key) {
             int i = find(key);
             if (i < 0) { runtimeError("KeyNotFound", "The dictionary does not contain this key."); }
-            return values[i];
+            return valueList[i];
         }
         void set(K key, V value) {
             int i = find(key);
             if (i < 0) { append(key, value); }
-            else { values[i] = value; }
+            else { valueList[i] = value; }
         }
-        void clear() { keys.clear(); values.clear(); count = 0; }
-        Cursor<K> iterator() { return keys.iterator(); }
+        void clear() { keyList.clear(); valueList.clear(); count = 0; }
+        Cursor<K> iterator() { return keyList.iterator(); }
     }
 }

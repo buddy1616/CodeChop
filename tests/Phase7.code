@@ -1,0 +1,135 @@
+class AppError : Exception {
+    AppError(string text) : Exception(text) {}
+}
+
+void check(bool success, string label) {
+    if (!success) { throw new Exception(label); }
+}
+
+class Counter {
+    int value;
+    (int) -> int callback;
+    int increment(int n) { value += n; return value; }
+}
+
+int sum(int x, int y) { return x + y; }
+(int) -> int accumulate(int start) {
+    return (int n) => { start += n; return start; };
+}
+int evaluate((int, int) -> int operation) { return operation(5, 10); }
+int protectedReturn(Counter log, bool fail) {
+    try {
+        if (fail) { throw new AppError("nested"); }
+        return 10;
+    } catch (IOException wrong) { return 0; }
+    catch (Exception original) { original = new Exception("replacement"); throw; }
+    finally { log.increment(1); }
+}
+
+void exceptions() {
+    let log = new Counter();
+    check(protectedReturn(log, false) == 10 && log.value == 1, "return");
+    try { protectedReturn(log, true); }
+    catch (AppError e) { check(e.message == "nested" && log.value == 2, "rethrow"); }
+    finally { log.increment(1); }
+    try { log.increment(1); } finally { log.increment(1); }
+    check(log.value == 5, "normal completion");
+    int caught = 0;
+    try { let n = 8 / caught; } catch (DivideByZeroException e) { caught++; }
+    try { Counter missing = null; missing.increment(1); } catch (NullReferenceException e) { caught++; }
+    try { let list = [1]; let n = list[1]; } catch (IndexOutOfBoundsException e) { caught++; }
+    try { new Stack<int>().pop(); } catch (InvalidOperationException e) { caught++; }
+    try { new Dictionary<string, int>().get("none"); } catch (KeyNotFoundException e) { caught++; }
+    try { "é".substring(0, 1); } catch (InvalidArgumentException e) { caught++; }
+    check(caught == 6, "runtime faults");
+}
+
+void callbacks() {
+    let op = sum;
+    check(evaluate(op) == 15, "function reference");
+    let c = new Counter();
+    c.callback = accumulate(3);
+    check(c.callback(2) == 5 && c.callback(1) == 6, "stored closure");
+    let action = c.increment;
+    c.value = 4;
+    c = null;
+    check(action(2) == 6, "bound method");
+    let items = new List<int>();
+    items.add(1);
+    items.add(3);
+    items.add(4);
+    int scale = 2;
+    let times = (int value) => value * scale;
+    scale = 3;
+    int total = 0;
+    items.filter((int n) => n > 1).map(times).forEach((int n) => { total += n; });
+    let flags = items.map((int n) => n > 2);
+    check(total == 21 && flags[2] && !flags[0], "callbacks");
+    check(items.indexOf(4) == 2 && items.remove(3) && items.count == 2, "remove");
+    let queue = new Queue<int>();
+    queue.enqueue(1);
+    queue.enqueue(2);
+    check(queue.contains(2) && queue.remove(1) && queue.peek() == 2, "queue");
+    let stack = new Stack<int>();
+    stack.push(3);
+    check(stack.contains(3) && stack.remove(3) && stack.count == 0, "stack");
+    let map = new Dictionary<string, int>();
+    map.add("key", 5);
+    let keys = map.keys();
+    let values = map.values();
+    check(map.contains("key"), "dictionary");
+    map.clear();
+    check(keys[0] == "key" && values[0] == 5, "snapshots");
+}
+
+void files() {
+    string folder = "phase7-é";
+    string original = Directory.getCurrent();
+    Directory.create(Path.combine(folder, "child"));
+    check(Directory.getDirectories(folder).length == 1, "list directories");
+    let full = Path.getFullPath(folder);
+    Directory.setCurrent(folder);
+    try {
+        check(Directory.getCurrent() == full, "absolute path");
+        let path = Path.combine("child", "file.é");
+        check(Path.getFileName(path) == "file.é" && Path.getDirectoryName(path) == "child" && Path.getExtension(path) == ".é", "path");
+        File.writeAllText(path, "café");
+        File.appendText(path, "!");
+        check(File.exists(path) && File.readAllText(path) == "café!", "text");
+        File.copy(path, "copy");
+        File.move("copy", "new");
+        check(Directory.getFiles(".").length == 1 && File.readAllText("new") == "café!", "move");
+        byte[] payload = [0, 128, 255];
+        File.writeAllBytes("new", payload);
+        let bytes = File.readAllBytes("new");
+        check(bytes.length == 3 && bytes[2] == 255, "binary");
+        File.writeAllBytes("new", [237, 160, 128]);
+        for (int i = 0; i < 64; i++) {
+            bool rejected = false;
+            try { File.readAllText("new"); } catch (IOException io) { rejected = true; }
+            check(rejected && Directory.getFiles(".").length == 1, "resource cleanup");
+        }
+        File.delete("new");
+        File.delete(path);
+        Directory.delete("child");
+        bool caught = false;
+        try { File.readAllText(path); } catch (FileNotFoundException e) { caught = true; }
+        check(caught, "missing file");
+    } finally { Directory.setCurrent(original); Directory.delete(folder); }
+}
+
+class Program {
+    void main() {
+        exceptions();
+        callbacks();
+        let text = "  Abé-x- ".trim();
+        check(text.length == 7 && text.contains("é") && text.indexOf("x") == 5, "UTF-8");
+        check(text.startsWith("Ab") && text.endsWith("-") && text.toLower().toUpper() == "ABé-X-", "case");
+        check(text.replace("-", "!") == "Abé!x!" && text.split("-").length == 3, "split");
+        check(Environment.getArguments().length == 0 && File.exists(Environment.getExecutablePath()), "environment");
+        Environment.setVariable("CODE_PHASE7", "café");
+        check(Environment.getVariable("CODE_PHASE7") == "café", "variable");
+        files();
+        Terminal.sendLine("phase7");
+    }
+}

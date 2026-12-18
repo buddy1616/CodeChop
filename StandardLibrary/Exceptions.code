@@ -1,0 +1,48 @@
+namespace Exceptions {
+    class Exception {
+        string message;
+        string location;
+        Exception() {}
+        Exception(string message) { this.message = message; }
+    }
+
+    class IndexOutOfBoundsException : Exception {
+        IndexOutOfBoundsException() {}
+        IndexOutOfBoundsException(string message) : Exception(message) {}
+    }
+
+    class NullReferenceException : Exception {
+        NullReferenceException() {}
+        NullReferenceException(string message) : Exception(message) {}
+    }
+
+    class DivideByZeroException : Exception {
+        DivideByZeroException() {}
+        DivideByZeroException(string message) : Exception(message) {}
+    }
+
+    class IOException : Exception {
+        IOException() {}
+        IOException(string message) : Exception(message) {}
+    }
+
+    class FileNotFoundException : IOException {
+        FileNotFoundException() {}
+        FileNotFoundException(string message) : IOException(message) {}
+    }
+
+    class InvalidArgumentException : Exception {
+        InvalidArgumentException() {}
+        InvalidArgumentException(string message) : Exception(message) {}
+    }
+
+    class KeyNotFoundException : Exception {
+        KeyNotFoundException() {}
+        KeyNotFoundException(string message) : Exception(message) {}
+    }
+
+    class InvalidOperationException : Exception {
+        InvalidOperationException() {}
+        InvalidOperationException(string message) : Exception(message) {}
+    }
+}
