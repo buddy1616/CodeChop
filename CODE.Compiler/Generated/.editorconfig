@@ -1,0 +1,3 @@
+[*.cs]
+# ANTLR emits CLSCompliant(false) even in assemblies without CLS attributes.
+dotnet_diagnostic.CS3021.severity = none

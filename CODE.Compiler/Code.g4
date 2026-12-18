@@ -1,0 +1,11 @@
+grammar Code;
+unit: (typeDecl | method | statement)* EOF;
+typeDecl: 'class' ID '{' method* '}';
+method: 'void' ID '(' ('string' ID)? ')' '{' statement* '}';
+statement: (('var' | ID) ID '=' construction | call) ';';
+construction: 'new' ID '(' ')';
+call: ((receiver=ID | construction) '.')? name=ID '(' (STRING | argument=ID)? ')';
+ID: [a-zA-Z_] [a-zA-Z_0-9]*;
+STRING: '"' (~["\\\r\n\u0000] | '\\' ["\\nrt])* '"';
+COMMENT: ('//' ~[\r\n]* | '/*' .*? '*/') -> skip;
+WS: [ \r\n\t]+ -> skip;
