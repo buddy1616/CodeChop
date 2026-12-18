@@ -120,8 +120,13 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
     static async Task<string> Compile(IEnumerable<string> files, string output, bool win, bool optimize,
         string? mode, string context, BuildOptions options, string defaultNamespace = "main")
     {
-        var app = files.ToArray();
-        var library = options.LibraryFiles().Except(app);
+        // A published compiler may itself be under the project directory.
+        // Exclude both variants from recursive application discovery.
+        var allLibrary = options.LibraryFiles().ToArray();
+        var app = files.Except(allLibrary, OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
+        var library = allLibrary.Where(file => !file.EndsWith(win ? ".linux.code" : ".windows.code",
+            StringComparison.OrdinalIgnoreCase));
         static (string, string) ReadSource(string path) => (path, File.ReadAllText(path));
         var c = new Compilation(app.Select(ReadSource), mode, context, library.Select(ReadSource), defaultNamespace);
         if (c.Errors.Count > 0) throw new InvalidDataException(string.Join(Environment.NewLine, c.Errors));

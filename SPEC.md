@@ -1,4 +1,4 @@
-# CODE language specification · Phase 6.1
+# CODE language specification · Phase 7
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -154,7 +154,7 @@ Each reachable implementation is emitted once. Per-path table entries supply a f
 |---|---|---|
 | void | void | No return value |
 | bool | i1 | true or false |
-| char | i8 | Unsigned byte |
+| char, byte | i8 | Unsigned byte. Both names denote the same type. |
 | int | i32 | Signed 32-bit integer |
 | long | i64 | Signed 64-bit integer |
 | float | float | IEEE binary32 |
@@ -199,7 +199,7 @@ Arrays, objects and dynamic strings use non-atomic reference counting. A new all
 
 Strong cycles cannot be collected automatically. Clear a link with `null` while the cycle is reachable. Very deep destruction chains can exhaust the native stack. There is no tracing collector, thread-safe ownership, user-defined finalization or cleanup guarantee on abnormal termination.
 
-`p[i]` reads a byte as int. Pointer writes store the low eight bits. Strings support reads only. These operations have no bounds checks. `string(p)` requires a valid non-null pointer to terminated bytes. The compiler copies a borrowed, non-null external string result immediately, before releasing the arguments. External functions may borrow CODE string bytes only during a call. Raw pointers have no automatic ownership. External declarations cannot take or return class or array references. Use ptr for native allocations, copy text before releasing the underlying buffer and use the allocator's matching release routine. Native code must never free or mutate CODE-owned strings.
+Adding an integer byte offset to a ptr produces another ptr. `p[i]` reads a byte as int. Pointer writes store the low eight bits. Strings support reads only. These operations have no bounds checks. `string(p)` requires a valid non-null pointer to terminated bytes. The compiler copies a borrowed, non-null external string result immediately, before releasing the arguments. External functions may borrow CODE string bytes only during a call. Raw pointers have no automatic ownership. External declarations cannot take or return class or array references. Use ptr for native allocations, copy text before releasing the underlying buffer and use the allocator's matching release routine. Native code must never free or mutate CODE-owned strings.
 
 ## Native calls
 
@@ -216,7 +216,7 @@ On Windows x64, cdecl, stdcall and win64 use the unified target calling conventi
 
 ## Terminal and standard library
 
-`StandardLibrary/` beside codec supplies ordinary CODE files. Replace the directory, add files, pass `--stdlib DIR` to select another tree, or use `--no-stdlib` to skip discovery. A missing default tree is allowed. An explicitly selected tree must exist. No terminal function is reserved.
+`StandardLibrary/` beside codec supplies ordinary CODE files. Replace the directory, add files, pass `--stdlib DIR` to select another tree, or use `--no-stdlib` to skip discovery. A missing default tree is allowed. An explicitly selected tree must exist. No terminal function is reserved. Files ending in `.linux.code` and `.windows.code` in this tree apply only to the corresponding compilation target. See the [library reference](StandardLibrary/README.md).
 
 | Call | Behavior |
 |---|---|
@@ -259,7 +259,7 @@ Paths resolve from the containing manifest. Project directories and additional d
 
 ## Native runtime diagnostics
 
-A checked failure flushes buffered output, writes a diagnostic to standard error and exits with status 1. The report includes the error type, a message, relevant values and the source filename with one-based line and column. The position refers to the start of the failing expression or statement. For calls into the standard library, the report also includes the application call site.
+A fatal failure flushes buffered output, writes a diagnostic to standard error and exits with status 1. The report includes the error type, a message, relevant values and the source filename with one-based line and column. The position refers to the start of the failing expression or statement. For calls into the standard library, the report also includes the application call site.
 
 ```text
 Runtime error: IndexOutOfBounds
@@ -269,9 +269,9 @@ Runtime error: IndexOutOfBounds
   Location: Test.code:4:1
 ```
 
-The compiler checks array length and indices, null dereferences, native allocation results, integer division and remainder by zero, and signed division overflow. The same reporter handles terminal input allocation failures, bad collection indices, empty stack or queue reads, duplicate dictionary inserts and missing dictionary reads. It uses constant text, a fixed stack buffer for decimal formatting and descriptor 2. It works with `--no-stdlib` and needs no CODE heap allocation.
+The compiler checks array length and indices, null dereferences, native allocation results, integer division and remainder by zero, and signed division overflow. In programs without reachable exception handling or throws the same reporter handles terminal input allocation failures, bad collection indices, empty stack or queue reads, duplicate dictionary inserts and missing dictionary reads. It uses constant text, a fixed stack buffer for decimal formatting and descriptor 2. It works with `--no-stdlib` and needs no CODE heap allocation.
 
-Use the terminating statement `runtimeError("InvalidSize", "Expected a positive size.", "Size", size);` in application or library code. The first two strings are required literals. Optionally provide up to two pairs of a literal label and an integer expression convertible to long. Arguments evaluate left to right. This statement ends control flow. There is no handler, recovery or stack unwinding in this phase. Arbitrary external code and non-null unsafe pointers can still cause native faults outside these checks.
+Use the terminating statement `runtimeError("InvalidSize", "Expected a positive size.", "Size", size);` in application or library code. The first two strings are required literals. Optionally provide up to two pairs of a literal label and an integer expression convertible to long. Arguments evaluate left to right. This statement ends control flow. Recognized recoverable codes use the typed handlers described below. Other codes terminate immediately. Arbitrary external code and non-null unsafe pointers can still cause native faults outside these checks.
 
 ## Named struct initialization
 
@@ -377,10 +377,10 @@ Compound indexed assignments capture the receiver and key once. Use ordinary ass
 
 | Type | Operations and behavior |
 | --- | --- |
-| `List<T>` | `add`, `insert`, `removeAt`, `clear`, `contains`, brackets, `count`, `capacity`. Capacity grows geometrically from four. Clear retains capacity. |
-| `Stack<T>` | `push`, `pop`, `peek`, `clear`, `count`. Iteration starts at the top. |
-| `Queue<T>` | `enqueue`, `dequeue`, `peek`, `clear`, `count`. A growing circular buffer gives amortized constant-time enqueue and constant-time dequeue. |
-| `Dictionary<K, V>` | `add`, `remove`, `containsKey`, `clear`, `count`, brackets. Assignment inserts or replaces. Remove returns whether a key existed. Iteration yields keys in insertion order. |
+| `List<T>` | `add`, `insert`, `removeAt`, `remove`, `indexOf`, `clear`, `contains`, `forEach`, `map`, `filter`, brackets, `count`, `capacity`. Capacity grows geometrically from four. Clear retains capacity. |
+| `Stack<T>` | `push`, `pop`, `peek`, `contains`, `remove`, `clear`, `count`. Iteration starts at the top. |
+| `Queue<T>` | `enqueue`, `dequeue`, `peek`, `contains`, `remove`, `clear`, `count`. A growing circular buffer gives amortized constant-time enqueue and constant-time dequeue. |
+| `Dictionary<K, V>` | `add`, `remove`, `containsKey`, `contains`, `keys`, `values`, `clear`, `count`, brackets. Assignment inserts or replaces. Remove returns whether a key existed. Iteration yields keys in insertion order. |
 
 All four create shallow snapshots for iteration, with linear time and storage. Later collection changes do not change the sequence. Referenced objects remain shared. Removal and clear release obsolete references. Invalid indices, empty pop, peek or dequeue, duplicate dictionary add and missing dictionary reads report runtime errors.
 
@@ -401,3 +401,53 @@ switch (state) {
 An enum is a distinct signed 32-bit type. Numbering starts at zero and increments after each implicit or explicit integer value. Use `int(state)` and `GameState(4)` for explicit conversions. Integer conversion to an enum permits unnamed values. Enum members are qualified and checked at compile time.
 
 Switch evaluates an int, long, enum or string once. Use comma-separated labels or adjacent empty case labels to share a body. Labels must be compatible constants. Duplicate values and multiple defaults are errors. Each body exits automatically. A trailing break is optional. Explicit fallthrough is unsupported.
+
+## Exceptions
+
+```code
+class BadInput : Exception {
+    BadInput(string description) : Exception(description) {}
+}
+void validate(string value) {
+    if (value.trim() == "") { throw new BadInput("Missing value"); }
+}
+try { validate(""); }
+catch (BadInput problem) { Terminal.sendLine(problem.message); }
+catch (Exception other) { throw; }
+finally { Terminal.sendLine("Finished validation"); }
+```
+
+A try block requires one or more catches, a finally block, or both. Throw an instance with a unique conversion to `Exceptions.Exception`. The standard library defines the hierarchy and exposes the inherited string fields `message` and `location`. Catch clauses match the dynamic type in source order, including inherited bases. A broader catch before a subsumed catch is an error. Only the selected handler runs. Its binding is local to the catch. A bare `throw;` inside a catch propagates the original object and location even if the binding changed. An exception raised by a handler continues outward.
+
+Finally runs once on fallthrough, return, loop transfer out of the region and exception propagation. A return expression is evaluated before cleanup. A new exception or return from finally supersedes the suspended transfer. Fatal runtime termination and explicit process exit bypass this mechanism.
+
+CODE emits LLVM branches for exceptional control flow. A pending reference owns the exception until the caller or handler takes it. Each exceptional edge releases live locals and intermediate references, including unfinished arrays and constructor receivers. The native entry point reports an uncaught exception's concrete type, message and source position to stderr, then exits with code 1. The pending slot is process-global for the current single-threaded execution model. Foreign exceptions, signals and invalid native pointers cannot be caught. The default exception classes are required for try and throw.
+
+| Failure | Catch type |
+| --- | --- |
+| Invalid array, list or substring range | `IndexOutOfBoundsException` |
+| Null receiver, array or checked pointer | `NullReferenceException` |
+| Integer division or remainder by zero | `DivideByZeroException` |
+| Signed quotient overflow or empty stack/queue read | `InvalidOperationException` |
+| Negative array length, duplicate dictionary key or invalid API argument | `InvalidArgumentException` |
+| Missing dictionary key | `KeyNotFoundException` |
+| Missing file | `FileNotFoundException`, derived from `IOException` |
+| Other file, directory or platform I/O failure | `IOException` |
+
+The compiler preserves the original detailed fatal diagnostic path when no throw or handler is reachable. Allocation failure always uses this path.
+
+## Function values
+
+```code
+int add(int x, int y) { return x + y; }
+(int) -> int accumulator(int total) {
+    return (int n) => { total += n; return total; };
+}
+(int, int) -> int op = add;
+let count = accumulator(op(2, 3));
+let result = count(4);
+```
+
+A signature lists parameter types and a result, for example `(string) -> void` or `() -> bool`. It can type a local, field, parameter or return value. An unambiguous function name creates a reference. An instance method reference evaluates and retains its receiver once and preserves dispatch. Calling the value checks arity and parameter conversions. Resolve overloaded functions with a typed lambda such as `(int n) => overloaded(n)`. Generic functions must be called inside a wrapper when a concrete reference is needed.
+
+Lambda parameters require explicit types. Expression bodies return the expression result. A block infers its result from the first return or defaults to void, with ordinary return checking on other paths. Lexical captures use shared, mutable, reference-counted storage, so writes are visible through other closures after the declaring frame returns. Bound methods and closures participate in the usual strong-reference cycles. Explicitly break cycles, for example by clearing a callback field. Function values use CODE's native object ABI and cannot be passed as raw C function pointers.

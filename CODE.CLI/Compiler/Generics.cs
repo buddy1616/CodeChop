@@ -54,7 +54,7 @@ public sealed partial class Compilation
             if (t.Tag != Kind.Object) throw Problem(at, "Boolean constraints require class types");
             return new Formula.Not(Formula.Of(t)).AsType();
         }
-        var type = atom.spec() is { } nested ? ResolveType(nested, scope, at) : NamedType(atom.path(), atom.typeArgs(), scope, at);
+        var type = atom.callback() is { } callback ? CallbackType(callback, scope, at) : atom.spec() is { } nested ? ResolveType(nested, scope, at) : NamedType(atom.path(), atom.typeArgs(), scope, at);
         foreach (var dimension in atom.dimensions()) type = ArrayOf(type, at);
         return type;
     }
@@ -102,6 +102,12 @@ public sealed partial class Compilation
             {
                 if (type.Array == null) return false;
                 type = type.Array.Element;
+            }
+            if (atom.callback() is { } callback)
+            {
+                if (type.Class?.Callable is not { } function) return false;
+                var shape = function.Parameters.Select(p => p.Type).Append(function.Result);
+                return callback.spec().Length == function.Parameters.Length + 1 && callback.spec().Zip(shape).All(p => Match(p.First, p.Second));
             }
             if (atom.path() == null) return true;
             var id = atom.path().GetText();

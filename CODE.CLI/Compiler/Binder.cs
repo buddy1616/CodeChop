@@ -153,14 +153,22 @@ public sealed partial class Compilation
         Value? Find(ParserRuleContext node, string name)
         {
             if (locals.TryGetValue(name, out var slot)) return ReadSlot(slot);
+            if (Captured(name) is { } captured) return captured;
             index.ExpandName(scopeName, name, At(node), out var alias);
             if (alias?.Raw is { } raw) return new Constant(Kind.String, raw);
             if (alias?.Literal != null) return Literal(alias.Literal);
+            if (outer != null)
+            {
+                if (LexicalClass is { } cls && (cls.Root.Fields(name).Any() || cls.Bases.Any(b => b.Alias == name)))
+                    return Lookup(node, Captured("this")!, name, false);
+                return null;
+            }
             return fn.Owner == null ? null : Lookup(node, Self, name, false);
         }
 
         Value? Lookup(ParserRuleContext node, Value receiver, string name, bool inherited)
         {
+            if (receiver.Type == Kind.String && name == "length") return StringMember(node, receiver, name, []);
             if (receiver.Type.Array != null && name == "length") return new ArrayLength(receiver);
             if (receiver.Type.Constraint != null) return BooleanField(node, receiver, name);
             if (receiver.Type.Class is not { } cls) return null;
@@ -279,6 +287,15 @@ public sealed partial class Compilation
                 if (returned) throw Fail(s, "Unreachable statement");
                 switch (s)
                 {
+                    case AttemptContext attempt: returned = BindTry(attempt, body); break;
+                    case RaiseContext raise:
+                        fn.HandlesExceptions = true;
+                        if (raise.expr() == null && catches.Count == 0) throw Fail(raise, "Rethrow requires a catch block");
+                        var exception = raise.expr() == null ? new Load(catches.Peek()) : Expr(raise.expr());
+                        if (exception.Type.Class == null) throw Fail(raise, "Expected Exception");
+                        body.Add(new Raise(Require(raise, exception, index.ExceptionType(At(raise)).Type), At(raise), raise.expr() == null));
+                        returned = true;
+                        break;
                     case FailureContext failure:
                         string Text(int i) => JsonSerializer.Deserialize<string>(failure.STRING(i).GetText())!;
                         var details = failure.expr().Select((e, i) => (Text(i + 2), Expected(e, Kind.Long))).ToArray();
@@ -289,6 +306,16 @@ public sealed partial class Compilation
                     case SelectionContext selection: body.Add(Switch(selection, out returned)); break;
                     case BasicContext basic: Simple(basic.simple(), body, names); break;
                     case RetContext r:
+                        if (inferReturn)
+                        {
+                            inferReturn = false;
+                            var inferred = r.expr() == null ? null : Expr(r.expr());
+                            fn.Result = inferred?.Type ?? Kind.Void;
+                            if (inferred?.Type == Kind.Void) throw Fail(r, "Cannot return void expression");
+                            body.Add(new Return(inferred));
+                            returned = true;
+                            break;
+                        }
                         if ((r.expr() == null) != (fn.Result == Kind.Void)) throw Fail(r, "Return type mismatch");
                         body.Add(new Return(r.expr() == null ? null : Expected(r.expr(), fn.Result)));
                         returned = true;
@@ -375,7 +402,18 @@ public sealed partial class Compilation
                 if (name.StartsWith(fn.Owner.Name + ".", StringComparison.Ordinal)) name = Short(name);
                 if (fn.Owner.Root.Methods(name).Any() || fn.Owner.Root.Tree().Any(v => index.genericFunctions.ContainsKey(Join(v.Class.Name, name)))) receiver = Self;
             }
+            if (receiver == null && outer != null && LexicalClass?.Root.Methods(name).Any() == true)
+                receiver = Captured("this");
+            if (!inherited && args != null)
+            {
+                Value? reference = null;
+                if (receiver == null && !name.Contains('.') && (locals.ContainsKey(name) || outer != null || fn.Owner?.Root.Fields(name).Any() == true))
+                    reference = Find(node, name);
+                if (receiver?.Type.Class?.Root.Fields(name).Any() == true) reference = FieldOf(node, receiver, name);
+                if (reference?.Type.Class?.Callable != null) return InvokeCallback(node, reference, args.expr().Select(Expr).ToArray());
+            }
             var values = supplied ?? CallValues(node, receiver, name, args!.expr());
+            if (receiver?.Type == Kind.String) return StringMember(node, receiver, name, values);
             if (index.genericFunctions.Count > 0 || typeArgs != null)
             {
                 var generic = GenericCall(node, name, receiver, values, typeArgs, inherited);
@@ -417,6 +455,16 @@ public sealed partial class Compilation
             }
             var target = ResolveCall(node, name, values, canonical);
             if (target.Parameters.Length != values.Length) throw Fail(node, $"Wrong argument count for {target.Name}");
+            fn.Calls.Add(target);
+            return new Invoke(target, Arguments(At(node), target, values));
+        }
+
+        Value StringMember(ParserRuleContext node, Value receiver, string name, Value[] args)
+        {
+            Value[] values = [receiver, .. args];
+            if (!index.groups.ContainsKey("Strings." + name)) throw Fail(node, "Unknown string member " + name);
+            var target = ResolveCall(node, "Strings." + name, values, true);
+            if (target.Parameters.Length != values.Length) throw Fail(node, "Wrong argument count for " + target.Name);
             fn.Calls.Add(target);
             return new Invoke(target, Arguments(At(node), target, values));
         }
@@ -474,6 +522,8 @@ public sealed partial class Compilation
         {
             switch (c)
             {
+                case AnonymousContext lambda: return Lambda(lambda.lambda());
+                case ApplyContext apply: return InvokeCallback(apply, Expr(apply.expr()), apply.arguments().expr().Select(Expr).ToArray());
                 case ArrayLiteralContext items: return ArrayItems(items);
                 case ArrayNewContext create:
                     var element = index.ResolveAtom(create.atom(), scopeName, At(create));
@@ -485,7 +535,10 @@ public sealed partial class Compilation
                     var constraint = index.ResolveType(test.spec(), scopeName, At(test));
                     if (source.Type.Tag != Kind.Object || constraint.Tag != Kind.Object) throw Fail(test, "is requires class types");
                     return new Inspect(source, Formula.Of(constraint));
-                case VariableContext v: return Find(v, v.GetText()) ?? throw Fail(v, $"Unknown variable {v.GetText()}");
+                case VariableContext v:
+                    var id = v.GetText();
+                    return Find(v, id) ?? (LexicalClass?.Root.Methods(id).Any() == true ? Reference(v, id, outer == null ? Self : Captured("this")) : Reference(v, id))
+                        ?? throw Fail(v, "Unknown variable " + id);
                 case MemberContext m:
                     if (m.arguments() == null && !locals.ContainsKey(m.GetText().Split('.')[0]))
                     {
@@ -497,12 +550,14 @@ public sealed partial class Compilation
                         index.ExpandName(scopeName, m.GetText(), At(m), out var constant);
                         if (constant?.Raw is { } raw) return new Constant(Kind.String, raw);
                         if (constant?.Literal is { } literal) return Literal(literal);
+                        if (Reference(m, m.GetText()) is { } symbol) return symbol;
                     }
                     if (m.expr().GetText() == "base" && fn.Owner != null)
                         return m.arguments() == null ? FieldOf(m, Self, m.ID().GetText(), true) :
                             Call(m, "base." + m.ID().GetText(), m.arguments());
                     var receiver = Expr(m.expr());
-                    return m.arguments() == null ? FieldOf(m, receiver, m.ID().GetText()) : Call(m, m.ID().GetText(), m.arguments(), receiver);
+                    if (m.arguments() != null) return Call(m, m.ID().GetText(), m.arguments(), receiver);
+                    return Lookup(m, receiver, m.ID().GetText(), false) ?? Reference(m, m.ID().GetText(), receiver) ?? throw Fail(m, "Unknown field " + m.ID().GetText());
                 case IndexContext i:
                     var buffer = Expr(i.expr(0));
                     if (buffer.Type.Array != null) return new Element(buffer, Require(i, Expr(i.expr(1)), Kind.Int));
@@ -559,6 +614,7 @@ public sealed partial class Compilation
                 bool comparison = op is "==" or "!=" or "<" or ">" or "<=" or ">=";
                 return new Operation(comparison ? Kind.Bool : k, op, Require(node, a, k), Require(node, b, k));
             }
+            if (a.Type == Kind.Ptr && op == "+" && Numeric(b.Type)) return new PointerOffset(a, Require(node, b, Kind.Long));
             if (a.Type == Kind.String && b.Type == Kind.String && op == "+") return new Operation(Kind.String, op, a, b);
             if (a.Type == b.Type && a.Type != Kind.Void && op is "==" or "!=")
                 return new Operation(Kind.Bool, op, a, b);

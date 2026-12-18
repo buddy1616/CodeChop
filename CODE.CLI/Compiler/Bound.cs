@@ -19,6 +19,7 @@ public sealed class ClassDef
     }
 
     public string Name { get; }
+    public Function? Callable;
     public bool IsStruct { get; init; }
     public CodeType Type => new(Kind.Object, this);
     public List<Field> Fields { get; } = [];
@@ -37,10 +38,11 @@ public sealed class Function(string name, Location at, CodeType result, Paramete
 {
     public string Name { get; } = name;
     public Location At { get; } = at;
-    public CodeType Result { get; } = result;
+    public CodeType Result { get; set; } = result;
     public Parameter[] Parameters { get; } = parameters;
     public Import? Import { get; } = import;
     public ClassDef? Owner { get; } = owner;
+    public bool HandlesExceptions;
     public bool Contract { get; init; }
     public int Slot { get; set; }
     public string MethodName => Name[(Name.LastIndexOf('.') + 1)..];
@@ -51,7 +53,13 @@ public sealed class Function(string name, Location at, CodeType result, Paramete
     public List<Step> Body { get; } = [];
     public HashSet<Function> Calls { get; } = [];
 }
-public record Slot(int Id, CodeType Type);
+public sealed class Slot(int id, CodeType type)
+{
+    public int Id => id;
+    public CodeType Type => type;
+    public Field? Box;
+    public CodeType Storage => Box?.Owner.Type ?? Type;
+}
 public abstract record Value(CodeType Type) { public Location? Site { get; init; } }
 public record Constant(CodeType Kind, string Data) : Value(Kind);
 public abstract record Place(CodeType StorageType) : Value(StorageType);
@@ -96,3 +104,10 @@ public record EnumDef(string Name, Dictionary<string, int> Values)
 public record ArrayNew(ArrayDef Definition, Value Length, Value[] Items) : Value(Definition.Type);
 public record ArrayLength(Value Source) : Value(Kind.Int);
 public record Element(Value Source, Value Index) : Place(Source.Type.Array!.Element);
+
+public record TryBlock(List<Step> Body, List<CatchBlock> Catches, List<Step> Final, Slot Suspended) : Step;
+public record CatchBlock(ClassDef Class, Slot Variable, List<Step> Body);
+public record Raise(Value Exception, Location At, bool Rethrow) : Step;
+public record Cell(Slot Variable) : Value(Variable.Box!.Owner.Type);
+public record Closure(ClassDef Class, List<FieldInit> Captures) : Value(Class.Type);
+public record PointerOffset(Value Address, Value Offset) : Value(Kind.Ptr);

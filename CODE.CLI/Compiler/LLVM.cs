@@ -48,9 +48,11 @@ sealed partial class LLVM(NativeTarget target)
         program = compilation;
         var reachable = compilation.Reachable();
         allocated.UnionWith(reachable.SelectMany(f => f.Allocations));
+        SetupExceptions(reachable);
         usedSlots.UnionWith(compilation.UsedSlots);
         foreach (var f in reachable)
         {
+            current = f;
             site = f.At;
             inLibrary = compilation.IsLibrary(f);
             var types = f.Parameters.Select(p => TypeOf(p.Type)).ToArray();
@@ -60,6 +62,15 @@ sealed partial class LLVM(NativeTarget target)
                 // All supported conventions use the target ABI on Windows x64.
                 if (!target.Windows && ext.Convention != "cdecl")
                     throw new InvalidDataException($"{ext.Convention} requires a Windows target");
+                if ((target.Windows ? ext.Windows : ext.Linux) == "code.runtime")
+                {
+                    if (ext.Export == "code_load_pointer" && result == "ptr" && types is ["ptr"])
+                        module.AppendLine("define internal ptr @code_load_pointer(ptr %address) { %value = load ptr, ptr %address, align 1 ret ptr %value }");
+                    else if (!target.Windows && ext.Export == "code_arguments" && result == "ptr" && types.Length == 0)
+                        module.AppendLine("define internal ptr @code_arguments() { %value = load ptr, ptr @code.argv ret ptr %value }");
+                    else throw new InvalidDataException("Unsupported runtime import " + ext.Export);
+                    continue;
+                }
                 Register(target.Windows ? ext.Windows : ext.Linux, ext.Export,
                     $"{result} @{ext.Export}({string.Join(", ", types)})");
                 continue;
@@ -68,12 +79,11 @@ sealed partial class LLVM(NativeTarget target)
             if (f.Owner != null) inputs.Insert(0, f.Owner.Type);
             var args = inputs.Select((t, i) => $"{TypeOf(t)} %p{i}");
             code.AppendLine($"define internal {result} @{Name(f)}({string.Join(", ", args)}) {{");
-            foreach (var slot in f.Slots) Line($"%s{slot.Id} = alloca {TypeOf(slot.Type)}");
+            foreach (var slot in f.Slots) Line($"%s{slot.Id} = alloca {TypeOf(slot.Storage)}");
             for (int i = 0; i < inputs.Count; i++)
             {
                 Retain(inputs[i], $"%p{i}");
-                Line($"store {TypeOf(inputs[i])} %p{i}, ptr %s{i}");
-                live.Add(f.Slots[i]);
+                InitSlot(f.Slots[i], $"%p{i}");
             }
             if (!Block(f.Body))
             {
@@ -83,8 +93,15 @@ sealed partial class LLVM(NativeTarget target)
             live.Clear();
             code.AppendLine("}");
         }
-        code.AppendLine("define i32 @main() {");
+        if (target.Windows) code.AppendLine("define i32 @main() {");
+        else
+        {
+            module.AppendLine("@code.argv = internal global ptr null");
+            code.AppendLine("define i32 @main(i32 %argc, ptr %argv) {");
+            Line("store ptr %argv, ptr @code.argv");
+        }
         Line($"call void @{Name(compilation.Entry)}()");
+        Unhandled();
         Line("ret i32 0");
         code.AppendLine("}");
         EmitLifetimeHelpers();
@@ -107,12 +124,24 @@ sealed partial class LLVM(NativeTarget target)
     readonly List<Slot> live = [];
     readonly Stack<(string Exit, string Next, int Depth)> loops = new();
 
+    void InitSlot(Slot slot, string value)
+    {
+        if (slot.Box is { } field)
+        {
+            var box = Allocate(field.Owner);
+            Line($"store {TypeOf(slot.Type)} {value}, ptr {FieldAddress(field, box)}");
+            value = box;
+        }
+        Line($"store {TypeOf(slot.Storage)} {value}, ptr %s{slot.Id}");
+        live.Add(slot);
+    }
+
     void Cleanup(int depth)
     {
         for (int i = live.Count - 1; i >= depth; i--)
         {
             var slot = live[i];
-            if (slot.Type.Counted) Release(slot.Type, Temp($"load ptr, ptr %s{slot.Id}"));
+            if (slot.Storage.Counted) Release(slot.Storage, Temp($"load ptr, ptr %s{slot.Id}"));
         }
     }
 
@@ -134,12 +163,24 @@ sealed partial class LLVM(NativeTarget target)
     {
         switch (step)
         {
+            case TryBlock attempt: return Try(attempt);
+            case Raise raise:
+                var thrown = EmitValue(raise.Exception);
+                site = raise.At;
+                Guard(thrown);
+                RaiseException(thrown, raise.At, raise.Rethrow);
+                return true;
             case Failure failure:
                 Report(failure.At, failure.Error, failure.Message, failure.Details.Select(d => (d.Label, EmitValue(d.Number))).ToArray());
                 return true;
             case Scope s: return Block(s.Steps);
             case Return r:
-                var result = r.Expression == null ? "void" : Typed(r.Expression);
+                var keep = held.Count;
+                var result = r.Expression == null ? "void" : TypeOf(r.Expression.Type) + " " + EvaluateHeld(r.Expression);
+                var replaced = FinalizeExit(false);
+                Forget(keep);
+                if (replaced) return true;
+                Discard(0);
                 Cleanup(0);
                 Line("ret " + result);
                 return true;
@@ -147,8 +188,7 @@ sealed partial class LLVM(NativeTarget target)
                 Release(e.Expression.Type, EmitValue(e.Expression));
                 break;
             case Declare d:
-                Line($"store {Typed(d.Source)}, ptr %s{d.Slot.Id}");
-                live.Add(d.Slot);
+                InitSlot(d.Slot, EmitValue(d.Source));
                 break;
             case Store s:
                 Write(s.Target, s.Source, false, false);
@@ -166,6 +206,7 @@ sealed partial class LLVM(NativeTarget target)
                 Mark(end);
                 break;
             case Transfer t:
+                if (FinalizeExit(true)) return true;
                 var loop = loops.Peek();
                 Cleanup(loop.Depth);
                 Jump(t.Break ? loop.Exit : loop.Next);
@@ -195,19 +236,21 @@ sealed partial class LLVM(NativeTarget target)
     {
         switch (place)
         {
+            case Load { Slot.Box: { } field } l:
+                return (FieldAddress(field, Temp($"load ptr, ptr %s{l.Slot.Id}")), () => { });
             case Load l: return ($"%s{l.Slot.Id}", () => { });
             case Member { Receiver: ProjectView p }:
-                var source = EmitValue(p.Source);
+                var source = EvaluateHeld(p.Source);
                 Guard(source);
                 var address = RouteValue(p, source, true).Pointer;
                 return (address, () => Release(p.Source.Type, source));
             case Member m:
-                var obj = EmitValue(m.Receiver);
+                var obj = EvaluateHeld(m.Receiver);
                 Guard(obj);
                 return (FieldAddress(m.Field, obj), () => Release(m.Receiver.Type, obj));
             case Element e: return LocateElement(e);
             case ByteAt b:
-                var buffer = EmitValue(b.Buffer);
+                var buffer = EvaluateHeld(b.Buffer);
                 Guard(buffer);
                 return (Temp($"getelementptr i8, ptr {buffer}, {Typed(b.Index)}"), () => Release(b.Buffer.Type, buffer));
             default: throw new InvalidOperationException();
@@ -230,6 +273,7 @@ sealed partial class LLVM(NativeTarget target)
     string Write(Place place, Value source, bool update, bool postfix)
     {
         var saved = site;
+        var depth = held.Count;
         site = place.Site ?? site;
         var (address, done) = Locate(place);
         if (update) previous.Push(Read(place, address));
@@ -247,6 +291,7 @@ sealed partial class LLVM(NativeTarget target)
             if (update) Retain(place.Type, value);
         }
         done();
+        Forget(depth);
         site = saved;
         return postfix ? old : value;
     }
@@ -286,6 +331,7 @@ sealed partial class LLVM(NativeTarget target)
         if (f.Result == Kind.Void) Line(call);
         else result = Temp(call);
         if (caller != null) Line($"store ptr {caller}, ptr @code.caller");
+        if (f.Import == null) CheckPending();
         if (f.Import != null && f.Result == Kind.String) result = Concat(result, Literal(""));
         for (int i = 0; i < values.Length; i++) Release(f.Parameters[i].Type, values[i]);
         return result;
@@ -295,7 +341,9 @@ sealed partial class LLVM(NativeTarget target)
     {
         var saved = site;
         site = v.Site ?? site;
+        var depth = held.Count;
         var result = EmitExpression(v);
+        Forget(depth);
         site = saved;
         return result;
     }
@@ -305,6 +353,20 @@ sealed partial class LLVM(NativeTarget target)
         string type = TypeOf(v.Type);
         switch (v)
         {
+            case Cell c:
+                var box = Temp($"load ptr, ptr %s{c.Variable.Id}");
+                Retain(c.Type, box);
+                return box;
+            case Closure closure:
+                var environment = Allocate(closure.Class);
+                Hold(closure.Type, environment);
+                foreach (var capture in closure.Captures)
+                    Line($"store {Typed(capture.Value)}, ptr {FieldAddress(capture.Field, environment)}");
+                return environment;
+            case PointerOffset offset:
+                var ptr = EmitValue(offset.Address);
+                Guard(ptr);
+                return Temp($"getelementptr i8, ptr {ptr}, {Typed(offset.Offset)}");
             case ArrayNew n: return NewArray(n);
             case ArrayLength l:
                 var array = EmitValue(l.Source);
@@ -326,9 +388,13 @@ sealed partial class LLVM(NativeTarget target)
             case Adjust a:
                 return AdjustAddress(EmitValue(a.Source), a.Source.Type.Class!, a.Path);
             case Construct n:
-                var args = n.Arguments.Select(EmitValue).ToArray();
+                var start = held.Count;
+                var args = n.Arguments.Select(EvaluateHeld).ToArray();
                 var obj = Allocate(n.Class);
+                Hold(n.Type, obj);
                 Call(n.Constructor, obj, args);
+                Forget(start);
+                Hold(n.Type, obj);
                 foreach (var init in n.Fields)
                 {
                     var receiverPtr = init.Path == null ? obj : AdjustAddress(obj, n.Class, init.Path);
@@ -344,7 +410,8 @@ sealed partial class LLVM(NativeTarget target)
                 if (i.Receiver is ProjectView p)
                     (receiver, dynamicSlot) = RouteValue(p, EmitValue(p.Source), false);
                 else if (i.Receiver != null) receiver = EmitValue(i.Receiver);
-                var result = Call(i.Target, receiver, i.Arguments.Select(EmitValue).ToArray(), i.Virtual, dynamicSlot);
+                if (i.Receiver != null) Hold(i.Receiver.Type, receiver!);
+                var result = Call(i.Target, receiver, i.Arguments.Select(EvaluateHeld).ToArray(), i.Virtual, dynamicSlot);
                 if (i.Receiver != null) Release(i.Receiver.Type, receiver!);
                 return result;
             case ConvertValue cast:
@@ -369,7 +436,7 @@ sealed partial class LLVM(NativeTarget target)
 
     string Binary(Operation o)
     {
-        var a = EmitValue(o.Left);
+        var a = EvaluateHeld(o.Left);
         if (o.Op is "&&" or "||")
         {
             string rhs = Label(), skip = Label(), join = Label(), tail = Label();

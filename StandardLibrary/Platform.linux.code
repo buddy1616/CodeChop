@@ -1,0 +1,99 @@
+// Linux x86-64 glibc ABI. stat.st_mode is at byte 24, dirent.d_name at 19.
+namespace Platform {
+    extern "libc.so.6" cdecl "stat" int status(string path, ptr info);
+    extern "libc.so.6" cdecl "fopen" ptr open(string path, string mode);
+    extern "libc.so.6" cdecl "unlink" int removeFile(string path);
+    extern "libc.so.6" cdecl "rename" int renameFile(string source, string destination);
+    extern "libc.so.6" cdecl "mkdir" int mkdir(string path, int mode);
+    extern "libc.so.6" cdecl "rmdir" int removeDirectory(string path);
+    extern "libc.so.6" cdecl "getcwd" ptr cwd(ptr buffer, long size);
+    extern "libc.so.6" cdecl "chdir" int changeDirectory(string path);
+    extern "libc.so.6" cdecl "opendir" ptr openDirectory(string path);
+    extern "libc.so.6" cdecl "readdir" ptr readDirectory(ptr handle);
+    extern "libc.so.6" cdecl "closedir" int closeDirectory(ptr handle);
+    extern "libc.so.6" cdecl "__errno_location" ptr errorNumber();
+    extern "libc.so.6" cdecl "readlink" long readLink(string path, ptr buffer, long size);
+    extern "libc.so.6" cdecl "getenv" ptr variable(string name);
+    extern "libc.so.6" cdecl "setenv" int setVariable(string name, string value, int overwrite);
+    extern "code.runtime" cdecl "code_arguments" ptr arguments();
+
+    string separator() { return "/"; }
+    int kind(string path) {
+        let info = Buffers.reserve(256);
+        int result = 0;
+        if (status(path, info) == 0) { result = info[25] / 16; }
+        Buffers.release(info);
+        return result;
+    }
+    bool missing() { return errorNumber()[0] == 2; }
+    int createDirectory(string path) { return mkdir(path, 511); }
+    string current() {
+        let buffer = cwd(null, 0);
+        if (buffer == null) { throw new IOException("Cannot get current directory."); }
+        let result = string(buffer);
+        Buffers.release(buffer);
+        return result;
+    }
+    void enumerate(string path, bool directories, Collections.List<string> result) {
+        let handle = openDirectory(path);
+        if (handle == null) { throw new IOException("Cannot open directory " + path); }
+        try {
+            let error = errorNumber();
+            while (true) {
+                error[0] = 0;
+                let entry = readDirectory(handle);
+                if (entry == null) {
+                    if (error[0] != 0) { throw new IOException("Cannot read directory " + path); }
+                    break;
+                }
+                Directory.includeEntry(path, string(entry + 19), directories, result);
+            }
+        } finally { closeDirectory(handle); }
+    }
+}
+
+namespace Environment {
+    string[] getArguments() {
+        let vector = Platform.arguments();
+        int count = 0;
+        while (Buffers.pointerAt(vector + (count + 1) * 8) != null) { count++; }
+        let result = new string[count];
+        for (int i = 0; i < count; i++) { result[i] = string(Buffers.pointerAt(vector + (i + 1) * 8)); }
+        return result;
+    }
+    string getExecutablePath() {
+        let buffer = Buffers.reserve(4097);
+        let size = Platform.readLink("/proc/self/exe", buffer, 4096);
+        if (size < 0 || size >= 4096) {
+            Buffers.release(buffer);
+            throw new IOException("Cannot resolve executable path.");
+        }
+        return Buffers.finish(buffer, int(size));
+    }
+    string getVariable(string name) {
+        validateName(name);
+        let value = Platform.variable(name);
+        if (value == null) { return ""; }
+        return string(value);
+    }
+    void setVariable(string name, string value) {
+        validateName(name);
+        if (Platform.setVariable(name, value, 1) != 0) { throw new IOException("Cannot set " + name); }
+    }
+}
+namespace Platform {
+    string absolute(string path) {
+        let parts = Path.combine(current(), path).split("/");
+        let stack = new Collections.List<string>();
+        foreach (part in parts) {
+            if (part == "..") {
+                if (stack.count > 0) { stack.removeAt(stack.count - 1); }
+            } else {
+                if (part != "" && part != ".") { stack.add(part); }
+            }
+        }
+        string result = "/";
+        foreach (name in stack) { result = Path.combine(result, name); }
+        return result;
+    }
+}

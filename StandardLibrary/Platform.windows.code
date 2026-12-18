@@ -1,0 +1,178 @@
+// Win64 uses UTF-16 paths, environment strings and command lines.
+namespace Platform {
+    extern "kernel32.dll" win64 "MultiByteToWideChar" int decode(int page, int flags, string input, int size, ptr output, int capacity);
+    extern "kernel32.dll" win64 "WideCharToMultiByte" int encode(int page, int flags, ptr input, int size, ptr output, int capacity, ptr fallback, ptr used);
+    extern "kernel32.dll" win64 "GetFileAttributesW" int attributes(ptr path);
+    extern "kernel32.dll" win64 "FindFirstFileW" long first(ptr pattern, ptr data);
+    extern "kernel32.dll" win64 "FindNextFileW" int next(long handle, ptr data);
+    extern "kernel32.dll" win64 "FindClose" int close(long handle);
+    extern "kernel32.dll" win64 "GetLastError" int errorCode();
+    extern "kernel32.dll" win64 "GetModuleFileNameW" int moduleName(ptr handle, ptr buffer, int size);
+    extern "kernel32.dll" win64 "GetEnvironmentVariableW" int variable(ptr name, ptr buffer, int size);
+    extern "kernel32.dll" win64 "SetEnvironmentVariableW" int assign(ptr name, ptr value);
+    extern "kernel32.dll" win64 "GetCommandLineW" ptr command();
+    extern "shell32.dll" win64 "CommandLineToArgvW" ptr arguments(ptr line, ptr count);
+    extern "kernel32.dll" win64 "LocalFree" ptr dispose(ptr buffer);
+    extern "msvcrt.dll" cdecl "_wfopen" ptr fopen(ptr path, ptr mode);
+    extern "msvcrt.dll" cdecl "_wremove" int unlink(ptr path);
+    extern "msvcrt.dll" cdecl "_wrename" int rename(ptr source, ptr destination);
+    extern "msvcrt.dll" cdecl "_wmkdir" int mkdir(ptr path);
+    extern "msvcrt.dll" cdecl "_wrmdir" int rmdir(ptr path);
+    extern "msvcrt.dll" cdecl "_wchdir" int chdir(ptr path);
+    extern "msvcrt.dll" cdecl "_wgetcwd" ptr cwd(ptr buffer, int size);
+    extern "msvcrt.dll" cdecl "_wfullpath" ptr full(ptr buffer, ptr path, long size);
+    extern "msvcrt.dll" cdecl "_errno" ptr errorNumber();
+
+    ptr wide(string text) {
+        let capacity = text.length + 1;
+        let data = Buffers.reserve(long(capacity) * 2);
+        if (decode(65001, 8, text, -1, data, capacity) == 0) {
+            Buffers.release(data);
+            throw new InvalidArgumentException("Invalid UTF-8 input.");
+        }
+        return data;
+    }
+    string utf8(ptr data) {
+        int capacity = encode(65001, 128, data, -1, null, 0, null, null);
+        if (capacity <= 0) { throw new IOException("Invalid UTF-16 input."); }
+        let bytes = Buffers.reserve(capacity);
+        if (encode(65001, 128, data, -1, bytes, capacity, null, null) == 0) {
+            Buffers.release(bytes);
+            throw new IOException("UTF-8 conversion failed.");
+        }
+        return Buffers.finish(bytes, capacity - 1);
+    }
+    string separator() { return "\\"; }
+    bool missing() { return errorNumber()[0] == 2; }
+    int kind(string path) {
+        let p = wide(path);
+        let flags = attributes(p);
+        Buffers.release(p);
+        if (flags == -1) { return 0; }
+        if (flags / 16 % 2 == 1) { return 4; }
+        return 8;
+    }
+    ptr open(string path, string mode) {
+        let p = wide(path);
+        try {
+            let m = wide(mode);
+            let stream = fopen(p, m);
+            Buffers.release(m);
+            return stream;
+        } finally { Buffers.release(p); }
+    }
+    int renameFile(string source, string destination) {
+        let p = wide(source);
+        try {
+            let q = wide(destination);
+            let result = rename(p, q);
+            Buffers.release(q);
+            return result;
+        } finally { Buffers.release(p); }
+    }
+    int removeFile(string path) {
+        let p = wide(path);
+        let result = unlink(p);
+        Buffers.release(p);
+        return result;
+    }
+    int createDirectory(string path) {
+        let p = wide(path);
+        let result = mkdir(p);
+        Buffers.release(p);
+        return result;
+    }
+    int removeDirectory(string path) {
+        let p = wide(path);
+        let result = rmdir(p);
+        Buffers.release(p);
+        return result;
+    }
+    int changeDirectory(string path) {
+        let p = wide(path);
+        let result = chdir(p);
+        Buffers.release(p);
+        return result;
+    }
+    string current() {
+        let data = Buffers.reserve(65536);
+        try {
+            if (cwd(data, 32768) == null) { throw new IOException("Cannot get current directory."); }
+            return utf8(data);
+        } finally { Buffers.release(data); }
+    }
+    string absolute(string path) {
+        let p = wide(path);
+        let data = Buffers.reserve(65536);
+        try {
+            if (full(data, p, 32768) == null) { throw new IOException("Cannot resolve " + path); }
+            return utf8(data);
+        } finally { Buffers.release(data); Buffers.release(p); }
+    }
+    void enumerate(string path, bool directories, Collections.List<string> result) {
+        let pattern = wide(Path.combine(path, "*"));
+        let data = Buffers.reserve(600);
+        let handle = first(pattern, data);
+        let error = errorCode();
+        Buffers.release(pattern);
+        try {
+            if (handle == -1) {
+                if (error == 2) { return; }
+                throw new IOException("Cannot open directory " + path);
+            }
+            // WIN32_FIND_DATAW.cFileName starts at byte 44.
+            do {
+                Directory.includeEntry(path, utf8(data + 44), directories, result);
+            } while (next(handle, data) != 0);
+            if (errorCode() != 18) { throw new IOException("Cannot list directory " + path); }
+        } finally {
+            if (handle != -1) { close(handle); }
+            Buffers.release(data);
+        }
+    }
+}
+
+namespace Environment {
+    string[] getArguments() {
+        let size = Buffers.reserve(4);
+        let vector = Platform.arguments(Platform.command(), size);
+        try {
+            if (vector == null) { throw new IOException("Cannot read arguments."); }
+            int count = size[0] + size[1] * 256 - 1;
+            let result = new string[count];
+            for (int i = 0; i < count; i++) {
+                result[i] = Platform.utf8(Buffers.pointerAt(vector + (i + 1) * 8));
+            }
+            return result;
+        } finally { Platform.dispose(vector); Buffers.release(size); }
+    }
+    string getExecutablePath() {
+        let data = Buffers.reserve(65536);
+        try {
+            let size = Platform.moduleName(null, data, 32768);
+            if (size <= 0 || size >= 32768) { throw new IOException("Cannot resolve executable path."); }
+            return Platform.utf8(data);
+        } finally { Buffers.release(data); }
+    }
+    string getVariable(string name) {
+        validateName(name);
+        let key = Platform.wide(name);
+        let data = Buffers.reserve(65536);
+        try {
+            let size = Platform.variable(key, data, 32768);
+            if (size == 0) { return ""; }
+            if (size >= 32768) { throw new IOException("Variable too long."); }
+            return Platform.utf8(data);
+        } finally { Buffers.release(data); Buffers.release(key); }
+    }
+    void setVariable(string name, string value) {
+        validateName(name);
+        let key = Platform.wide(name);
+        try {
+            let data = Platform.wide(value);
+            let ok = Platform.assign(key, data);
+            Buffers.release(data);
+            if (ok == 0) { throw new IOException("Cannot set " + name); }
+        } finally { Buffers.release(key); }
+    }
+}

@@ -78,3 +78,42 @@ for (int i = 0; i < 200000; i++) {
     }
 }
 if (last == "abc!?") { Terminal.sendLine(last); }
+
+// Repeated escape, partial expression unwinding and replacement of a return.
+() -> string reader(Node node) {
+    return () => { node.text += "!"; return node.text; };
+}
+string failRead() { throw new Exception("read" + "!"); }
+string interrupted(Node node) {
+    try { return node.text + "ab"; }
+    finally { failRead(); }
+}
+void exercise() {
+    let callback = reader(make("held"));
+    if (callback() != "held!" || callback() != "held!!") { throw new Exception("capture"); }
+    try {
+        Node[] partial = [make("a"), make(failRead())];
+    } catch (Exception first) {
+        try { interrupted(make(first.message)); }
+        catch (Exception second) {
+            if (second.message != "read!") { throw; }
+        }
+    }
+}
+for (int round = 0; round < 10000; round++) { exercise(); }
+
+class Shared {
+    () -> int advance;
+    () -> int read;
+}
+Shared makePair() {
+    let pair = new Shared();
+    int value = 4;
+    pair.advance = () => ++value;
+    pair.read = () => value;
+    return pair;
+}
+let pair = makePair();
+if (pair.advance() != 5 || pair.read() != 5) {
+    throw new Exception("Closures lost their shared state.");
+}
