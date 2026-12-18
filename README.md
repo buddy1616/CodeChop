@@ -1,0 +1,47 @@
+# CODE Studio
+
+CODE (C-based Omni-Directional Envisionizer) is an experimental native language with a standalone compiler and a desktop IDE. The same IDE also edits Visual Studio solutions and builds C# with the SDK's Roslyn compiler.
+
+## Start
+
+Install the .NET 10 SDK, LLVM with `llc` (tested with 19), and LLD with `lld-link` on PATH. Linux native linking also needs `cc` and the C development runtime. Use a full LLVM distribution that includes the command-line tools. Verify with `llc --version` and `lld-link --version`. The editor requires a graphical desktop. On the Debian x64 Codex image run `bash scripts/cloud-setup.sh` once and `source scripts/cloud-env.sh` in each shell instead.
+
+```sh
+dotnet build CodeChop.sln
+dotnet run --project CODE.IDE
+```
+
+Choose **+ Standard** or **+ Freeball**. Save the project in its own empty directory. Edit Program.code, then click **Run**. Run saves open tabs, builds, and displays process output on exit. The executable in `bin/linux-x64` or `bin/win-x64` runs independently of the IDE and .NET. Choose **Project → Convert entry mode** to expose Standard's bootstrap. To reverse the conversion, restore the original Bootstrap.code first. The IDE refuses to delete customized bootstrap logic.
+
+Double-click explorer entries to edit files, including solution and project manifests. Use Ctrl+S for Save All, Ctrl+F for search and Ctrl+H for replacement. Use **Project → Refresh explorer** after editing project membership. File renames and deletions operate on disk. Update explicit references yourself. CODE folding and the matching-bracket command use the compiler lexer.
+
+## Visual Studio and C#
+
+Open a trusted .sln, .slnx or .csproj. Select an executable startup project in the toolbar when running a solution. The explorer lists files on disk and simple linked Compile items. Project files and solutions are editable as text. Build, Rebuild and Clean use the installed dotnet SDK's MSBuild. Run uses the selected project with `dotnet run --no-build`. Click a located error in Problems to navigate to it. The compiler is Roslyn for C# and the independent LLVM pipeline for CODE.
+
+Only build trusted projects. MSBuild can execute arbitrary tasks and restore NuGet dependencies. Install any SDKs, platform workloads or package access your solution needs. The IDE does not emulate Visual Studio's project system, evaluate conditional items in the tree, or supply legacy .NET Framework tooling. The console captures output without interactive input. Stop cancels managed builds and running applications.
+
+## CLI and tests
+
+```sh
+dotnet run --project CODE.CLI -- new demo/App.codeproj
+dotnet run --project CODE.CLI -- run demo/App.codesln
+dotnet run --project CODE.CLI -- new free/App.codeproj --freeball
+dotnet run --project CODE.CLI -- build free/App.codeproj
+dotnet run --project CODE.Tests
+dotnet run --project CODE.IDE -- --smoke
+```
+
+The CLI apphost is named `codec`. It also accepts `clean` and `rebuild`. Tests are executable integration checks and return nonzero on failure. The headless smoke test pumps the Avalonia dispatcher and runs edited programs through the window's Run handler.
+
+## Development
+
+CODE.Compiler parses, binds and lowers CODE to LLVM IR. CODE.StandardLibrary supplies the native console routine. CODE.LanguageService shares compiler tokens and handles workspace operations. CODE.IDE uses Avalonia and AvaloniaEdit. CODE.CLI and CODE.Tests are separate executables.
+
+Generated ANTLR C# sources are checked in. After editing Code.g4, run this in CODE.Compiler with Java and the ANTLR 4.13.1 complete jar.
+
+```sh
+java -jar /path/to/antlr-4.13.1-complete.jar -Dlanguage=CSharp -package CODE.Compiler -no-listener -o Generated Code.g4
+```
+
+See [the language specification](SPEC.md) and [roadmap](ROADMAP.md).
