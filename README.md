@@ -58,7 +58,7 @@ Phase 2 changes the Standard entry method to `Program.main()`. Migrate old line 
 
 ```code
 Terminal.send("Name? ");
-string name = Terminal.receiveLine();
+let name = Terminal.receiveLine();
 Terminal.sendLine("Hello, " + name + "!");
 ```
 

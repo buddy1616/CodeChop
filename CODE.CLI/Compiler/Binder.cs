@@ -81,15 +81,27 @@ public sealed partial class Compilation
                         string id = l.ID().GetText(), type = l.path().GetText();
                         if (locals.ContainsKey(id) || objects.ContainsKey(id)) throw Fail(l, $"Duplicate local {id}");
                         names.Add(id);
-                        if (l.expr() is ConstructContext ctor && ctor.ID() == null)
+                        if (type == "var") throw Fail(l, "Use let instead of var for inferred declarations");
+                        bool infer = type == "let";
+                        var initializer = l.expr();
+                        while (initializer is ParenContext paren) initializer = paren.expr();
+
+                        // Stateless class locals carry a resolved receiver type, not a runtime slot.
+                        var receiver = initializer switch
                         {
-                            var cls = Resolve(l, ctor.path().GetText(), true);
-                            if (type != "var" && Resolve(l, type, true) != cls) throw Fail(l, "Class mismatch");
-                            objects.Add(id, cls);
+                            ConstructContext ctor when ctor.ID() == null => Resolve(l, ctor.path().GetText(), true),
+                            VariableContext variable => objects.GetValueOrDefault(variable.GetText()),
+                            _ => null
+                        };
+                        if (receiver != null)
+                        {
+                            if (!infer && Resolve(l, type, true) != receiver) throw Fail(l, "Class mismatch");
+                            objects.Add(id, receiver);
                             break;
                         }
-                        var value = Expr(l.expr());
-                        if (type != "var")
+
+                        var value = Expr(initializer);
+                        if (!infer)
                         {
                             if (!index.types.TryGetValue(type, out var kind)) throw Fail(l, $"Unknown type {type}");
                             value = Require(l, value, kind);

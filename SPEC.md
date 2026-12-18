@@ -41,7 +41,7 @@ class Program {
 
 The bootstrap invokes the equivalent of `new Program().main();`. Freeball mode executes top-level statements in order in exactly one application file. Library files cannot contain executable top-level statements. Direct builds infer Freeball if any top-level statements exist and Standard otherwise. A project specifies its entry mode explicitly.
 
-Classes group methods. A local such as `var printer = new Printer();` or `Printer printer = new Printer();` records the receiver class. Direct calls on a parameterless construction also work. **Instances currently have no runtime storage, identity or state.** Method calls resolve statically. Fields, constructors with bodies, passing objects by value and inheritance remain unimplemented.
+Classes group methods. A local such as `let printer = new Printer();` or `Printer printer = new Printer();` records the receiver class. Direct calls on a parameterless construction also work. **Instances currently have no runtime storage, identity or state.** Method calls resolve statically. Fields, constructors with bodies, passing objects by value and inheritance remain unimplemented.
 
 ## Types and execution
 
@@ -57,7 +57,23 @@ Classes group methods. A local such as `var printer = new Printer();` or `Printe
 | string | ptr | Immutable NUL-terminated byte string |
 | ptr | ptr | Unsafe native byte pointer, including null |
 
-Functions take zero or more typed arguments by value. Non-void functions must return a value on all paths recognized by the binder. Use an initialized local declaration (`int n = 1;` or `var n = 1;`), assignment, a call, `return`, `if` with optional `else`, or `while`. Branches and loops require braces and a boolean condition. Block locals expire at block exit. Redeclaring an active local or parameter is an error.
+Functions take zero or more typed arguments by value. Non-void functions must return a value on all paths recognized by the binder. Use an initialized local declaration (`int n = 1;` or `let n = 1;`), assignment, a call, `return`, `if` with optional `else`, or `while`. Branches and loops require braces and a boolean condition. Block locals expire at block exit. Redeclaring an active local or parameter is an error.
+
+### Inferred local declarations
+
+`let` replaces `var`. A `let` local is mutable and its type is fixed at compile time by its initializer. Calls use their declared return type. Parameters, locals and expressions retain their static types. A stateless class alias retains the receiver class. A void call cannot initialize a local.
+
+```code
+let count = 42;                // int
+let price = 3.50;              // double
+let weight = 2.5f;             // float
+let message = "42";            // string
+let zip = "00123";             // preserve leading zeros
+let anotherZip = zip;          // string
+let name = Terminal.receiveLine(); // string even for numeric input
+```
+
+Double-quoted literals always infer `string`, including numeric text and leading zeros. Single-quoted characters infer `char`. Inference never parses a string as a number.
 
 Decimal integers default to int or long by range. Use L for long and f or F for float. Decimal fractions default to double. Single quotes denote a byte character. Operators in descending precedence are parentheses and calls, unary minus and !, then `* / %`, then `+ -`, then `< <= > >=`, then `== !=`. Numeric operands promote to at least int and the wider type in the table. Widening is implicit. Numeric conversions such as `int(x)` allow explicit narrowing. Integer division truncates toward zero. Remainder requires integers. Integer add, subtract and multiply wrap. Division by zero, signed division overflow and out-of-range floating-to-integer conversions lack checked semantics. Avoid them. Boolean and pointer equality are supported.
 

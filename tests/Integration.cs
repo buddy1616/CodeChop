@@ -62,7 +62,7 @@ try
     var project = Path.Combine(root, "Multi", "Demo.codeproj");
     Project.Create(project, true);
     var dir = Path.GetDirectoryName(project)!;
-    File.WriteAllText(Path.Combine(dir, "Program.code"), "var a = new A(); a.greet(\"quote: \\\" hello\");");
+    File.WriteAllText(Path.Combine(dir, "Program.code"), "let a = new A(); a.greet(\"quote: \\\" hello\");");
     Directory.CreateDirectory(Path.Combine(dir, "nested"));
     var other = Path.Combine(dir, "nested", "Z.code");
     File.WriteAllText(other, "class A { void greet(string s) { say(s); } } void say(string x) { Terminal.sendLine(x); }");
@@ -105,7 +105,7 @@ try
 
     File.WriteAllText(hello, """
         Terminal.send("Name? ");
-        string name = Terminal.receiveLine();
+        let name = Terminal.receiveLine();
         Terminal.sendLine("Hello, " + name + "!");
         Terminal.sendLine("[" + Terminal.receiveLine() + "]");
         int ch = Terminal.receive();
@@ -179,7 +179,7 @@ try
                 }
             }
         }
-        var model = new Models.Example();
+        let model = new Models.Example();
         if (model.compute(5) == 120) { Terminal.sendLine(message()); }
         """);
     File.WriteAllText(helper, """
@@ -211,7 +211,52 @@ try
     }
     else Console.WriteLine("SKIP Windows execution (set CODE_WINE to wine64)");
 
+    File.WriteAllText(hello, """
+        class Calculator { int twice(int x) { return x * 2; } }
+        string digits() { return "42"; }
+        Calculator original = new Calculator();
+        let copy = (original);
+        let count = copy.twice(20);
+        let two = 2;
+        count = count + two;
+        string label = "007";
+        let text = label;
+        let result = digits();
+        if (count == 42) { Terminal.sendLine(text + ":" + result); }
+        """);
+    var inferred = await Codec("run", hello);
+    Check(inferred.Exit == 0 && inferred.Output.Trim() == "007:42", "let infers receivers, returns and typed variables");
+
+    File.WriteAllText(hello, """
+        string asText() { let n = "42"; return n + "1"; }
+        int asNumber() { let n = 42; return n + 1; }
+        if (asNumber() == 43) { Terminal.sendLine(asText()); }
+        """);
+    var quoting = await Codec("run", hello);
+    Check(quoting.Exit == 0 && quoting.Output.Trim() == "421", "quoted 42 concatenates and unquoted 42 adds");
+
+    var literals = new Compilation([("types.code", """
+        let a = 42;
+        let b = 2147483648;
+        let c = -3.25f;
+        let d = 3.25;
+        let e = true;
+        let f = 'x';
+        let g = "hello";
+        let h = null;
+        let i = "3.5";
+        let j = "999999999999999999999999";
+        let k = 1 + 2L;
+        let l = 2.5f;
+        """)], "Freeball", "types");
+    Check(literals.Errors.Count == 0 && literals.Entry.Slots.Select(s => s.Type).SequenceEqual(
+        new[] { Kind.Int, Kind.Long, Kind.Float, Kind.Double, Kind.Bool, Kind.Char, Kind.String,
+                Kind.Ptr, Kind.String, Kind.String, Kind.Long, Kind.Float }), "let infers literal and expression types");
+
     foreach (var (source, diagnostic) in new[] {
+        ("var old = 42;", "Use let"),
+        ("void action() {} let x = action();", "Cannot store void"),
+        ("let x = 1; x = false;", "Expected Int"),
         ("namespace A { void test() {} } namespace B { void test() {} } test();","Ambiguous"),
         ("namespace A { void test() {} } namespace A { int test() { return 1; } } A.test();","Duplicate"),
         ("namespace A { global void ping() {} } namespace B { global void ping() {} } ping();", "Duplicate global"),
