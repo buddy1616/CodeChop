@@ -54,6 +54,8 @@ The CLI compiles the named application files alongside the selected standard lib
 
 ## Native objects
 
+Run `codec run examples/Collections.code` to try generic lists, dictionary indexing and foreach. The [collection implementations](StandardLibrary/Collections.code) are written in CODE.
+
 Run `codec run examples/Constraints.code` to try Boolean class types, aliases and runtime narrowing. The example accepts a walking, talking person and skips a paused subclass.
 
 Run `codec run examples/Inheritance.code --emit-ir` to see a call through a Walker reference dispatch to Person and use both superclass aliases. It prints `Ada is walking`.

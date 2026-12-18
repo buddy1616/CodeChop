@@ -1,0 +1,175 @@
+namespace Collections {
+    private extern "msvcrt.dll" "libc.so.6" cdecl "abort" void invalidAccess();
+
+    // Iteration uses a shallow snapshot. Mutating the collection is safe
+    // during traversal and never changes the remaining sequence.
+    class Cursor<T> {
+        private T[] items;
+        private int position = -1;
+
+        Cursor(T[] snapshot) { items = snapshot; }
+        bool moveNext() {
+            if (position < items.length) { position++; }
+            return position < items.length;
+        }
+        T current() { return items[position]; }
+    }
+
+    class List<T> {
+        private T[] items = new T[0];
+        private T empty;
+        int count;
+        int capacity;
+
+        private void reserve() {
+            if (count < capacity) { return; }
+            if (capacity == 0) { capacity = 4; }
+            else { capacity *= 2; }
+            let larger = new T[capacity];
+            for (int i = 0; i < count; i++) { larger[i] = items[i]; }
+            items = larger;
+        }
+
+        void add(T value) {
+            reserve();
+            items[count] = value;
+            count++;
+        }
+        void insert(int index, T value) {
+            if (index < 0 || index > count) { invalidAccess(); }
+            reserve();
+            for (int i = count; i > index; i--) { items[i] = items[i - 1]; }
+            items[index] = value;
+            count++;
+        }
+        void removeAt(int index) {
+            if (index < 0 || index >= count) { invalidAccess(); }
+            count--;
+            for (int i = index; i < count; i++) { items[i] = items[i + 1]; }
+            items[count] = empty;
+        }
+        void clear() {
+            while (count > 0) { count--; items[count] = empty; }
+        }
+        bool contains(T value) {
+            for (int i = 0; i < count; i++) {
+                if (items[i] == value) { return true; }
+            }
+            return false;
+        }
+        T get(int index) {
+            if (index >= count) { invalidAccess(); }
+            return items[index];
+        }
+        void set(int index, T value) {
+            if (index >= count) { invalidAccess(); }
+            items[index] = value;
+        }
+        Cursor<T> iterator() {
+            let snapshot = new T[count];
+            for (int i = 0; i < count; i++) { snapshot[i] = items[i]; }
+            return new Cursor<T>(snapshot);
+        }
+    }
+
+    class Stack<T> {
+        private List<T> items = new List<T>();
+        int count;
+
+        void push(T value) { items.add(value); count++; }
+        T peek() { return items[count - 1]; }
+        T pop() {
+            let result = peek();
+            count--;
+            items.removeAt(count);
+            return result;
+        }
+        void clear() { items.clear(); count = 0; }
+        Cursor<T> iterator() {
+            let snapshot = new T[count];
+            for (int i = 0; i < count; i++) { snapshot[i] = items[count - 1 - i]; }
+            return new Cursor<T>(snapshot);
+        }
+    }
+
+    class Queue<T> {
+        private T[] items = new T[4];
+        private T empty;
+        private int head;
+        int count;
+
+        void enqueue(T value) {
+            if (count == items.length) {
+                let larger = new T[count * 2];
+                for (int i = 0; i < count; i++) {
+                    larger[i] = items[(head + i) % items.length];
+                }
+                items = larger;
+                head = 0;
+            }
+            items[(head + count) % items.length] = value;
+            count++;
+        }
+        T peek() {
+            if (count == 0) { invalidAccess(); }
+            return items[head];
+        }
+        T dequeue() {
+            let result = peek();
+            items[head] = empty;
+            head = (head + 1) % items.length;
+            count--;
+            return result;
+        }
+        void clear() {
+            while (count > 0) { dequeue(); }
+            head = 0;
+        }
+        Cursor<T> iterator() {
+            let snapshot = new T[count];
+            for (int i = 0; i < count; i++) {
+                snapshot[i] = items[(head + i) % items.length];
+            }
+            return new Cursor<T>(snapshot);
+        }
+    }
+
+    class Dictionary<K, V> {
+        private List<K> keys = new List<K>();
+        private List<V> values = new List<V>();
+        int count;
+
+        private int find(K key) {
+            for (int i = 0; i < count; i++) {
+                if (keys[i] == key) { return i; }
+            }
+            return -1;
+        }
+        bool containsKey(K key) { return find(key) >= 0; }
+        private void append(K key, V value) {
+            keys.add(key);
+            values.add(value);
+            count++;
+        }
+        void add(K key, V value) {
+            if (containsKey(key)) { invalidAccess(); }
+            append(key, value);
+        }
+        bool remove(K key) {
+            int i = find(key);
+            if (i < 0) { return false; }
+            keys.removeAt(i);
+            values.removeAt(i);
+            count--;
+            return true;
+        }
+        V get(K key) { return values[find(key)]; }
+        void set(K key, V value) {
+            int i = find(key);
+            if (i < 0) { append(key, value); }
+            else { values[i] = value; }
+        }
+        void clear() { keys.clear(); values.clear(); count = 0; }
+        Cursor<K> iterator() { return keys.iterator(); }
+    }
+}

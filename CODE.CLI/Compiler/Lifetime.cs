@@ -9,7 +9,7 @@ sealed partial class LLVM
     bool retainUsed;
 
     static string Layout(ClassDef cls) => "%class." + cls.Name;
-    static string Drop(Kind kind) => kind == Kind.String ? "@drop.string" : "@drop.object";
+    static string Drop(Kind kind) => kind == Kind.Array ? "@drop.array" : kind == Kind.String ? "@drop.string" : "@drop.object";
 
     string FieldAddress(Field field, string receiver)
     {
@@ -76,6 +76,7 @@ sealed partial class LLVM
                 }
                 """);
         }
+        ArrayHelpers();
         EmitViews();
         foreach (var type in destructors)
         {
@@ -96,6 +97,15 @@ sealed partial class LLVM
                   br i1 %last, label %destroy, label %done
                 destroy:
                 """);
+            if (type == Kind.Array)
+            {
+                var callback = Table("%p");
+                Test(Temp($"icmp eq ptr {callback}, null"), "dispose", "elements");
+                Mark("elements");
+                Line($"call void {callback}(ptr %p)");
+                Jump("dispose");
+                Mark("dispose");
+            }
             if (type == Kind.Object)
             {
                 var destroy = Temp($"load ptr, ptr {Table("%p")}");

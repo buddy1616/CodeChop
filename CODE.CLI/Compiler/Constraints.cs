@@ -3,6 +3,7 @@ namespace CODE.Compiler;
 
 public sealed partial class Compilation
 {
+    readonly List<Action> projections = [];
     sealed partial class Binder
     {
         void Narrow(Value condition, bool truth)
@@ -37,21 +38,25 @@ public sealed partial class Compilation
             var routes = new Dictionary<ClassDef, Route>();
             var formula = Formula.Of(source.Type);
             var alternatives = formula.Alternatives().ToArray();
-            foreach (var cls in index.classes.Values.Where(c => c.Missing.Count == 0 && formula.Matches(c)))
+            // Generic subclasses can be discovered in later function bodies.
+            index.projections.Add(() =>
             {
-                var applicable = choices.Length == 1 ? choices : choices.Where((_, i) => alternatives[i].Matches(cls));
-                var paths = (from choice in applicable.Distinct()
-                             from path in cls.Root.Tree()
-                             where path.Class == choice.Path.Class
-                             select choice with { Path = path }).Distinct().ToArray();
-                if (paths.Length > 1 && paths.All(p => p.Method != null) &&
-                    paths.Select(p => p.Path.Dispatch[p.Method!]).Distinct().Count() == 1 &&
-                    paths.Select(p => p.Path.Class).Distinct().Count() == paths.Length)
-                    paths = [paths[0]]; // Identical override and adjusted receiver.
-                if (paths.Length != 1)
-                    throw Ambiguous(at, "projection of " + cls.Name, paths.Select(p => p.Path.Label));
-                routes.Add(cls, paths[0]);
-            }
+                foreach (var cls in index.classes.Values.Where(c => c.Missing.Count == 0 && formula.Matches(c)))
+                {
+                    var applicable = choices.Length == 1 ? choices : choices.Where((_, i) => alternatives[i].Matches(cls));
+                    var paths = (from choice in applicable.Distinct()
+                                 from path in cls.Root.Tree()
+                                 where path.Class == choice.Path.Class
+                                 select choice with { Path = path }).Distinct().ToArray();
+                    if (paths.Length > 1 && paths.All(p => p.Method != null) &&
+                        paths.Select(p => p.Path.Dispatch[p.Method!]).Distinct().Count() == 1 &&
+                        paths.Select(p => p.Path.Class).Distinct().Count() == paths.Length)
+                        paths = [paths[0]]; // Identical override and adjusted receiver.
+                    if (paths.Length != 1)
+                        throw Ambiguous(at, "projection of " + cls.Name, paths.Select(p => p.Path.Label));
+                    routes.Add(cls, paths[0]);
+                }
+            });
             return new(source, choices[0].Path.Class, routes);
         }
 

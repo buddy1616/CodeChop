@@ -569,7 +569,46 @@ try
         """)],"Freeball","nested");
     Check(nested.Errors.Count==0,"protected namespace preserves protected content default");
 
+    static string Fixture(string name,[System.Runtime.CompilerServices.CallerFilePath] string source = "") =>
+        Path.Combine(Path.GetDirectoryName(source)!,name);
+    File.WriteAllText(app,File.ReadAllText(Fixture("Collections.code")));
+    File.WriteAllText(types,"");
+    Project.Save(objProject,new Project("Object"));
+    await Native(objProject,"collections");
+    await WindowsObjects("collections");
+
+    foreach (string badAccess in new[]{
+        "let a = new int[-1];",
+        "let a = new int[0]; let n = a[0];",
+        "let a = [1, 2]; a[-1] = 0;",
+        "let a = new List<int>(); a.add(1); let n = a[1];"
+    })
+    {
+        File.WriteAllText(hello,badAccess);
+        var invalid = await Project.BuildSources([hello]);
+        var result = await Processes.Run(loose,invalid);
+        Check(result.Exit!=0,"runtime bounds check "+badAccess);
+    }
+
     foreach (var (source, diagnostic) in new[] {
+        ("class Box<T> { T x; } Box<string> b = new Box<int>();","Expected"),
+        ("class Box<T> {} let b = new Box<int,string>();","Invalid generic"),
+        ("class Box<T> {} let b = new Box();","Cannot infer"),
+        ("class Grow<T> { Grow<T[]> next; } let g = new Grow<int>();","Recursive generic"),
+        ("class A {} class B {} class G<T : A> {} let g = new G<B>();","constraint"),
+        ("class A {} class B : A {} class G<T : A & !B> {} let g = new G<A>();","constraint"),
+        ("class G<T> { void f(T t) { t.bad(); } } new G<int>();","Expected class receiver"),
+        ("T first<T>(T a,T b) { return a; } first(1,true);","Cannot infer"),
+        ("int[] a = [1, false];","Expected Int"),
+        ("let a = [];","Cannot infer"),
+        ("let a = [1]; a.length = 0;","writable"),
+        ("let a = [1]; let n = a[true];","Expected Int"),
+        ("class X { private int get(int n) { return n; } } let x = new X()[1];","Inaccessible"),
+        ("enum Game { On, Off } Game g = 1;","Expected"),
+        ("enum Game { On, Off } let g = Game.Bad;","Unknown enum member"),
+        ("enum Game { On, Off } enum Other { On } Game g = Other.On;","Expected"),
+        ("switch(1){ case 1: case 1: int n = 1; }","Duplicate case"),
+        ("enum E { A=1, B=1 } switch(E.A){case E.A: case E.B: int n = 1;}","Duplicate case"),
         ("class A { private A() {} } new A();", "Inaccessible constructor"),
         ("namespace N { private class Foo {} } new N.Foo();", "Inaccessible"),
         ("class A {} class B {} void f(A a) {} void g(A | B x) { if (x is A) { if (true) { x = new B(); } f(x); } } g(null);", "Expected"),

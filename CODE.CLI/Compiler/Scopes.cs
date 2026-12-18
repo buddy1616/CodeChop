@@ -13,7 +13,7 @@ public sealed partial class Compilation
         ["struct"] = new(Access.Global, Access.Global)
     };
     readonly Dictionary<string, List<Function>> groups = [];
-    readonly Dictionary<FunctionContext, string> overloadKeys = [];
+    readonly Dictionary<(string, FunctionContext), string> overloadKeys = [];
     readonly Dictionary<Function, string> functionKeys = [];
     string AccessKey(Function fn) => functionKeys.GetValueOrDefault(fn, fn.Name);
 
@@ -22,7 +22,7 @@ public sealed partial class Compilation
         // Lookup sees the most accessible overload. Binding checks each
         // individual signature before it can enter overload resolution.
         var key = name + "#" + overloadKeys.Count;
-        overloadKeys.Add(syntax, key);
+        overloadKeys.Add((name, syntax), key);
         var rule = Register(key, access, member);
         if (groups.TryAdd(name, [])) Register(name, access, member);
         else if (rule.Own > policies[name].Own)
@@ -141,7 +141,7 @@ public sealed partial class Compilation
                 {
                     var spec = a.Node.spec();
                     var raw = spec.GetText();
-                    if (raw.IndexOfAny(['!', '&', '|', '(']) >= 0 || types.ContainsKey(raw))
+                    if (raw.IndexOfAny(['!', '&', '|', '(', '<', '[']) >= 0 || types.ContainsKey(raw))
                         a.Type = ResolveType(spec, a.Scope, a.At);
                     else
                     {
@@ -154,7 +154,7 @@ public sealed partial class Compilation
                         }
                         else
                         {
-                            var found = LookupNames(a.Scope, target, a.At, k => spaces.Contains(k) || classes.ContainsKey(k) || groups.ContainsKey(k));
+                            var found = LookupNames(a.Scope, target, a.At, k => spaces.Contains(k) || classes.ContainsKey(k) || groups.ContainsKey(k) || templates.ContainsKey(k) || enums.ContainsKey(k));
                             if (found.Length != 1) throw new BindingError(new(a.At, (found.Length == 0 ? "Invalid alias target " : "Ambiguous alias target ") + target));
                             a.Target = found[0];
                         }

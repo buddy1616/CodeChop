@@ -1,0 +1,164 @@
+enum Mode { Start = -1, Play = 4, End }
+
+class Box<T> {
+    T item;
+    Box(T value) { item = value; }
+    T read() { return item; }
+    U echo<U>(U value) { return value; }
+}
+
+class Child<T> : Box<T> {
+    Child(T value) : Box<T>(value) {}
+    T read() { return base.read(); }
+}
+
+class Base {
+    string name<T>(T x) { return "base"; }
+}
+class Derived : Base {
+    string name<T>(T x) { return "derived"; }
+}
+
+class Indexed<T> {
+    private T[] items = new T[2];
+    T get(int index) { return items[index]; }
+    void set(int index, T value) { items[index] = value; }
+    Cursor<T> iterator() { return new Cursor<T>(items); }
+}
+class Names : Indexed<string> {
+    int hits;
+    int key() { hits++; return 1; }
+}
+
+def Wrapper<T> as Box<T>;
+def Numbers as List<int>;
+T identity<T>(T item) { return item; }
+T unwrap<T>(Box<T> b) { return b.read(); }
+V second<K, V>(K a, V b) { return b; }
+int[] make(int n) { return new int[n]; }
+int[] pass(int[] a) { return a; }
+Mode next(Mode m) {
+    switch (m) {
+        case Mode.Start: return Mode.Play;
+        default: return Mode.End;
+    }
+}
+
+class Walker { int steps = 3; }
+class Runner : Walker {}
+class Talker { string talk() { return "ok"; } }
+class Person : Runner, Talker {}
+class Group<T : Walker & Talker> {
+    T leader;
+    Group(T value) { leader = value; }
+    string say() { return leader.talk(); }
+}
+string speak<T : Walker & Talker, U : Walker>(T a, U b) {
+    if (b.steps == 3) { return a.talk(); }
+    return "";
+}
+
+class Program {
+    Mode flag = Mode.Start;
+
+    void main() {
+        let a = make(3);
+        let b = pass(a);
+        b[1] = 7;
+        b[1]++;
+        if (a != b || a[0] != 0 || a[1] != 8 || a.length != 3) { return; }
+        string[] empty = new string[2];
+        if (empty[0] != "") { return; }
+        let jagged = new int[2][];
+        jagged[0] = [1, 2];
+        jagged[1] = [3];
+        let nested = [[1], [2, 3]];
+        if (jagged[1][0] != 3 || nested[1][1] != 3) { return; }
+        int total = 0;
+        foreach (let n in [1, 2, 3, 4]) {
+            if (n == 2) { continue; }
+            if (n == 4) { break; }
+            total += n;
+        }
+        foreach (int n in new int[0]) { return; }
+        if (total != 4) { return; }
+
+        let x = new Wrapper<string>("text");
+        let y = new Box(x);
+        Box<string> sub = new Child<string>("sub");
+        if (unwrap(y).read() != "text" || sub.read() != "sub") { return; }
+        if (identity(42) != 42 || identity<string>("a") != "a") { return; }
+        if (second(1, "yes") != "yes" || x.echo(3) != 3) { return; }
+        Base dispatch = new Derived();
+        if (dispatch.name<int>(1) != "derived") { return; }
+        let boxes = new Box<string>[2];
+        boxes[1] = x;
+        if (boxes[0] != null || boxes[1] != x) { return; }
+        let person = new Person();
+        (Walker & Talker)[] both = [person];
+        let group = new Group<Walker & Talker>(both[0]);
+        if (group.say() != "ok" || speak(person, person) != "ok") { return; }
+        let people = new List<Walker & Talker>();
+        people.add(person);
+        if (people[0] != person || people[0].talk() != "ok") { return; }
+
+        let names = new Names();
+        names[0] = "a";
+        names[1] = "b";
+        string joined = "";
+        foreach (string name in names) { joined += name; }
+        if (joined != "ab") { return; }
+        names[names.key()] += "!";
+        if (names.hits != 1 || names[1] != "b!") { return; }
+        if (pass([]).length != 0) { return; }
+        let list = new Numbers();
+        for (int i = 0; i < 20; i++) { list.add(i); }
+        list.insert(1, 55);
+        list.removeAt(0);
+        if (list.count != 20 || list.capacity < 20 || list[0] != 55 || !list.contains(19)) { return; }
+        list[0] = 0;
+        int seen = 0;
+        foreach (let n in list) { list.clear(); seen += n; }
+        if (seen != 190 || list.count != 0) { return; }
+
+        let stack = new Stack<string>();
+        stack.push("a");
+        stack.push("b");
+        if (stack.peek() != "b" || stack.pop() != "b" || stack.count != 1) { return; }
+        stack.clear();
+        if (stack.count != 0) { return; }
+        let q = new Queue<int>();
+        for (int i = 0; i < 4; i++) { q.enqueue(i); }
+        if (q.dequeue() != 0 || q.dequeue() != 1) { return; }
+        for (int i = 4; i < 40; i++) { q.enqueue(i); }
+        if (q.peek() != 2 || q.count != 38) { return; }
+        for (int i = 2; i < 40; i++) { if (q.dequeue() != i) { return; } }
+        q.enqueue(9);
+        q.clear();
+        if (q.count != 0) { return; }
+
+        let map = new Dictionary<string, List<Mode>>();
+        map.add("mode", new List<Mode>());
+        map["mo" + "de"].add(next(flag));
+        map["other"] = new List<Mode>();
+        if (map.count != 2 || !map.containsKey("mode")) { return; }
+        if (!map.remove("other") || map.remove("missing")) { return; }
+        Mode state = map["mode"][0];
+        if (int(Mode.End) != 5 || Mode(4) != state || int(flag) != -1) { return; }
+        switch (state) {
+            case Mode.Start, Mode.End: return;
+            case Mode.Play: total++;
+            default: return;
+        }
+        switch ("o" + "k") {
+            case "bad": return;
+            case "ok": total++;
+        }
+        map.clear();
+        switch (total) {
+            case 5: return;
+            case 6: if (map.count == 0) { Terminal.sendLine("collections"); }
+            default: return;
+        }
+    }
+}

@@ -1,11 +1,11 @@
 namespace CODE.Compiler;
 
-public enum Kind { Void, Bool, Char, Int, Long, Float, Double, String, Ptr, Object }
-public readonly record struct CodeType(Kind Tag, ClassDef? Class = null, Formula? Constraint = null)
+public enum Kind { Void, Bool, Char, Int, Long, Float, Double, String, Ptr, Object, Array, Enum }
+public readonly record struct CodeType(Kind Tag, ClassDef? Class = null, Formula? Constraint = null, ArrayDef? Array = null, EnumDef? Enum = null)
 {
     public static implicit operator CodeType(Kind kind) => new(kind);
-    public bool Counted => Tag is Kind.String or Kind.Object;
-    public override string ToString() => Class?.Name ?? Constraint?.ToString() ?? Tag.ToString();
+    public bool Counted => Tag is Kind.String or Kind.Object or Kind.Array;
+    public override string ToString() => Array?.ToString() ?? Enum?.Name ?? Class?.Name ?? Constraint?.ToString() ?? Tag.ToString();
 }
 
 // A field index is local to its declaring layout. Each base occurrence
@@ -77,3 +77,16 @@ public record Branch(Value Test, List<Step> Yes, List<Step> No) : Step;
 public record Loop(Value Test, List<Step> Body, List<Step> Update, bool PostTest) : Step;
 public record Transfer(bool Break) : Step;
 public record Scope(List<Step> Steps) : Step;
+
+public record ArrayDef(CodeType Element)
+{
+    public override string ToString() => Element + "[]";
+    public CodeType Type => new(Kind.Array, Array: this);
+}
+public record EnumDef(string Name, Dictionary<string, int> Values)
+{
+    public CodeType Type => new(Kind.Enum, Enum: this);
+}
+public record ArrayNew(ArrayDef Definition, Value Length, Value[] Items) : Value(Definition.Type);
+public record ArrayLength(Value Source) : Value(Kind.Int);
+public record Element(Value Source, Value Index) : Place(Source.Type.Array!.Element);
