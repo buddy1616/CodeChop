@@ -1,31 +1,42 @@
 grammar Code;
 unit: (decl | statement)* EOF;
 decl: 'namespace' path '{' decl* '}'
-    | 'class' ID '{' function* '}'
+    | 'class' ID '{' (field | constructor | function)* '}'
     | 'global'? function;
+field: path ID ('=' expr)? ';';
+constructor: ID '(' (param (',' param)*)? ')' block;
 function: external? path ID '(' (param (',' param)*)? ')' (block | ';');
 external: 'extern' STRING STRING? convention=('cdecl'|'stdcall'|'win64') STRING;
 param: path ID;
 path: ID ('.' ID)*;
 block: '{' statement* '}';
-statement: path ID '=' expr ';'                       # local
-         | ID ('[' expr ']')? '=' expr ';'            # assign
-         | 'return' expr? ';'                         # ret
-         | 'if' '(' expr ')' block ('else' block)?    # condition
-         | 'while' '(' expr ')' block                 # loop
-         | expr ';'                                   # evaluate
+statement: simple ';'                                  # basic
+         | 'return' expr? ';'                          # ret
+         | 'if' '(' expr ')' block ('else' block)?     # condition
+         | 'while' '(' expr ')' block                  # loop
+         | 'do' block 'while' '(' expr ')' ';'         # doLoop
+         | 'for' '(' init=simple? ';' expr? ';' update=simple? ')' block # forLoop
+         | op=('break'|'continue') ';'                 # transfer
          ;
-expr: '(' expr ')'                                    # paren
-    | 'new' path '(' ')' ('.' ID arguments)?          # construct
-    | path arguments                                  # invoke
-    | ID '[' expr ']'                                 # index
-    | ID                                              # variable
+simple: path ID '=' expr                               # local
+      | expr op=('='|'+='|'-='|'*='|'/='|'%=') expr    # assign
+      | expr                                            # evaluate
+      ;
+expr: '(' expr ')'                                     # paren
+    | 'new' path arguments                             # construct
+    | path arguments                                   # invoke
+    | ID                                               # variable
     | (STRING | CHARACTER | NUMBER | 'true' | 'false' | 'null') # literal
-    | op=('-'|'!') expr                               # unary
-    | expr op=('*'|'/'|'%') expr                      # binary
-    | expr op=('+'|'-') expr                          # binary
-    | expr op=('<'|'<='|'>'|'>=') expr                # binary
-    | expr op=('=='|'!=') expr                        # binary
+    | expr '.' ID arguments?                           # member
+    | expr '[' expr ']'                                # index
+    | expr op=('++'|'--')                              # postfix
+    | op=('-'|'!'|'++'|'--') expr                      # unary
+    | expr op=('*'|'/'|'%') expr                       # binary
+    | expr op=('+'|'-') expr                           # binary
+    | expr op=('<'|'<='|'>'|'>=') expr                 # binary
+    | expr op=('=='|'!=') expr                         # binary
+    | expr op='&&' expr                                # binary
+    | expr op='||' expr                                # binary
     ;
 arguments: '(' (expr (',' expr)*)? ')';
 ID: [a-zA-Z_] [a-zA-Z_0-9]*;

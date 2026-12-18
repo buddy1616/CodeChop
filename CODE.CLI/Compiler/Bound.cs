@@ -1,34 +1,65 @@
 namespace CODE.Compiler;
 
-// The backend only sees typed operations and resolved function references.
-public enum Kind { Void, Bool, Char, Int, Long, Float, Double, String, Ptr }
-public record Parameter(string Name, Kind Type);
+public enum Kind { Void, Bool, Char, Int, Long, Float, Double, String, Ptr, Object }
+public readonly record struct CodeType(Kind Tag, ClassDef? Class = null)
+{
+    public static implicit operator CodeType(Kind kind) => new(kind);
+    public bool Counted => Tag is Kind.String or Kind.Object;
+    public override string ToString() => Class?.Name ?? Tag.ToString();
+}
+
+// A field index is local to its declaring layout. Future base subobjects can
+// have separate layout paths without flattening or merging ancestor fields.
+public sealed class ClassDef
+{
+    public ClassDef(string name, Location at)
+    {
+        Name = name;
+        Initialize = new(name + ".#init", at, Kind.Void, [], null, this);
+    }
+
+    public string Name { get; }
+    public CodeType Type => new(Kind.Object, this);
+    public List<Field> Fields { get; } = [];
+    public List<Function> Constructors { get; } = [];
+    public Dictionary<string, Function> Methods { get; } = [];
+    public Function Initialize { get; }
+}
+public record Field(ClassDef Owner, int Index, string Name, CodeType Type);
+public record Parameter(string Name, CodeType Type);
 public record Import(string Windows, string Linux, string Convention, string Export);
-public sealed class Function(string name, Location at, Kind result, Parameter[] parameters,
-    Import? import, bool instance)
+public sealed class Function(string name, Location at, CodeType result, Parameter[] parameters,
+    Import? import, ClassDef? owner)
 {
     public string Name { get; } = name;
     public Location At { get; } = at;
-    public Kind Result { get; } = result;
+    public CodeType Result { get; } = result;
     public Parameter[] Parameters { get; } = parameters;
     public Import? Import { get; } = import;
-    public bool Instance { get; } = instance;
+    public ClassDef? Owner { get; } = owner;
     public List<Slot> Slots { get; } = [];
     public List<Step> Body { get; } = [];
     public HashSet<Function> Calls { get; } = [];
 }
-public record Slot(int Id, Kind Type);
-public abstract record Value(Kind Type);
-public record Constant(Kind Kind, string Data) : Value(Kind);
-public record Load(Slot Slot) : Value(Slot.Type);
+public record Slot(int Id, CodeType Type);
+public abstract record Value(CodeType Type);
+public record Constant(CodeType Kind, string Data) : Value(Kind);
+public abstract record Place(CodeType StorageType) : Value(StorageType);
+public record Load(Slot Slot) : Place(Slot.Type);
+public record Member(Value Receiver, Field Field) : Place(Field.Type);
 public record ConvertValue(Kind Kind, Value Source) : Value(Kind);
 public record Operation(Kind Kind, string Op, Value Left, Value Right) : Value(Kind);
-public record Invoke(Function Target, Value[] Arguments) : Value(Target.Result);
-public record ByteAt(Value Buffer, Value Index) : Value(Kind.Int);
+public record Invoke(Function Target, Value[] Arguments, Value? Receiver = null) : Value(Target.Result);
+public record Construct(ClassDef Class, Function Constructor, Value[] Arguments) : Value(Class.Type);
+public record ByteAt(Value Buffer, Value Index) : Place(Kind.Int);
+public record Previous(CodeType Kind) : Value(Kind);
+public record Update(Place Target, Value Source, bool Postfix) : Value(Target.Type);
 public abstract record Step;
-public record Store(Slot Slot, Value Source) : Step;
-public record StoreByte(ByteAt Address, Value Source) : Step;
+public record Declare(Slot Slot, Value Source) : Step;
+public record Store(Place Target, Value Source) : Step;
 public record Evaluate(Value Expression) : Step;
 public record Return(Value? Expression) : Step;
 public record Branch(Value Test, List<Step> Yes, List<Step> No) : Step;
-public record Loop(Value Test, List<Step> Body) : Step;
+public record Loop(Value Test, List<Step> Body, List<Step> Update, bool PostTest) : Step;
+public record Transfer(bool Break) : Step;
+public record Scope(List<Step> Steps) : Step;

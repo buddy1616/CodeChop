@@ -52,6 +52,10 @@ From a repository checkout you can also use `dotnet run --project CODE.CLI -- ru
 
 The CLI compiles the named application files alongside the selected standard library. Any top-level statements select Freeball, even if Program.main exists. Otherwise the compiler looks for Program.main. The output sits beside the first source, named Hello.exe on Windows or Hello on Linux. An explicit `-o` path is relative to the working directory and uses the exact filename. The host determines the binary format regardless of extension. Use a project to cross-compile.
 
+## Native objects
+
+Run `codec run examples/Objects.code --emit-ir` to try constructors, field initialization, shared references and independent instances. The Standard bootstrap constructs a real Program. Classes use reference identity, and generated native code reference-counts objects and dynamic strings. See [the specification](SPEC.md) for ownership, loop semantics and limitations.
+
 ## Terminal I/O and compiler options
 
 Phase 2 changes the Standard entry method to `Program.main()`. Migrate old line output calls to `Terminal.sendLine(text)`.
@@ -82,9 +86,11 @@ dotnet run --file tests/Integration.cs
 
 The CLI apphost is named `codec`. It also accepts `clean` and `rebuild`. Tests return nonzero on failure. The Windows DLL execution test runs on Windows or with CODE_WINE set to the path to wine64 on Linux. Both hosts verify the PE format.
 
+For an additional Linux x64 lifetime check run `bash scripts/test-lifetime.sh`. It runs 200,000 iterations under a 16 MiB address-space limit, then instruments the emitted LLVM IR with AddressSanitizer and checks for leaks. This requires opt, llc, GCC with libasan and prlimit.
+
 ## Development
 
-The solution contains one project, `CODE.CLI`. Under `Compiler`, Analysis.cs indexes declarations, Binder.cs resolves bodies into the typed operations in Bound.cs, LLVM.cs lowers them and Native.cs invokes the toolchain. Terminal.code uses the same parser and binder as user sources. The integration checks run as a .NET 10 file-based app.
+The solution contains one project, `CODE.CLI`. Under `Compiler`, Analysis.cs indexes declarations, Binder.cs resolves bodies into the typed operations in Bound.cs, LLVM.cs lowers them, Lifetime.cs handles native layouts and ownership, and Native.cs invokes the toolchain. Terminal.code uses the same parser and binder as user sources. The integration checks run as a .NET 10 file-based app.
 
 Generated ANTLR C# sources are checked in. After editing Code.g4, run this in `CODE.CLI/Compiler` with Java and the ANTLR 4.13.1 complete jar.
 
