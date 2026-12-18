@@ -2,6 +2,23 @@
 
 These CODE sources ship beside `codec`. The compiler binds the selected target's sources and follows reachable calls, including virtual methods and callbacks. A program using only `Terminal.sendLine` does not link filesystem or command-line imports. Use `--stdlib DIR` to replace the library. See [SPEC.md](../SPEC.md) for exception handling, ownership and foreign call rules.
 
+## Terminal output and conversion
+
+```code
+let count = 42;
+Terminal.send("Count: ");
+Terminal.sendLine(count);
+Terminal.sendLine(true);
+Terminal.sendLine("Value: " + 3.14159);
+string label = count.toString();
+```
+
+[Terminal.code](Terminal.code) defines overloads of `send` and `sendLine` for string, bool, char, int, long, float, double and enumerations. Both flush output. Only `sendLine` appends a newline. The overloads call the same [primitive formatter](../SPEC.md#primitive-formatting) used by string concatenation. Booleans are lowercase. Enums use the first declared name or the unnamed value's decimal digits. Floats and doubles display up to 7 and 15 significant digits respectively. Call `int(ch)` to print the numeric value of a character.
+
+Windows floating-point formatting uses the Universal CRT. Standard nearest-even rounding requires Windows 10 version 2004 or newer. Numeric output assumes the default C numeric locale.
+
+Use `value.toString()` when passing a primitive to a string-only API. The compiler rejects implicit assignments between numbers and strings. For an overloaded callback, supply a concrete signature such as `(int) -> void print = Terminal.sendLine;`.
+
 ## Text
 
 CODE strings contain NUL-terminated UTF-8. Lengths and offsets count **bytes**, starting at zero. For example, `"café".length` is 5 and `"café".substring(3, 2)` is `"é"`. String indexing returns an unsigned byte as int and remains unchecked. Keep raw indices within the buffer.

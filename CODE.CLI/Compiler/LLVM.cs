@@ -104,6 +104,7 @@ sealed partial class LLVM(NativeTarget target)
         Unhandled();
         Line("ret i32 0");
         code.AppendLine("}");
+        EmitFormatters();
         EmitLifetimeHelpers();
         EmitDiagnostics();
         return module.Append(code).ToString();
@@ -414,6 +415,7 @@ sealed partial class LLVM(NativeTarget target)
                 var result = Call(i.Target, receiver, i.Arguments.Select(EvaluateHeld).ToArray(), i.Virtual, dynamicSlot);
                 if (i.Receiver != null) Release(i.Receiver.Type, receiver!);
                 return result;
+            case FormatValue format: return FormatPrimitive(format.Source);
             case ConvertValue cast:
                 var from = cast.Source.Type.Tag;
                 if (cast.Type == Kind.String) return Concat(EmitValue(cast.Source), Literal(""));

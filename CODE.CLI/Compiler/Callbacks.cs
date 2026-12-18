@@ -109,13 +109,17 @@ public sealed partial class Compilation
             return MakeClosure(method, child.captures);
         }
 
-        Value? Reference(ParserRuleContext node, string name, Value? receiver = null)
+        Value? Reference(ParserRuleContext node, string name, Value? receiver = null, Function? expected = null)
         {
+            bool Matches(Function candidate) => expected == null ||
+                (candidate.Result == expected.Result && candidate.Parameters.Select(p => p.Type)
+                    .SequenceEqual(expected.Parameters.Select(p => p.Type)));
             Function target;
             if (receiver?.Type.Class is { } owner)
             {
                 var choices = owner.Root.Methods(name).Where(m => index.Accessible(index.AccessKey(m.Method), scopeName)).ToArray();
                 if (choices.Length == 0) return null;
+                if (choices.Length > 1) choices = choices.Where(m => Matches(m.Method)).ToArray();
                 if (choices.Length != 1) throw Fail(node, "Ambiguous method reference " + name);
                 target = choices[0].Method;
                 if (choices[0].Path.Parent != null) receiver = new Adjust(receiver, choices[0].Path);
@@ -127,6 +131,7 @@ public sealed partial class Compilation
                 var keys = index.LookupNames(scopeName, name, At(node), k => index.groups.ContainsKey(k) && !index.classes.ContainsKey(Parent(k)));
                 var choices = keys.SelectMany(k => index.groups[k]).Where(f => index.Accessible(index.AccessKey(f), scopeName)).ToArray();
                 if (choices.Length == 0) return null;
+                if (choices.Length > 1) choices = choices.Where(Matches).ToArray();
                 if (choices.Length != 1) throw Fail(node, "Ambiguous function reference " + name);
                 target = choices[0];
             }

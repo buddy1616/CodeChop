@@ -6,7 +6,7 @@ decl: access ('namespace' path '{' decl* '}'
     | function | macro);
 enumItem: ID ('=' '-'? NUMBER)?;
 parameters: '<' parameter (',' parameter)* '>';
-parameter: ID (':' spec)?;
+parameter: ID (':' (spec | 'enum'))?;
 typeArgs: '<' spec (',' spec)* '>';
 access: ('public'|'private'|'protected'|'global')*;
 macro: access ('def' ID parameters? 'as' (spec | literalValue) ';' | DATA_BLOCK);

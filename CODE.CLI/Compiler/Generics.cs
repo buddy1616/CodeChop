@@ -132,7 +132,11 @@ public sealed partial class Compilation
         for (int i = 0; i < args.Length; i++)
             if (!environment.TryAdd(list[i].ID().GetText(), args[i])) throw Problem(at, "Duplicate type parameter");
         for (int i = 0; i < args.Length; i++)
+        {
             if (list[i].spec() is { } spec) requirements.Add((args[i], ResolveType(spec, scope, at), at));
+            else if (list[i].ChildCount > 1 && args[i].Enum == null)
+                throw Problem(at, "Expected enumeration type for " + list[i].ID().GetText());
+        }
     }
 
     CodeType Instantiate(string key, CodeType[] args, Location at)
@@ -243,6 +247,11 @@ public sealed partial class Compilation
                 if (keys.Length == 0) return null;
                 if (keys.Length > 1) throw Fail(node, "Ambiguous generic function " + name);
                 key = keys[0];
+                // Exact ordinary overloads win over inferred namespace templates.
+                if (explicitTypes == null && index.groups[key].Any(f =>
+                    index.Accessible(index.AccessKey(f), scopeName) &&
+                    f.Parameters.Select(p => p.Type).SequenceEqual(values.Select(v => v.Type))))
+                    return null;
             }
             index.Check(key, scopeName, At(node));
             var types = explicitTypes?.spec().Select(s => index.ResolveType(s, scopeName, At(s))).ToArray();

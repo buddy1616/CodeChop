@@ -12,7 +12,7 @@ async Task Native(string file, string expected)
 {
     var exe = await Project.Build(file);
     var result = await Processes.Run(root, exe);
-    Check(result.Exit == 0 && result.Output.TrimEnd() == expected, file + " native output: " + expected);
+    Check(result.Exit == 0 && result.Output.TrimEnd().ReplaceLineEndings("\n") == expected, file + " native output: " + expected);
 }
 try
 {
@@ -329,7 +329,7 @@ try
         {
             var result = OperatingSystem.IsWindows() ? await Processes.Run(objectDir,objectPe) :
                 await Processes.Run(objectDir,Environment.GetEnvironmentVariable("CODE_WINE")!,objectPe);
-            Check(result.Exit == 0 && result.Output.Trim() == expected, "execute Windows object model " + expected);
+            Check(result.Exit == 0 && result.Output.Trim().ReplaceLineEndings("\n") == expected, "execute Windows object model " + expected);
         }
     }
     await WindowsObjects("objects");
@@ -614,6 +614,12 @@ try
     await Native(objProject,"phase7");
     await WindowsObjects("phase7");
 
+    File.WriteAllText(app, File.ReadAllText(Fixture("Formatting.code")));
+    Project.Save(objProject, new Project("Object"));
+    const string formatted = "true 42 -9223372036854775808 1.25 3.14159 Ready|false\nX\n42\n5000000000\n0.5\n3.14159\nDone\nCount: 42, Ready, false";
+    await Native(objProject, formatted);
+    await WindowsObjects(formatted);
+
     File.WriteAllText(hello, """
         let args = Environment.getArguments();
         if (args.length == 2 && args[0] == "two words" && args[1] == "--flag" &&
@@ -631,6 +637,11 @@ try
           escaped.Output.Contains("Unhandled IOException: unhandled test") && escaped.Output.Contains("Hello.code:1:"),
           "unhandled exception identifies the original throw after cleanup");
     foreach (var (invalid, diagnostic) in new[] {
+        ("string text = 42;", "Expected String"),
+        ("int number = \"42\";", "Expected Int"),
+        ("void requireText(string value) {} requireText(42);", "Expected String"),
+        ("Terminal.sendLine([1,2]);", "Expected enumeration"),
+        ("throw new Exception(\"stop\"); Terminal.sendLine(1);", "Unreachable statement"),
         ("throw;", "Rethrow"),
         ("try {} catch (int n) {}", "Catch type"),
         ("try {} catch (Exception e) {} catch (IOException e) {}", "Unreachable catch"),
