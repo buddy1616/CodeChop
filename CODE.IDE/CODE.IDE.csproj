@@ -12,4 +12,5 @@
     <PackageReference Include="Avalonia.AvaloniaEdit" Version="11.3.0" />
     <PackageReference Include="Avalonia.Headless" Version="11.3.24" />
   </ItemGroup>
+  <Import Project="../build/BundleLLVM.targets" />
 </Project>

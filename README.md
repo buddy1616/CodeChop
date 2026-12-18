@@ -4,7 +4,7 @@ CODE (C-based Omni-Directional Envisionizer) is an experimental native language 
 
 ## Start
 
-Install the .NET 10 SDK and LLVM 19 or newer with either `llc` or `clang`. Windows output requires `lld-link`. Linux output requires `cc` and the C development runtime. The compiler searches `CODE_LLVM_BIN`, then absolute directories on PATH, then `%ProgramFiles%\LLVM\bin` on Windows. It prefers `llc` within a directory and can compile LLVM IR with Clang when `llc` is absent.
+Install the .NET 10 SDK and LLVM 19 or newer with either `llc` or `clang`. Windows output requires `lld-link`. Linux output requires `cc` and the C development runtime. The compiler searches `CODE_LLVM_BIN`, then the bundled `llvm/bin` beside the application, then absolute directories on PATH, then `%ProgramFiles%\LLVM\bin` on Windows. It prefers `llc` within a directory and can compile LLVM IR with Clang when `llc` is absent.
 
 On Windows, install LLVM from Command Prompt if needed.
 
@@ -30,6 +30,23 @@ Double-click explorer entries to edit files, including solution and project mani
 Open a trusted .sln, .slnx or .csproj. Select an executable startup project in the toolbar when running a solution. The explorer lists files on disk and simple linked Compile items. Project files and solutions are editable as text. Build, Rebuild and Clean use the installed dotnet SDK's MSBuild. Run uses the selected project with `dotnet run --no-build`. Click a located error in Problems to navigate to it. The compiler is Roslyn for C# and the independent LLVM pipeline for CODE.
 
 Only build trusted projects. MSBuild can execute arbitrary tasks and restore NuGet dependencies. Install any SDKs, platform workloads or package access your solution needs. The IDE does not emulate Visual Studio's project system, evaluate conditional items in the tree, or supply legacy .NET Framework tooling. The console captures output without interactive input. Stop cancels managed builds and running applications.
+
+## Bundle LLVM with the CLI or IDE
+
+Use an extracted or installed toolchain for the machine that will run the compiler. On Windows x64 the default LLVM root is `%ProgramFiles%\LLVM`. From the repository root in Command Prompt:
+
+```bat
+dotnet build CodeChop.sln -p:BundleLLVM=true
+dotnet publish CODE.CLI -c Release -r win-x64 --self-contained true -p:BundleLLVM=true -o .\artifacts\codec
+```
+
+For another location add `"-p:LLVMRoot=D:\Tools\LLVM"` to either command. Point to the folder **containing** bin. For Visual Studio builds set the environment variable `BundleLLVM=true` and optionally `LLVMRoot` before launching Visual Studio. Publish CODE.IDE the same way to bundle its native tools. C# project builds still require an SDK.
+
+Deploy the entire fresh publish folder. Self-contained publishing includes the .NET runtime for the compiler. The build copies llc (or clang), lld-link and Windows bin DLLs alongside it under llvm/bin. Use a new output directory when changing toolchains. The tools run as separate processes. No LLVM sources are built or downloaded. The targets also copy root LICENSE* and NOTICE* files and files under third-party-licenses when present. Check redistribution terms and supply any missing notices for your distribution and runtime dependencies before sharing. Linux builds still need the system libraries for the LLVM executables and a C linker driver. Test Linux packaging with `bash scripts/test-bundled-llvm.sh /path/to/llvm`.
+
+## What runs a .code file?
+
+The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and Native.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. Roslyn is used for C# projects only. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void Main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
 
 ## Compile without a project
 

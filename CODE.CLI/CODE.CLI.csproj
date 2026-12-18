@@ -9,4 +9,5 @@
   <ItemGroup>
     <ProjectReference Include="../CODE.Compiler/CODE.Compiler.csproj" />
   </ItemGroup>
+  <Import Project="../build/BundleLLVM.targets" />
 </Project>

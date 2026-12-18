@@ -77,6 +77,7 @@ static class Native
         var paths = new List<string>();
         if (Environment.GetEnvironmentVariable("CODE_LLVM_BIN") is { Length: > 0 } bin)
             paths.Add(bin);
+        paths.Add(Path.Combine(AppContext.BaseDirectory, "llvm", "bin"));
         paths.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator));
         if (OperatingSystem.IsWindows())
         {

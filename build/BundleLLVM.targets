@@ -1,0 +1,28 @@
+<Project>
+  <PropertyGroup Condition="'$(BundleLLVM)' == 'true'">
+    <LLVMRoot Condition="'$(LLVMRoot)' == '' and '$(OS)' == 'Windows_NT'">$(ProgramFiles)/LLVM</LLVMRoot>
+    <_LLVMExe Condition="'$(RuntimeIdentifier)' != '' and $(RuntimeIdentifier.StartsWith('win-'))">.exe</_LLVMExe>
+    <_LLVMExe Condition="'$(RuntimeIdentifier)' == '' and '$(OS)' == 'Windows_NT'">.exe</_LLVMExe>
+    <_LLVMCompiler>$(LLVMRoot)/bin/llc$(_LLVMExe)</_LLVMCompiler>
+    <_LLVMCompiler Condition="!Exists('$(_LLVMCompiler)')">$(LLVMRoot)/bin/clang$(_LLVMExe)</_LLVMCompiler>
+    <_LLVMLinker>$(LLVMRoot)/bin/lld-link$(_LLVMExe)</_LLVMLinker>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(BundleLLVM)' == 'true' and '$(LLVMRoot)' != ''">
+    <_LLVMFile Include="$(_LLVMCompiler);$(_LLVMLinker)" />
+    <_LLVMFile Include="$(LLVMRoot)/bin/*.dll" Condition="'$(_LLVMExe)' == '.exe'" />
+    <Content Include="@(_LLVMFile)" Link="llvm/bin/%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="true" />
+    <Content Include="$(LLVMRoot)/LICENSE*;$(LLVMRoot)/NOTICE*;$(LLVMRoot)/third-party-licenses/**"
+             Link="llvm/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+  <Target Name="ValidateLLVM" BeforeTargets="PrepareForBuild;ComputeFilesToPublish"
+          Condition="'$(BundleLLVM)' == 'true'">
+    <Error Condition="'$(LLVMRoot)' == '' or !Exists('$(_LLVMCompiler)') or !Exists('$(_LLVMLinker)')"
+           Text="Set LLVMRoot to an LLVM installation with llc or clang and lld-link in its bin directory. Checked '$(LLVMRoot)'." />
+  </Target>
+</Project>
