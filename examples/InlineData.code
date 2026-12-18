@@ -1,0 +1,19 @@
+struct Label {
+    string name;
+    int priority;
+}
+
+<<DATA as heading
+Today's notes
+  Keep "quotes" and C:\paths\as\written.
+<<EOF
+
+let labels = [
+    new Label { name = "First", priority = 1 },
+    new Label { name = "Second" }
+];
+
+Terminal.send(heading);
+foreach (label in labels) {
+    Terminal.sendLine(label.name);
+}

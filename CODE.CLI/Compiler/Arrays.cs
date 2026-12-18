@@ -6,17 +6,6 @@ sealed partial class LLVM
 {
     readonly Dictionary<Kind, CodeType> arrayDrops = [];
 
-    void CheckRange(string valid)
-    {
-        Runtime("abort", "void", "");
-        string fail = Label(), ok = Label();
-        Test(valid, ok, fail);
-        Mark(fail);
-        Line("call void @abort()");
-        Line("unreachable");
-        Mark(ok);
-    }
-
     string Data(string array) => Temp($"getelementptr i8, ptr {array}, i64 16");
 
     (string, Action) LocateElement(Element place)
@@ -25,7 +14,7 @@ sealed partial class LLVM
         var index = EmitValue(place.Index);
         Guard(array);
         var length = Temp($"load i32, ptr {array}");
-        CheckRange(Temp($"icmp ult i32 {index}, {length}"));
+        Check(Temp($"icmp ult i32 {index}, {length}"), "IndexOutOfBounds", "Index is outside the array.", ("Index", Signed(index)), ("Array length", Signed(length)));
         var cell = Temp($"getelementptr {TypeOf(place.Type)}, ptr {Data(array)}, i32 {index}");
         return (cell, () => Release(place.Source.Type, array));
     }
@@ -53,7 +42,7 @@ sealed partial class LLVM
         var element = expression.Definition.Element;
         var type = TypeOf(element);
         var length = EmitValue(expression.Length);
-        CheckRange(Temp($"icmp sge i32 {length}, 0"));
+        Check(Temp($"icmp sge i32 {length}, 0"), "InvalidArrayLength", "Array length cannot be negative.", ("Array length", Signed(length)));
         var size = Temp($"getelementptr {type}, ptr null, i32 {length}");
         var bytes = Temp($"ptrtoint ptr {size} to i64");
         var array = AllocateBytes(Temp($"add i64 {bytes}, 16"));

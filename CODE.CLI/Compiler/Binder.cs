@@ -154,6 +154,7 @@ public sealed partial class Compilation
         {
             if (locals.TryGetValue(name, out var slot)) return ReadSlot(slot);
             index.ExpandName(scopeName, name, At(node), out var alias);
+            if (alias?.Raw is { } raw) return new Constant(Kind.String, raw);
             if (alias?.Literal != null) return Literal(alias.Literal);
             return fn.Owner == null ? null : Lookup(node, Self, name, false);
         }
@@ -264,8 +265,12 @@ public sealed partial class Compilation
             {
                 scopeName = Join(scopeName, "#block" + index.policies.Count);
                 index.policies[scopeName] = new(Access.Private, Access.Private);
-                foreach (var macro in macros) index.AddAlias(scopeName, macro, macro.access());
-                foreach (var macro in macros) index.ResolveAlias(Join(scopeName, macro.ID().GetText()), scopeName, At(macro));
+                foreach (var macro in macros)
+                {
+                    if (macro.DATA_BLOCK() != null && locals.ContainsKey(index.MacroName(macro))) throw Fail(macro, "Duplicate data declaration");
+                    index.AddAlias(scopeName, macro, macro.access());
+                }
+                foreach (var macro in macros) index.ResolveAlias(Join(scopeName, index.MacroName(macro)), scopeName, At(macro));
             }
             var names = new List<string>();
             bool returned = false;
@@ -274,6 +279,12 @@ public sealed partial class Compilation
                 if (returned) throw Fail(s, "Unreachable statement");
                 switch (s)
                 {
+                    case FailureContext failure:
+                        string Text(int i) => JsonSerializer.Deserialize<string>(failure.STRING(i).GetText())!;
+                        var details = failure.expr().Select((e, i) => (Text(i + 2), Expected(e, Kind.Long))).ToArray();
+                        body.Add(new Failure(At(failure), Text(0), Text(1), details));
+                        returned = true;
+                        break;
                     case EachContext each: body.Add(ForEach(each)); break;
                     case SelectionContext selection: body.Add(Switch(selection, out returned)); break;
                     case BasicContext basic: Simple(basic.simple(), body, names); break;
@@ -457,7 +468,9 @@ public sealed partial class Compilation
             return new Constant(text.EndsWith('L') || number > int.MaxValue ? Kind.Long : Kind.Int, number.ToString());
         }
 
-        Value Expr(ExprContext c)
+        Value Expr(ExprContext c) => BindExpression(c) with { Site = At(c) };
+
+        Value BindExpression(ExprContext c)
         {
             switch (c)
             {
@@ -482,6 +495,7 @@ public sealed partial class Compilation
                             return new Constant(enumeration.Type, ordinal.ToString());
                         }
                         index.ExpandName(scopeName, m.GetText(), At(m), out var constant);
+                        if (constant?.Raw is { } raw) return new Constant(Kind.String, raw);
                         if (constant?.Literal is { } literal) return Literal(literal);
                     }
                     if (m.expr().GetText() == "base" && fn.Owner != null)
@@ -498,9 +512,19 @@ public sealed partial class Compilation
                 case ParenContext p: return Expr(p.expr());
                 case InvokeContext i: return Call(i, i.path().GetText(), i.arguments());
                 case ConstructContext ctor:
-                    var values = ctor.arguments().expr().Select(Expr).ToArray();
+                    var values = ctor.arguments()?.expr().Select(Expr).ToArray() ?? [];
                     var cls = index.NamedType(ctor.path(), ctor.typeArgs(), scopeName, At(ctor), values).Class ?? throw Fail(ctor, "Expected class");
-                    return ConstructObject(At(ctor), cls, values);
+                    if (ctor.initializer() != null && !cls.IsStruct) throw Fail(ctor, "Named initialization requires a struct");
+                    var instance = ConstructObject(At(ctor), cls, values);
+                    var assigned = new HashSet<string>();
+                    foreach (var init in ctor.initializer()?.assignment() ?? [])
+                    {
+                        var name = init.ID().GetText();
+                        if (!assigned.Add(name)) throw Fail(init, "Duplicate field initializer " + name);
+                        if (FieldOf(init, instance, name) is not Member member) throw Fail(init, "Expected field " + name);
+                        instance.Fields.Add(new(member.Field, (member.Receiver as Adjust)?.Path, Expected(init.expr(), member.Type)));
+                    }
+                    return instance;
                 case PostfixContext p: return Increment(p, p.expr(), p.op.Text, true);
                 case UnaryContext u when u.op.Text is "++" or "--": return Increment(u, u.expr(), u.op.Text, false);
                 case UnaryContext u:

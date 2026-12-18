@@ -32,6 +32,7 @@ public sealed partial class Compilation
     readonly Dictionary<Function, StatementContext[]> definitions = [];
     readonly Dictionary<string, Kind> types = Enum.GetValues<Kind>().Where(k => k < Kind.Object).ToDictionary(k => k.ToString().ToLowerInvariant());
     readonly HashSet<Function> library = [];
+    internal bool IsLibrary(Function f) => library.Contains(f);
     string file = "";
     Location At(ParserRuleContext node) => new(file, node.Start.Line, node.Start.Column + 1);
     void Error(ParserRuleContext node, string message) => Errors.Add(new(At(node), message));
@@ -59,11 +60,13 @@ public sealed partial class Compilation
             var lexer = new CodeLexer(new AntlrInputStream(source.Text));
             lexer.RemoveErrorListeners();
             lexer.AddErrorListener(listener);
-            var parser = new CodeParser(new CommonTokenStream(lexer));
+            var tokens = new CommonTokenStream(lexer);
+            var parser = new CodeParser(tokens);
             parser.RemoveErrorListeners();
             parser.AddErrorListener(listener);
             int before = Errors.Count;
             var unit = parser.unit();
+            foreach (var token in tokens.GetTokens().Where(t => t.Type == CodeLexer.DATA_BLOCK)) ReadData(token);
             if (Errors.Count != before) return;
             foreach (var d in unit.decl()) Declare(d, "", lib);
             if (unit.statement().Length == 0) return;
@@ -222,7 +225,8 @@ public sealed partial class Compilation
                 templates.TryAdd(scope, new(d, lib, file));
                 return;
             }
-            owner = new ClassDef(scope, At(d));
+            owner = new ClassDef(scope, At(d)) { IsStruct = data };
+            if (lib) library.Add(owner.Initialize);
             if (!classes.TryAdd(scope, owner)) Error(d, "Duplicate symbol " + scope);
             foreach (var field in d.field())
             {
@@ -337,6 +341,7 @@ public sealed partial class Compilation
                     policies[fn.Name] = policies[accessKey];
                     foreach (var p in args) ValidateSignature(fn.Name, p.Type, at);
                 }
+                if (lib) library.Add(fn);
                 owner.Constructors.Add(fn);
                 chains.Add(fn, chain);
                 definitions.Add(fn, body);

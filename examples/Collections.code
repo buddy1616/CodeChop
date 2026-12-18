@@ -4,7 +4,7 @@ names.add("Lavonne");
 names.insert(1, "Nova");
 
 let greeting = new Dictionary<string, string>();
-foreach (let name in names) {
+foreach (name in names) {
     greeting[name] = "Hello, " + name;
 }
 foreach (string key in greeting) {

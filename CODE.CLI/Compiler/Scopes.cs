@@ -119,13 +119,16 @@ public sealed partial class Compilation
         public string? Target;
         public CodeType? Type;
         public LiteralValueContext? Literal;
+        public string? Raw;
     }
     void AddAlias(string scope, MacroContext node, AccessContext access)
     {
-        var key = Join(scope, node.ID().GetText());
+        var key = Join(scope, MacroName(node));
         if (scope.Contains("#block") && access.ChildCount > 0) Error(node, "Local aliases are block scoped");
         Register(key, access, classes.ContainsKey(scope));
-        if (!aliases.TryAdd(key, new(scope, node, At(node)))) Error(node, "Duplicate alias " + key);
+        var alias = new Alias(scope, node, At(node));
+        if (node.DATA_BLOCK() is { } block) alias.Raw = dataBlocks[block.Symbol].Text;
+        if (!aliases.TryAdd(key, alias)) Error(node, "Duplicate declaration " + key);
     }
     Alias ResolveAlias(string key, string caller, Location at)
     {
@@ -134,7 +137,7 @@ public sealed partial class Compilation
         if (!resolving.Add(key)) throw new BindingError(new(at, "Circular alias " + key));
         try
         {
-            if (a.Target == null && a.Type == null && a.Literal == null)
+            if (a.Target == null && a.Type == null && a.Literal == null && a.Raw == null)
             {
                 if (a.Node.literalValue() is { } literal) a.Literal = literal;
                 else
@@ -150,6 +153,7 @@ public sealed partial class Compilation
                         {
                             a.Type = nested.Type;
                             a.Literal = nested.Literal;
+                            a.Raw = nested.Raw;
                             a.Target = nested.Target;
                         }
                         else

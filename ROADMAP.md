@@ -1,8 +1,8 @@
 # CODE roadmap
 
-Phase 6 implements native arrays, specialized generic types and functions, Boolean constraints, custom indexing, foreach, enums, switch and source-defined collections. See [SPEC.md](SPEC.md) for current semantics. The following work is pending.
+Phase 6.1 adds native runtime diagnostics, inferred foreach variables without let, named struct initializers and inline data blocks. Phase 7 will address recoverable exceptions and cleanup during unwinding. See [SPEC.md](SPEC.md) for current semantics. The following work is pending.
 
-1. Validate execution on a Windows runner, including console code pages, text mode and packaging. Extend foreign calls to additional ABIs and data layouts. Specify checked division, numeric conversion and pointer safety.
+1. Validate execution on a Windows runner, including console code pages, text mode and packaging. Extend foreign calls to additional ABIs and data layouts. Specify checked numeric conversions and improve pointer safety.
 2. Evaluate weak references, cycle handling and iterative destruction of deep object graphs. Improve input error reporting and Unicode character semantics. Extend standard library coverage to Math, IO, Memory, System and Time.
 3. Add project references, versioned dependencies and library export boundaries. Never silently download CODE dependencies.
 4. Evaluate faster runtime membership lookup and compact dispatch tables for large projects. Improve constraint solving for deeply nested expressions and track more flow facts across loops.

@@ -9,7 +9,7 @@ parameters: '<' parameter (',' parameter)* '>';
 parameter: ID (':' spec)?;
 typeArgs: '<' spec (',' spec)* '>';
 access: ('public'|'private'|'protected'|'global')*;
-macro: access 'def' ID parameters? 'as' (spec | literalValue) ';';
+macro: access ('def' ID parameters? 'as' (spec | literalValue) ';' | DATA_BLOCK);
 literalValue: STRING | CHARACTER | NUMBER | 'true' | 'false' | 'null';
 spec: term ('|' term)*;
 term: atom ('&' atom)*;
@@ -25,7 +25,8 @@ param: spec ID;
 path: (ID | 'struct') ('.' ID)*;
 block: '{' statement* '}';
 arm: ('case' expr (',' expr)* | 'default') ':' statement*;
-statement: 'foreach' '(' spec ID 'in' expr ')' block # each
+statement: 'foreach' '(' spec? ID 'in' expr ')' block # each
+         | 'runtimeError' '(' STRING ',' STRING (',' STRING ',' expr)? (',' STRING ',' expr)? ')' ';' # failure
          | 'switch' '(' expr ')' '{' arm+ '}' # selection
          | macro # aliasStatement
          | simple ';'                                  # basic
@@ -40,10 +41,12 @@ simple: spec ID '=' expr                               # local
       | expr op=('='|'+='|'-='|'*='|'/='|'%=') expr    # assign
       | expr                                            # evaluate
       ;
+initializer: '{' (assignment (',' assignment)* ','?)? '}';
+assignment: ID '=' expr;
 expr: '(' expr ')'                                     # paren
     | '[' (expr (',' expr)* ','?)? ']' # arrayLiteral
     | 'new' atom '[' expr ']' dimensions* # arrayNew
-    | 'new' path typeArgs? arguments                             # construct
+    | 'new' path typeArgs? (arguments | initializer)                             # construct
     | path typeArgs? arguments                                   # invoke
     | ID                                               # variable
     | literalValue # literal
@@ -60,10 +63,14 @@ expr: '(' expr ')'                                     # paren
     | expr op='||' expr                                # binary
     ;
 arguments: '(' (expr (',' expr)*)? ')';
+// Scan entire lines, stopping at the first standalone closing marker.
+// Consuming malformed blocks through EOF lets the binder diagnose the opener.
+DATA_BLOCK: {Column == 0}? [ \t]* '<<DATA' ~[\n]*
+    ('\n' (~[\n]* '\n')*? ([ \t]* '<<EOF' [ \t]* '\r'? ('\n' | EOF) | ~[\n]* EOF) | EOF);
 ID: [a-zA-Z_] [a-zA-Z_0-9]*;
 NUMBER: [0-9]+ ('.' [0-9]+)? [fFL]?;
 fragment ESC: '\\' ["\\nrt];
 STRING: '"' (~["\\\r\n\u0000] | ESC)* '"';
 CHARACTER: '\'' (~['\\\r\n\u0000] | ESC | '\\\'') '\'';
 COMMENT: ('//' ~[\r\n]* | '/*' .*? '*/') -> skip;
-WS: [ \r\n\t]+ -> skip;
+WS: ([ \r\t]+ | '\n') -> skip;

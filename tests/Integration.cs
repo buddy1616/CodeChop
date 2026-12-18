@@ -577,20 +577,121 @@ try
     await Native(objProject,"collections");
     await WindowsObjects("collections");
 
-    foreach (string badAccess in new[]{
-        "let a = new int[-1];",
-        "let a = new int[0]; let n = a[0];",
-        "let a = [1, 2]; a[-1] = 0;",
-        "let a = new List<int>(); a.add(1); let n = a[1];"
+    File.WriteAllText(app, """
+        struct Point {
+            int x;
+            int y = 7;
+            string text;
+            Point() { text = "constructed" + "!"; }
+        }
+        struct Line { Point start; Point end; }
+        class Program {
+            int order;
+            int next() { order++; return order; }
+            void main() {
+                let lines = [new Line {
+                    end = new Point { y = next(), x = next() },
+                    start = new Point { x = next() + 1, text = "updated" }
+                }];
+                let alias = lines[0].end;
+                if (alias.y != 1 || alias.x != 2 || order != 3) { return; }
+                alias.x++;
+                if (lines[0].end.x != 3 || alias.text != "constructed!") { return; }
+                if (lines[0].start.y != 7 || lines[0].start.x != 4) { return; }
+                let names = new List<string>();
+                foreach (line in lines) { names.add(line.start.text); }
+                foreach (string name in names) { if (name != "updated") { return; } }
+                foreach (name in names) { Terminal.sendLine(name); }
+            }
+        }
+        """);
+    Project.Save(objProject,new Project("Object"));
+    await Native(objProject,"updated");
+    await WindowsObjects("updated");
+
+    // Check exact bytes in CODE before any console text-mode conversion.
+    string raw = "   \"quotes\" \\n // /* untouched */\r\n\r\n\tlet x = 3; <<EOF  \n";
+    File.WriteAllText(hello,
+        "// <<DATA as ignored\n/*\n<<DATA as ignored\n*/\n"+
+        "<<DATA as payload\r\n"+raw+"  <<EOF  \r\n"+
+        "<<DATA as empty\n<<EOF\n"+
+        "void verify() {\n  <<DATA as local\nraw\n  <<EOF\n"+
+        "if (payload == "+System.Text.Json.JsonSerializer.Serialize(raw,new System.Text.Json.JsonSerializerOptions {
+            Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        })+" && local == \"raw\\n\" && empty == \"\") { Terminal.sendLine(\"<<DATA as text\"); }\n}\nverify();");
+    var embedded = await Project.BuildSources([hello]);
+    File.Delete(hello);
+    var dataResult = await Processes.Run(loose,embedded);
+    Check(dataResult.Exit==0 && dataResult.Output.TrimEnd()=="<<DATA as text","raw blocks preserve whitespace, CRLF, comments, quotes and backslashes without a source file");
+
+    async Task Failure(string exe,string type,string location,string[] details,string? launcher=null,params string[] options)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(launcher??exe) {
+            WorkingDirectory=loose,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true
+        };
+        foreach(var option in options) start.ArgumentList.Add(option);
+        if(launcher!=null) start.ArgumentList.Add(exe);
+        using var process=System.Diagnostics.Process.Start(start)!;
+        var stdout=process.StandardOutput.ReadToEndAsync();
+        var stderr=process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        string error=await stderr;
+        Check(process.ExitCode==1 && await stdout=="X" && error.Contains("Runtime error: "+type)
+            && error.Contains(location) && details.All(error.Contains),"native diagnostic "+type+" at "+location+" "+string.Join(", ",details));
+    }
+    const string prefix = "extern \"msvcrt.dll\" \"libc.so.6\" cdecl \"putchar\" int emit(int c);\nemit(88);\n";
+    foreach (var (failure,kind,details) in new (string,string,string[])[] {
+        ("let a = new int[-1];","InvalidArrayLength",["Array length: -1"]),
+        ("let a = [1,2,3]; let n = a[100];","IndexOutOfBounds",["Index: 100","Array length: 3"]),
+        ("let a = [1,2]; a[-1] = 0;","IndexOutOfBounds",["Index: -1","Array length: 2"]),
+        ("class A { int n; } A a = null; let n = a.n;","NullReference",["null reference"]),
+        ("int[] a = null; let n = a.length;","NullReference",["null reference"]),
+        ("long n = -5000000000L / 0;","DivisionByZero",["Dividend: -5000000000","Divisor: 0"]),
+        ("int n = 9 % 0;","DivisionByZero",["Dividend: 9"]),
+        ("int n = (-2147483647 - 1) / -1;","IntegerOverflow",["signed quotient"]),
+        ("runtimeError(\"InvalidInput\",\"Expected a number.\",\"Position\",42);","InvalidInput",["Expected a number.","Position: 42"]),
+        ("let a = new List<int>(); a.add(1); let n = a[1];","IndexOutOfBounds",["Index: 1","Count: 1","Collections.code:"]),
+        ("let a = new List<int>(); a[-1] = 1;","IndexOutOfBounds",["Index: -1","Count: 0"]),
+        ("new Stack<int>().pop();","EmptyStack",["empty stack"]),
+        ("new Queue<string>().peek();","EmptyQueue",["empty queue"]),
+        ("let d = new Dictionary<int,string>(); let n = d[42];","KeyNotFound",["dictionary"]),
+        ("let d = new Dictionary<string,int>(); d.add(\"x\",1); d.add(\"x\",2);","DuplicateKey",["already contains"])
     })
     {
-        File.WriteAllText(hello,badAccess);
-        var invalid = await Project.BuildSources([hello]);
-        var result = await Processes.Run(loose,invalid);
-        Check(result.Exit!=0,"runtime bounds check "+badAccess);
+        File.WriteAllText(hello,prefix+failure);
+        var exe = await Project.BuildSources([hello],options:new BuildOptions(NoStdlib:!failure.Contains("List<")&&!failure.Contains("Stack<")&&!failure.Contains("Queue<")&&!failure.Contains("Dictionary<")));
+        await Failure(exe,kind,"Hello.code:3:",details);
+    }
+    if(OperatingSystem.IsLinux() && File.Exists("/usr/bin/prlimit"))
+    {
+        File.WriteAllText(hello,prefix+"let a = new long[10000000];");
+        var exe=await Project.BuildSources([hello],options:new BuildOptions(NoStdlib:true));
+        await Failure(exe,"AllocationFailure","Hello.code:3:9",["Bytes: 80000024"],"/usr/bin/prlimit","--as=16777216","--");
+    }
+    if(OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("CODE_WINE")!=null)
+    {
+        File.WriteAllText(app,prefix+"let a = [1];\na[-2] = 4;");
+        Project.Save(objProject,new Project("Object","Freeball","win-x64",Optimize:true));
+        var exe=await Project.Build(objProject,options:new BuildOptions(NoStdlib:true));
+        await Failure(exe,"IndexOutOfBounds","App.code:4:1",["Index: -2","Array length: 1"],
+            OperatingSystem.IsWindows()?null:Environment.GetEnvironmentVariable("CODE_WINE"));
     }
 
     foreach (var (source, diagnostic) in new[] {
+        ("foreach (let n in [1]) {}", "Omit let"),
+        ("int n = 1; foreach (n in [1]) {}", "Duplicate iteration variable"),
+        ("void f(int x) { foreach (int x in [1]) {} } f(1);", "Duplicate iteration variable"),
+        ("class C { int x; void f() { foreach (x in [1]) {} } } new C().f();", "Duplicate iteration variable"),
+        ("foreach (n in [1]) {} n = 3;", "Unknown variable"),
+        ("class A {} let a = new A {};", "requires a struct"),
+        ("struct P { int x; } let p = new P { y=1 };", "Unknown field"),
+        ("struct P { int x; } let p = new P { x=1, x=2 };", "Duplicate field initializer"),
+        ("struct P { int x; } let p = new P { x=true };", "Expected Int"),
+        ("struct P { private int x; } let p = new P { x=1 };", "Inaccessible"),
+        ("<<DATA as block\nmissing end", "Unterminated data block"),
+        ("<<DATA as 123bad\n<<EOF\n", "Invalid data identifier"),
+        ("<<DATA as same\n<<EOF\n<<DATA as same\n<<EOF\n", "Duplicate"),
+        ("<<DATA as text\n<<EOF\ntext = \"other\";", "writable"),
         ("class Box<T> { T x; } Box<string> b = new Box<int>();","Expected"),
         ("class Box<T> {} let b = new Box<int,string>();","Invalid generic"),
         ("class Box<T> {} let b = new Box();","Cannot infer"),
