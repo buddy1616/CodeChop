@@ -1,0 +1,138 @@
+namespace NativeString {
+    // Decode enough to reject truncated, overlong, surrogate and out-of-range
+    // sequences. CODE strings also reserve zero for the byte terminator.
+    bool validText(byte[] bytes) {
+        int remaining = 0;
+        int low = 128;
+        int high = 191;
+        foreach (octet in bytes) {
+            if (remaining > 0) {
+                if (octet < low || octet > high) { return false; }
+                low = 128;
+                high = 191;
+                remaining--;
+                continue;
+            }
+            if (octet == 0) { return false; }
+            if (octet < 128) { continue; }
+            if (octet < 194 || octet > 244) { return false; }
+            remaining = 1;
+            if (octet >= 224) { remaining = 2; }
+            if (octet >= 240) { remaining = 3; }
+            if (octet == 224) { low = 160; }
+            if (octet == 237) { high = 159; }
+            if (octet == 240) { low = 144; }
+            if (octet == 244) { high = 143; }
+        }
+        return remaining == 0;
+    }
+
+    private void validate(ptr address, int length) {
+        if (address == null || length < 0) { throw new InvalidNativeOperationException("Invalid native string buffer."); }
+    }
+    ptr toUtf8(string text) {
+        let size = text.length;
+        let data = NativeMemory.allocate(long(size) + 1);
+        for (int i = 0; i < size; i++) { data[i] = text[i]; }
+        data[size] = 0;
+        return data;
+    }
+    string fromUtf8(ptr data, int length) {
+        validate(data, length);
+        let bytes = new byte[length];
+        for (int i = 0; i < length; i++) { bytes[i] = byte(data[i]); }
+        if (!validText(bytes)) { throw new InvalidNativeOperationException("Invalid UTF-8 or embedded NUL."); }
+        let copy = NativeMemory.allocate(long(length) + 1);
+        try {
+            NativeMemory.copy(copy, data, length);
+            copy[length] = 0;
+            return string(copy);
+        } finally { NativeMemory.free(copy); }
+    }
+    string fromUtf8(ptr data) {
+        validate(data, 0);
+        int size = 0;
+        while (data[size] != 0) { size++; }
+        return fromUtf8(data, size);
+    }
+
+    ptr toUtf16(string text) {
+        let size = text.length;
+        let raw = NativeMemory.allocate((long(size) + 1) * 2);
+        let words = nativeCast<ushort*>(raw);
+        int j = 0;
+        for (int i = 0; i < size; i++) {
+            int scalar = text[i];
+            int rest = 0;
+            if (scalar >= 240) { rest = 3; scalar %= 8; }
+            else {
+                if (scalar >= 224) { rest = 2; scalar %= 16; }
+                else { if (scalar >= 192) { rest = 1; scalar %= 32; } }
+            }
+            while (rest > 0) {
+                i++;
+                if (i >= size || text[i] < 128 || text[i] >= 192) {
+                    NativeMemory.free(raw);
+                    throw new InvalidNativeOperationException("Invalid UTF-8.");
+                }
+                scalar = scalar * 64 + text[i] % 64;
+                rest--;
+            }
+            if (scalar >= 65536) {
+                scalar -= 65536;
+                words[j] = ushort(55296 + scalar / 1024);
+                j++;
+                scalar = 56320 + scalar % 1024;
+            }
+            words[j] = ushort(scalar);
+            j++;
+        }
+        words[j] = 0;
+        return raw;
+    }
+    string fromUtf16(ptr data, int length) {
+        validate(data, length);
+        let words = nativeCast<ushort*>(data);
+        let buffer = NativeMemory.allocate(long(length) * 3 + 1);
+        try {
+            long j = 0;
+            for (int i = 0; i < length; i++) {
+                int scalar = words[i];
+                if (scalar >= 55296 && scalar < 56320) {
+                    i++;
+                    if (i >= length || words[i] < 56320 || words[i] > 57343) {
+                        throw new InvalidNativeOperationException("Unpaired UTF-16 surrogate.");
+                    }
+                    scalar = 65536 + (scalar - 55296) * 1024 + words[i] - 56320;
+                }
+                if (scalar == 0 || (scalar >= 56320 && scalar <= 57343)) {
+                    throw new InvalidNativeOperationException("Invalid UTF-16 or embedded NUL.");
+                }
+                if (scalar < 128) { buffer[j] = scalar; j++; continue; }
+                if (scalar < 2048) { buffer[j] = 192 + scalar / 64; }
+                else {
+                    if (scalar < 65536) { buffer[j] = 224 + scalar / 4096; }
+                    else {
+                        buffer[j] = 240 + scalar / 262144;
+                        j++;
+                        buffer[j] = 128 + scalar / 4096 % 64;
+                    }
+                    j++;
+                    buffer[j] = 128 + scalar / 64 % 64;
+                }
+                j++;
+                buffer[j] = 128 + scalar % 64;
+                j++;
+            }
+            buffer[j] = 0;
+            return string(buffer);
+        } finally { NativeMemory.free(buffer); }
+    }
+    string fromUtf16(ptr data) {
+        validate(data, 0);
+        let words = nativeCast<ushort*>(data);
+        int size = 0;
+        while (words[size] != 0) { size++; }
+        return fromUtf16(data, size);
+    }
+}

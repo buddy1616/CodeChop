@@ -97,3 +97,11 @@ namespace Platform {
         return result;
     }
 }
+
+namespace Loader {
+    private extern "libdl.so.2" cdecl "dlopen" ptr loadRaw(string path, int flags);
+    extern "libdl.so.2" cdecl "dlsym" ptr lookup(ptr handle, string name);
+    private extern "libdl.so.2" cdecl "dlclose" int closeRaw(ptr handle);
+    ptr load(string path) { return loadRaw(path, 2); }
+    bool unload(ptr handle) { return closeRaw(handle) == 0; }
+}

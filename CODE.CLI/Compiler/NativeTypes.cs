@@ -1,0 +1,111 @@
+using static CODE.Compiler.CodeParser;
+
+namespace CODE.Compiler;
+
+public sealed class NativeRecord(string name, NativeDeclContext syntax, Location at, string scope)
+{
+    public string Name => name;
+    internal NativeDeclContext Syntax => syntax;
+    internal Location At => at;
+    internal string Scope => scope;
+    public CodeType Type => new(Kind.Record, Record: this);
+    internal int Size, Alignment = 1;
+    internal bool Visiting;
+    internal readonly Dictionary<string, NativeField> Fields = [];
+    internal readonly List<CodeType> Parts = [];
+}
+public record NativeField(CodeType Type, int Offset, int Index);
+public sealed record NativeSignature(string Name, string Convention, Function Contract);
+public record NativeMember(Value Owner, NativeField Field) : Place(Field.Type);
+public record Indirect(Value Address, CodeType Item) : Place(Item);
+public record AddressOf(Place Storage, CodeType Pointer) : Value(Pointer);
+public record ShiftPointer(Value Base, Value Delta, CodeType Pointer) : Value(Pointer);
+public record NativeCast(Value Source, CodeType Destination) : Value(Destination);
+public record RecordInit(CodeType RecordType, List<(int Index, Value Value)> Items) : Value(RecordType);
+public record NativeCall(Value Target, Value[] Arguments) : Value(Target.Type.Signature!.Contract.Result);
+public record RegisterCallback(CodeType SignatureType, Value Managed) : Value(SignatureType);
+public record ReleaseCallback(Value Native) : Value(Kind.Void);
+
+static class Abi
+{
+    public static bool Unsigned(this Kind k) => k is Kind.Byte or Kind.Char or Kind.Ushort or Kind.Uint or Kind.Ulong or Kind.Nuint or Kind.Pointer or Kind.Ptr;
+    public static bool PointerLike(this CodeType t) => t.Tag is Kind.Ptr or Kind.Pointer;
+    public static int Size(this CodeType t) => t.Tag switch
+    {
+        Kind.Bool or Kind.Char or Kind.Byte or Kind.Sbyte => 1,
+        Kind.Short or Kind.Ushort => 2,
+        Kind.Int or Kind.Uint or Kind.Float or Kind.Enum => 4,
+        Kind.Record => t.Record!.Size,
+        Kind.Inline => checked(t.Element!.Element.Size() * t.Length),
+        Kind.Void => 0,
+        _ => 8
+    };
+    public static int Align(this CodeType t) => t.Record?.Alignment ?? (t.Tag == Kind.Inline ? t.Element!.Element.Align() : t.Size());
+    public static bool Native(this CodeType t) => !t.Counted && t != Kind.Void;
+    public static bool Widens(CodeType from, CodeType to)
+    {
+        if (to.Tag is Kind.Double or Kind.Float) return from.Tag < to.Tag;
+        if (from.Tag >= Kind.Float) return false;
+        return from.Size() < to.Size() && (!to.Tag.Unsigned() || from.Tag.Unsigned());
+    }
+}
+
+public sealed partial class Compilation
+{
+    readonly Dictionary<string, NativeRecord> records = [];
+    readonly Dictionary<string, NativeSignature> nativeFunctions = [];
+    static CodeType Pointer(CodeType item, Location at)
+    {
+        if (!item.Native()) throw Problem(at, "Pointer requires unmanaged storage");
+        return new(Kind.Pointer, Element: new(item));
+    }
+    CodeType NativeFunction(CallbackContext syntax, string convention, string scope, Location at)
+    {
+        var types = syntax.spec().Select(s => ResolveType(s, scope, at)).ToArray();
+        if (types[..^1].Any(t => !t.Native() || t.Record != null) || types[^1].Counted || types[^1].Record != null)
+            throw Problem(at, "Native function references require scalar ABI types");
+        var name = convention + "(" + Key(types[..^1]) + ")->" + types[^1];
+        if (!nativeFunctions.TryGetValue(name, out var signature))
+        {
+            var parameters = types[..^1].Select((t, i) => new Parameter("arg" + i, t)).ToArray();
+            nativeFunctions.Add(name, signature = new(name, convention, new Function(name, at, types[^1], parameters, null, null)));
+        }
+        return new(Kind.NativeFn, Signature: signature);
+    }
+    void Layout(NativeRecord record)
+    {
+        if (record.Visiting) throw Problem(record.At, "Recursive native layout " + record.Name);
+        if (record.Size != 0) return;
+        record.Visiting = true;
+        if (!int.TryParse(record.Syntax.NUMBER()?.GetText() ?? "8", out int pack) || pack is not (1 or 2 or 4 or 8))
+            throw Problem(record.At, "Native packing must be 1, 2, 4 or 8");
+        void Pad(int alignment)
+        {
+            int extra = (alignment - record.Size % alignment) % alignment;
+            if (extra == 0) return;
+            record.Parts.Add(new(Kind.Inline, Element: new(Kind.Byte), Length: extra));
+            record.Size += extra;
+        }
+        foreach (var field in record.Syntax.nativeField())
+        {
+            var type = ResolveType(field.spec(), record.Scope, record.At);
+            if (!type.Native()) throw Problem(record.At, "Managed field in native struct " + record.Name);
+            if (type.Record is { } nested) Layout(nested);
+            if (field.NUMBER() is { } size)
+            {
+                if (!int.TryParse(size.GetText(), out int n) || n <= 0 || n > 1048576 / type.Size()) throw Problem(record.At, "Invalid inline array length");
+                type = new(Kind.Inline, Element: new(type), Length: n);
+            }
+            int align = Math.Min(pack, type.Align());
+            record.Alignment = Math.Max(record.Alignment, align);
+            Pad(align);
+            if (!record.Fields.TryAdd(field.ID().GetText(), new(type, record.Size, record.Parts.Count)))
+                throw Problem(record.At, "Duplicate native field");
+            record.Parts.Add(type);
+            record.Size += type.Size();
+            if (record.Size > 1048576) throw Problem(record.At, "Native structure exceeds 1 MiB");
+        }
+        Pad(record.Alignment);
+        record.Visiting = false;
+    }
+}

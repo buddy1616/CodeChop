@@ -1,11 +1,11 @@
 namespace CODE.Compiler;
 
-public enum Kind { Void, Bool, Char, Int, Long, Float, Double, String, Ptr, Object, Array, Enum }
-public readonly record struct CodeType(Kind Tag, ClassDef? Class = null, Formula? Constraint = null, ArrayDef? Array = null, EnumDef? Enum = null)
+public enum Kind { Void, Bool, Char, Byte, Sbyte, Short, Ushort, Int, Uint, Long, Ulong, Nint, Nuint, Float, Double, String, Ptr, Object, Array, Enum, Record, Pointer, NativeFn, Inline }
+public readonly record struct CodeType(Kind Tag, ClassDef? Class = null, Formula? Constraint = null, ArrayDef? Array = null, EnumDef? Enum = null, NativeRecord? Record = null, ArrayDef? Element = null, int Length = 0, NativeSignature? Signature = null)
 {
     public static implicit operator CodeType(Kind kind) => new(kind);
     public bool Counted => Tag is Kind.String or Kind.Object or Kind.Array;
-    public override string ToString() => Array?.ToString() ?? Enum?.Name ?? Class?.Name ?? Constraint?.ToString() ?? Tag.ToString();
+    public override string ToString() => Record?.Name ?? Signature?.Name ?? (Element == null ? null : Element.Element.ToString() + (Tag == Kind.Pointer ? "*" : $"[{Length}]")) ?? Array?.ToString() ?? Enum?.Name ?? Class?.Name ?? Constraint?.ToString() ?? Tag.ToString();
 }
 
 // A field index is local to its declaring layout. Each base occurrence
@@ -57,6 +57,8 @@ public sealed class Slot(int id, CodeType type)
 {
     public int Id => id;
     public CodeType Type => type;
+    public bool AddressTaken;
+    public bool BorrowsFrame;
     public Field? Box;
     public CodeType Storage => Box?.Owner.Type ?? Type;
 }

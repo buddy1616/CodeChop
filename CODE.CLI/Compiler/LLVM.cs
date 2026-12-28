@@ -7,6 +7,7 @@ sealed partial class LLVM(NativeTarget target)
     readonly StringBuilder module = new();
     readonly StringBuilder code = new();
     readonly Dictionary<string, (string Library, string Signature)> imports = [];
+    public readonly HashSet<string> DataExports = [];
     public IEnumerable<IGrouping<string, string>> Libraries =>
         imports.Keys.GroupBy(name => imports[name].Library);
     int serial;
@@ -14,13 +15,16 @@ sealed partial class LLVM(NativeTarget target)
 
     static string TypeOf(CodeType k) => k.Tag switch
     {
-        Kind.Int or Kind.Enum => "i32",
-        Kind.Long => "i64",
+        Kind.Record => "<{" + string.Join(", ", k.Record!.Parts.Select(TypeOf)) + "}>",
+        Kind.Inline => $"[{k.Length} x {TypeOf(k.Element!.Element)}]",
+        Kind.Short or Kind.Ushort => "i16",
+        Kind.Int or Kind.Uint or Kind.Enum => "i32",
+        Kind.Long or Kind.Ulong or Kind.Nint or Kind.Nuint => "i64",
         Kind.Float => "float",
         Kind.Double => "double",
-        Kind.Char => "i8",
+        Kind.Char or Kind.Byte or Kind.Sbyte => "i8",
         Kind.Bool => "i1",
-        Kind.String or Kind.Ptr or Kind.Array or Kind.Object => "ptr",
+        Kind.String or Kind.Ptr or Kind.Pointer or Kind.NativeFn or Kind.Array or Kind.Object => "ptr",
         Kind.Void => "void",
         _ => throw new ArgumentException()
     };
@@ -28,12 +32,13 @@ sealed partial class LLVM(NativeTarget target)
     static string Name(Function f)
     {
         string suffix = (f.Owner == null ? f.Slot > 0 : f.Owner.Methods.Any(m => m.Name == f.Name && m.Slot < f.Slot)) ? "$" + f.Slot : "";
+        if (AggregateImport(f) || f.Import?.Convention == "&") return "code.abi." + f.Name.Replace("#", "$") + suffix;
         return f.Import?.Export ?? ("code." + f.Name.Replace("#", "$") + suffix);
     }
     void Register(string library, string name, string signature)
     {
         if (name == "main" || target.Windows && name == "_fltused") throw new InvalidDataException("External export conflicts with native runtime");
-        if (imports.TryAdd(name, (library, signature))) module.AppendLine("declare " + signature);
+        if (imports.TryAdd(name, (library, signature))) module.AppendLine(signature.StartsWith('@') ? signature : "declare " + signature);
         else if (imports[name] != (library, signature)) throw new InvalidDataException($"Conflicting native declarations for {name}");
     }
 
@@ -59,6 +64,15 @@ sealed partial class LLVM(NativeTarget target)
             var result = TypeOf(f.Result);
             if (f.Import is { } ext)
             {
+                if (ext.Convention == "&")
+                {
+                    var item = TypeOf(f.Result.Element!.Element);
+                    var storage = target.Windows ? "external dllimport" : "external";
+                    Register(target.Windows ? ext.Windows : ext.Linux, ext.Export, $"@{ext.Export} = {storage} global {item}");
+                    DataExports.Add(ext.Export);
+                    code.AppendLine($"define internal ptr @{Name(f)}() {{ ret ptr @{ext.Export} }}");
+                    continue;
+                }
                 // All supported conventions use the target ABI on Windows x64.
                 if (!target.Windows && ext.Convention != "cdecl")
                     throw new InvalidDataException($"{ext.Convention} requires a Windows target");
@@ -71,15 +85,16 @@ sealed partial class LLVM(NativeTarget target)
                     else throw new InvalidDataException("Unsupported runtime import " + ext.Export);
                     continue;
                 }
+                if (AggregateImport(f)) { ImportAggregate(f, target.Windows ? ext.Windows : ext.Linux, ext.Export); continue; }
                 Register(target.Windows ? ext.Windows : ext.Linux, ext.Export,
-                    $"{result} @{ext.Export}({string.Join(", ", types)})");
+                    $"{AbiResult(f.Result)} @{ext.Export}({string.Join(", ", f.Parameters.Select(p => AbiParameter(p.Type)))})");
                 continue;
             }
             var inputs = f.Parameters.Select(p => p.Type).ToList();
             if (f.Owner != null) inputs.Insert(0, f.Owner.Type);
             var args = inputs.Select((t, i) => $"{TypeOf(t)} %p{i}");
             code.AppendLine($"define internal {result} @{Name(f)}({string.Join(", ", args)}) {{");
-            foreach (var slot in f.Slots) Line($"%s{slot.Id} = alloca {TypeOf(slot.Storage)}");
+            foreach (var slot in f.Slots) Line($"%s{slot.Id} = alloca {TypeOf(slot.Storage)}, align 8");
             for (int i = 0; i < inputs.Count; i++)
             {
                 Retain(inputs[i], $"%p{i}");
@@ -104,6 +119,7 @@ sealed partial class LLVM(NativeTarget target)
         Unhandled();
         Line("ret i32 0");
         code.AppendLine("}");
+        EmitCallbacks();
         EmitFormatters();
         EmitLifetimeHelpers();
         EmitDiagnostics();
@@ -237,6 +253,13 @@ sealed partial class LLVM(NativeTarget target)
     {
         switch (place)
         {
+            case Indirect memory:
+                var pointer = EmitValue(memory.Address);
+                Guard(pointer);
+                return (pointer, () => { });
+            case NativeMember member when member.Owner is Place owner:
+                var (parent, release) = Locate(owner);
+                return (Temp($"getelementptr i8, ptr {parent}, i64 {member.Field.Offset}"), release);
             case Load { Slot.Box: { } field } l:
                 return (FieldAddress(field, Temp($"load ptr, ptr %s{l.Slot.Id}")), () => { });
             case Load l: return ($"%s{l.Slot.Id}", () => { });
@@ -265,7 +288,7 @@ sealed partial class LLVM(NativeTarget target)
             var octet = Temp($"load i8, ptr {address}");
             return Temp($"zext i8 {octet} to i32");
         }
-        var value = Temp($"load {TypeOf(place.Type)}, ptr {address}");
+        var value = Temp($"load {TypeOf(place.Type)}, ptr {address}, align 1");
         Retain(place.Type, value);
         return value;
     }
@@ -288,7 +311,7 @@ sealed partial class LLVM(NativeTarget target)
         else
         {
             if (place.Type.Counted) Release(place.Type, Temp($"load ptr, ptr {address}"));
-            Line($"store {TypeOf(place.Type)} {value}, ptr {address}");
+            Line($"store {TypeOf(place.Type)} {value}, ptr {address}, align 1");
             if (update) Retain(place.Type, value);
         }
         done();
@@ -318,8 +341,9 @@ sealed partial class LLVM(NativeTarget target)
             if (dynamicCall) (callee, receiver) = Dispatch(receiver, slot ?? f.Slot.ToString());
             arguments.Add("ptr " + receiver);
         }
-        arguments.AddRange(f.Parameters.Select((p, i) => TypeOf(p.Type) + " " + values[i]));
-        string call = $"call {TypeOf(f.Result)} {callee}({string.Join(", ", arguments)})";
+        bool native = f.Import != null && !AggregateImport(f);
+        arguments.AddRange(f.Parameters.Select((p, i) => (native ? AbiParameter(p.Type) : TypeOf(p.Type)) + " " + values[i]));
+        string call = $"call {(native ? AbiResult(f.Result) : TypeOf(f.Result))} {callee}({string.Join(", ", arguments)})";
         string? caller = null;
         if (!inLibrary && f.Import == null && program.IsLibrary(f))
         {
@@ -332,7 +356,7 @@ sealed partial class LLVM(NativeTarget target)
         if (f.Result == Kind.Void) Line(call);
         else result = Temp(call);
         if (caller != null) Line($"store ptr {caller}, ptr @code.caller");
-        if (f.Import == null) CheckPending();
+        CheckPending();
         if (f.Import != null && f.Result == Kind.String) result = Concat(result, Literal(""));
         for (int i = 0; i < values.Length; i++) Release(f.Parameters[i].Type, values[i]);
         return result;
@@ -354,6 +378,26 @@ sealed partial class LLVM(NativeTarget target)
         string type = TypeOf(v.Type);
         switch (v)
         {
+            case NativeCall call: return InvokeNative(call);
+            case RegisterCallback registration: return ChangeCallback(registration.Managed, registration.Type.Signature!, true);
+            case ReleaseCallback release: return ChangeCallback(release.Native, release.Native.Type.Signature!, false);
+            case RecordInit init:
+                var record = "zeroinitializer";
+                foreach (var (index, item) in init.Items) record = Temp($"insertvalue {type} {record}, {Typed(item)}, {index}");
+                return record;
+            case NativeMember field:
+                return Temp($"extractvalue {Typed(field.Owner)}, {field.Field.Index}");
+            case AddressOf addressOf:
+                return Locate(addressOf.Storage).Address;
+            case ShiftPointer shift:
+                var startPointer = EmitValue(shift.Base);
+                Guard(startPointer);
+                return Temp($"getelementptr {TypeOf(shift.Type.Element!.Element)}, ptr {startPointer}, {Typed(shift.Delta)}");
+            case NativeCast native:
+                var source = EmitValue(native.Source);
+                var original = TypeOf(native.Source.Type);
+                if (original == type) return source;
+                return Temp($"{(original == "ptr" ? "ptrtoint" : "inttoptr")} {original} {source} to {type}");
             case Cell c:
                 var box = Temp($"load ptr, ptr %s{c.Variable.Id}");
                 Retain(c.Type, box);
@@ -419,16 +463,16 @@ sealed partial class LLVM(NativeTarget target)
             case ConvertValue cast:
                 var from = cast.Source.Type.Tag;
                 if (cast.Type == Kind.String) return Concat(EmitValue(cast.Source), Literal(""));
-                string op = (from, cast.Type.Tag) switch
+                var destination = cast.Type.Tag;
+                if (TypeOf(from) == type) return EmitValue(cast.Source);
+                bool fromFp = from is Kind.Float or Kind.Double;
+                bool toFp = destination is Kind.Float or Kind.Double;
+                string op = (fromFp, toFp) switch
                 {
-                    (Kind.Float, Kind.Double) => "fpext",
-                    (Kind.Double, Kind.Float) => "fptrunc",
-                    (Kind.Float or Kind.Double, Kind.Char) => "fptoui",
-                    (Kind.Float or Kind.Double, _) => "fptosi",
-                    (Kind.Char, Kind.Float or Kind.Double) => "uitofp",
-                    (_, Kind.Float or Kind.Double) => "sitofp",
-                    (Kind.Char, _) => "zext",
-                    _ => from > cast.Type.Tag ? "trunc" : "sext"
+                    (true, true) => from == Kind.Float ? "fpext" : "fptrunc",
+                    (true, false) => destination.Unsigned() ? "fptoui" : "fptosi",
+                    (false, true) => from.Unsigned() ? "uitofp" : "sitofp",
+                    _ => cast.Source.Type.Size() > cast.Type.Size() ? "trunc" : from.Unsigned() ? "zext" : "sext"
                 };
                 return Temp($"{op} {Typed(cast.Source)} to {type}");
             case Operation o: return Binary(o);
@@ -493,6 +537,7 @@ sealed partial class LLVM(NativeTarget target)
             ">=" => fp ? "fcmp oge" : "icmp sge",
             _ => throw new InvalidOperationException()
         };
+        if (kind.Unsigned()) op = op.Replace("icmp s", "icmp u").Replace("sdiv", "udiv").Replace("srem", "urem");
         var result = Temp($"{op} {TypeOf(kind)} {lhs}, {rhsValue}");
         Release(o.Left.Type, a);
         Release(o.Right.Type, b);

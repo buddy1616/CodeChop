@@ -1,0 +1,21 @@
+native struct Point { int x; int y; }
+native struct Block { byte flag; Point origin; ushort items[3]; Point* link; }
+native struct Mixed { double a; int b; }
+native(1) struct Packed { byte prefix; int value; }
+namespace Probe {
+    extern "probe.dll" "libprobe.so" cdecl "numbers" ulong numbers(sbyte a, byte b, short c, ushort d, uint e, ulong f, nint g, nuint h);
+    extern "probe.dll" "libprobe.so" cdecl "add_real" double add(float a, double b);
+    extern "probe.dll" "libprobe.so" cdecl "output" void output(int* value, int** address);
+    extern "probe.dll" "libprobe.so" cdecl "translate" Point translate(Point point, int delta);
+    extern "probe.dll" "libprobe.so" cdecl "change" void change(Point* point);
+    extern "probe.dll" "libprobe.so" cdecl "layout" int layout(int size, int alignment, int offset, int packed);
+    extern "probe.dll" "libprobe.so" cdecl "edit" Block edit(Block block);
+    extern "probe.dll" "libprobe.so" cdecl "adjust" Mixed adjust(Mixed value);
+    extern "probe.dll" "libprobe.so" cdecl "invert" Packed invert(Packed value);
+    extern "probe.dll" "libprobe.so" cdecl "remember" void remember(native cdecl (int)->int callback);
+    extern "probe.dll" "libprobe.so" cdecl "invoke_saved" int invoke(int value);
+}
+namespace Second {
+    extern "probe.dll" "libprobe.so" & "exported_count" int* countAddress();
+    extern "probe.dll" "libprobe.so" cdecl "twice" int twice(int value);
+}

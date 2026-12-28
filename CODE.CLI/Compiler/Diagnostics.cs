@@ -37,14 +37,15 @@ sealed partial class LLVM
         Line("unreachable");
     }
 
-    string Signed(string value, Kind kind = Kind.Int) => kind == Kind.Long ? value : Temp($"sext i32 {value} to i64");
+    string Signed(string value, Kind kind = Kind.Int) => ((CodeType)kind).Size() == 8 ? value : Temp($"sext i32 {value} to i64");
 
     void CheckDivision(Kind kind, string left, string right)
     {
         var type = TypeOf(kind);
         var dividend = Signed(left, kind);
         Check(Temp($"icmp ne {type} {right}, 0"), "DivisionByZero", "Integer division or remainder by zero.", ("Dividend", dividend), ("Divisor", "0"));
-        var min = kind == Kind.Long ? long.MinValue : int.MinValue;
+        if (kind.Unsigned()) return;
+        var min = ((CodeType)kind).Size() == 8 ? long.MinValue : int.MinValue;
         var safeLeft = Temp($"icmp ne {type} {left}, {min}");
         var safeRight = Temp($"icmp ne {type} {right}, -1");
         Check(Temp($"or i1 {safeLeft}, {safeRight}"), "IntegerOverflow", "The signed quotient is outside the integer range.");

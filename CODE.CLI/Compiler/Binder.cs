@@ -55,8 +55,9 @@ public sealed partial class Compilation
         {
             if (value.Type == expected) return 0;
             if (expected.Array != null && value is Constant { Data: "null" } && value.Type == Kind.Ptr) return 1;
-            if (Numeric(value.Type) && Numeric(expected) && value.Type.Tag < expected.Tag)
-                return (int)expected.Tag - (int)value.Type.Tag;
+            if ((expected.Tag is Kind.Pointer or Kind.NativeFn) && value is Constant { Data: "null" } && value.Type == Kind.Ptr) return 1;
+            if (Numeric(value.Type) && Numeric(expected) && Abi.Widens(value.Type, expected))
+                return Math.Abs((int)expected.Tag - (int)value.Type.Tag);
             if (expected.Tag == Kind.Object)
             {
                 if (value is Constant { Data: "null" } && value.Type == Kind.Ptr) return 1;
@@ -77,7 +78,7 @@ public sealed partial class Compilation
             if (type == Kind.Void || v.Type == Kind.Void) throw new BindingError(new(at, "Expected a value"));
             if (v.Type == type) return v;
             if (Rank(v, type) < 0) throw new BindingError(new(at, $"Expected {type}, got {v.Type}"));
-            if (type.Array != null) return new Constant(type, "null");
+            if (type.Tag is Kind.Array or Kind.Pointer or Kind.NativeFn) return new Constant(type, "null");
             if (type.Tag != Kind.Object) return new ConvertValue(type.Tag, v);
             if (v.Type.Tag != Kind.Object) return new Constant(type, "null");
             if (type.Constraint != null) return new Refine(v, type);
@@ -168,6 +169,10 @@ public sealed partial class Compilation
 
         Value? Lookup(ParserRuleContext node, Value receiver, string name, bool inherited)
         {
+            if (receiver.Type.Tag == Kind.Pointer && receiver.Type.Element!.Element.Record != null)
+                receiver = new Indirect(receiver, receiver.Type.Element.Element);
+            if (receiver.Type.Record is { } layout && layout.Fields.TryGetValue(name, out var nativeField))
+                return new NativeMember(receiver, nativeField);
             if (receiver.Type == Kind.String && name == "length") return StringMember(node, receiver, name, []);
             if (receiver.Type.Array != null && name == "length") return new ArrayLength(receiver);
             if (receiver.Type.Constraint != null) return BooleanField(node, receiver, name);
@@ -194,6 +199,12 @@ public sealed partial class Compilation
         {
             var value = node is VariableContext && locals.TryGetValue(node.GetText(), out var slot) ? new Load(slot) : Expr(node);
             if (value is Load l && fn.Owner != null && l.Slot.Id == 0) throw Fail(node, "Cannot assign this");
+            if (value is NativeMember member)
+            {
+                Value root = member;
+                while (root is NativeMember part) root = part.Owner;
+                if (root is not Place) throw Fail(node, "Cannot modify a temporary native record");
+            }
             if (value is ByteAt b && b.Buffer.Type == Kind.String) throw Fail(node, "Strings are immutable");
             return value as Place ?? throw Fail(node, "Expected writable variable or field");
         }
@@ -202,6 +213,13 @@ public sealed partial class Compilation
         {
             switch (s)
             {
+                case UninitializedContext plain:
+                    var native = index.ResolveType(plain.spec(), scopeName, At(plain));
+                    var localName = plain.ID().GetText();
+                    if (!native.Native() || locals.ContainsKey(localName) || localName is "this" or "base") throw Fail(plain, "Expected a fresh native local");
+                    names.Add(localName);
+                    body.Add(new Declare(DeclareSlot(localName, native), new Constant(native, "zeroinitializer")));
+                    break;
                 case LocalContext l:
                     string id = l.ID().GetText(), type = l.spec().GetText();
                     if (id is "this" or "base" || locals.ContainsKey(id) || index.aliases.ContainsKey(Join(scopeName, id))) throw Fail(l, $"Duplicate local {id}");
@@ -209,7 +227,9 @@ public sealed partial class Compilation
                     var value = type == "let" ? Expr(l.expr()) : Expected(l.expr(), index.ResolveType(l.spec(), scopeName, At(l)));
                     if (value.Type == Kind.Void) throw Fail(l, "Cannot store void");
                     names.Add(id);
-                    body.Add(new Declare(DeclareSlot(id, value.Type), value));
+                    var declared = DeclareSlot(id, value.Type);
+                    declared.BorrowsFrame = Borrowed(value);
+                    body.Add(new Declare(declared, value));
                     break;
                 case AssignContext a:
                     if (a.expr(0) is IndexContext access && Expr(access.expr(0)) is { Type.Tag: Kind.Object } instance)
@@ -236,6 +256,7 @@ public sealed partial class Compilation
                     }
                     var target = Writable(a.expr(0));
                     var rhs = a.op.Text == "=" ? Expected(a.expr(1), target.Type) : Expr(a.expr(1));
+                    TrackBorrow(a, target, rhs);
                     if (target is Load changed) facts.Remove(changed.Slot);
                     if (a.op.Text != "=")
                     {
@@ -246,7 +267,7 @@ public sealed partial class Compilation
                     break;
                 case EvaluateContext e:
                     var call = Expr(e.expr());
-                    if (call is not (Invoke or Update or Construct)) throw Fail(e, "Expected a call or update");
+                    if (call is not (Invoke or Update or Construct or NativeCall or ReleaseCallback)) throw Fail(e, "Expected a call or update");
                     body.Add(new Evaluate(call));
                     break;
             }
@@ -312,12 +333,12 @@ public sealed partial class Compilation
                             var inferred = r.expr() == null ? null : Expr(r.expr());
                             fn.Result = inferred?.Type ?? Kind.Void;
                             if (inferred?.Type == Kind.Void) throw Fail(r, "Cannot return void expression");
-                            body.Add(new Return(inferred));
+                            body.Add(new Return(Returnable(r, inferred)));
                             returned = true;
                             break;
                         }
                         if ((r.expr() == null) != (fn.Result == Kind.Void)) throw Fail(r, "Return type mismatch");
-                        body.Add(new Return(r.expr() == null ? null : Expected(r.expr(), fn.Result)));
+                        body.Add(new Return(Returnable(r, r.expr() == null ? null : Expected(r.expr(), fn.Result))));
                         returned = true;
                         break;
                     case ConditionContext b:
@@ -363,6 +384,8 @@ public sealed partial class Compilation
         Value Call(ParserRuleContext node, string name, ArgumentsContext? args, Value? receiver = null, Value[]? supplied = null)
         {
             var typeArgs = node switch { InvokeContext i => i.typeArgs(), MemberContext m => m.typeArgs(), _ => null };
+            if (receiver == null && args != null && name is "nativeCast" or "nativeCallback" or "releaseCallback")
+                return InteropCall(node, name, typeArgs, args.expr());
             if (receiver == null && args != null && args.expr().Length == 1 && Enumeration(name, At(node)) is { } enumeration)
             {
                 var number = Expr(args.expr(0));
@@ -417,7 +440,8 @@ public sealed partial class Compilation
                 if (receiver == null && !name.Contains('.') && (locals.ContainsKey(name) || outer != null || fn.Owner?.Root.Fields(name).Any() == true))
                     reference = Find(node, name);
                 if (receiver?.Type.Class?.Root.Fields(name).Any() == true) reference = FieldOf(node, receiver, name);
-                if (reference?.Type.Class?.Callable != null) return InvokeCallback(node, reference, args.expr().Select(Expr).ToArray());
+                if (reference?.Type.Signature != null || reference?.Type.Class?.Root.Methods("nativeTarget").Any() == true ||
+                    reference?.Type.Class?.Callable != null) return InvokeCallback(node, reference, args.expr().Select(Expr).ToArray());
             }
             var values = supplied ?? CallValues(node, receiver, name, args!.expr());
             if (receiver != null && name == "toString" && Formattable(receiver.Type))
@@ -500,6 +524,8 @@ public sealed partial class Compilation
         Value Increment(ExprContext node, ExprContext operand, string op, bool post)
         {
             var target = Writable(operand);
+            if (target.Type.Tag == Kind.Pointer)
+                return new Update(target, Offset(node, new Previous(target.Type), Number(1), op == "--"), post);
             if (!Numeric(target.Type)) throw Fail(node, "Expected numeric operand");
             return new Update(target, new Operation(target.Type.Tag, op[..1], new Previous(target.Type),
                 new Constant(target.Type, target.Type.Tag is Kind.Float or Kind.Double ? "1.0" : "1")), post);
@@ -516,6 +542,11 @@ public sealed partial class Compilation
                 char ch = raw.Length == 1 ? raw[0] : raw == "\\'" ? '\'' : JsonSerializer.Deserialize<string>("\"" + raw + "\"")![0];
                 if (ch > 255) throw Fail(l, "Character exceeds byte range");
                 return new Constant(Kind.Char, ((int)ch).ToString());
+            }
+            if (text.Contains('u') || text.Contains('U'))
+            {
+                if (!ulong.TryParse(text.TrimEnd('U', 'u', 'L', 'l'), out var unsigned)) throw Fail(l, "Invalid unsigned literal");
+                return new Constant(unsigned > uint.MaxValue || text[^1] is 'L' or 'l' ? Kind.Ulong : Kind.Uint, unsigned.ToString());
             }
             bool single = text[^1] is 'f' or 'F';
             if (single || text.Contains('.'))
@@ -534,6 +565,7 @@ public sealed partial class Compilation
         {
             switch (c)
             {
+                case LayoutContext layout: return Measure(layout);
                 case AnonymousContext lambda: return Lambda(lambda.lambda());
                 case ApplyContext apply: return InvokeCallback(apply, Expr(apply.expr()), apply.arguments().expr().Select(Expr).ToArray());
                 case ArrayLiteralContext items: return ArrayItems(items);
@@ -572,6 +604,9 @@ public sealed partial class Compilation
                     return Lookup(m, receiver, m.ID().GetText(), false) ?? Reference(m, m.ID().GetText(), receiver, expectedCallback) ?? throw Fail(m, "Unknown field " + m.ID().GetText());
                 case IndexContext i:
                     var buffer = Expr(i.expr(0));
+                    if (buffer.Type.Tag == Kind.Inline)
+                        buffer = new NativeCast(Address(i, buffer), Pointer(buffer.Type.Element!.Element, At(i)));
+                    if (buffer.Type.Tag == Kind.Pointer) return new Indirect(Offset(i, buffer, Expr(i.expr(1))), buffer.Type.Element!.Element);
                     if (buffer.Type.Array != null) return new Element(buffer, Require(i, Expr(i.expr(1)), Kind.Int));
                     if (buffer.Type.Tag == Kind.Object) return Method(i, buffer, "get", Expr(i.expr(1)));
                     if (buffer.Type != Kind.Ptr && buffer.Type != Kind.String) throw Fail(i, "Expected pointer or string");
@@ -580,7 +615,20 @@ public sealed partial class Compilation
                 case InvokeContext i: return Call(i, i.path().GetText(), i.arguments());
                 case ConstructContext ctor:
                     var values = ctor.arguments()?.expr().Select(Expr).ToArray() ?? [];
-                    var cls = index.NamedType(ctor.path(), ctor.typeArgs(), scopeName, At(ctor), values).Class ?? throw Fail(ctor, "Expected class");
+                    var created = index.NamedType(ctor.path(), ctor.typeArgs(), scopeName, At(ctor), values);
+                    if (created.Record is { } record)
+                    {
+                        if (values.Length > 0) throw Fail(ctor, "Native structs have no constructors");
+                        var native = new RecordInit(created, []);
+                        foreach (var init in ctor.initializer()?.assignment() ?? [])
+                        {
+                            if (!record.Fields.TryGetValue(init.ID().GetText(), out var field) || native.Items.Any(x => x.Index == field.Index))
+                                throw Fail(init, "Unknown or duplicate native field");
+                            native.Items.Add((field.Index, Expected(init.expr(), field.Type)));
+                        }
+                        return native;
+                    }
+                    var cls = created.Class ?? throw Fail(ctor, "Expected class");
                     if (ctor.initializer() != null && !cls.IsStruct) throw Fail(ctor, "Named initialization requires a struct");
                     var instance = ConstructObject(At(ctor), cls, values);
                     var assigned = new HashSet<string>();
@@ -596,6 +644,12 @@ public sealed partial class Compilation
                 case UnaryContext u when u.op.Text is "++" or "--": return Increment(u, u.expr(), u.op.Text, false);
                 case UnaryContext u:
                     var operand = Expr(u.expr());
+                    if (u.op.Text == "&") return Address(u, operand);
+                    if (u.op.Text == "*")
+                    {
+                        if (operand.Type.Tag != Kind.Pointer) throw Fail(u, "Expected typed pointer");
+                        return new Indirect(operand, operand.Type.Element!.Element);
+                    }
                     if (u.op.Text == "!") return new Operation(Kind.Bool, "==", Require(u, operand, Kind.Bool), new Constant(Kind.Bool, "false"));
                     if (!Numeric(operand.Type)) throw Fail(u, "Expected numeric operand");
                     return Binary(u, "-", new Constant(Kind.Int, "0"), operand);
@@ -624,9 +678,28 @@ public sealed partial class Compilation
                 return new Operation(Kind.Bool, op, a, b);
             if (a.Type.Tag is Kind.Object or Kind.Array) b = Require(node, b, a.Type);
             if (b.Type.Tag is Kind.Object or Kind.Array) a = Require(node, a, b.Type);
+            if (a.Type.Tag == Kind.Pointer && op == "-" && b.Type == a.Type)
+            {
+                var delta = new Operation(Kind.Nint, "-", new NativeCast(a, Kind.Nint), new NativeCast(b, Kind.Nint));
+                return new Operation(Kind.Nint, "/", delta, new Constant(Kind.Nint, a.Type.Element!.Element.Size().ToString()));
+            }
+            if (a.Type.Tag == Kind.Pointer && op is "+" or "-") return Offset(node, a, b, op == "-");
+            if (a.Type.Tag is Kind.Pointer or Kind.NativeFn || b.Type.Tag is Kind.Pointer or Kind.NativeFn)
+            {
+                if (a.Type == Kind.Ptr) a = Require(node, a, b.Type);
+                b = Require(node, b, a.Type);
+                if (op is "==" or "!=" or "<" or ">" or "<=" or ">=") return new Operation(Kind.Bool, op, a, b);
+                throw Fail(node, "Invalid pointer operands");
+            }
+            if (a.Type.Record != null || a.Type.Tag == Kind.Inline) throw Fail(node, "Invalid native aggregate operands");
             if (Numeric(a.Type) && Numeric(b.Type))
             {
                 var k = (Kind)Math.Max((int)Kind.Int, Math.Max((int)a.Type.Tag, (int)b.Type.Tag));
+                if (k is Kind.Uint or Kind.Ulong or Kind.Nuint or Kind.Nint)
+                {
+                    Value Promote(Value v) => v.Type == k ? v : new ConvertValue(k, v);
+                    a = Promote(a); b = Promote(b);
+                }
                 if (op == "%" && k >= Kind.Float) throw Fail(node, "Expected integer operands");
                 bool comparison = op is "==" or "!=" or "<" or ">" or "<=" or ">=";
                 return new Operation(comparison ? Kind.Bool : k, op, Require(node, a, k), Require(node, b, k));

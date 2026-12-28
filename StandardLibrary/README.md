@@ -13,7 +13,7 @@ Terminal.sendLine("Value: " + 3.14159);
 string label = count.toString();
 ```
 
-[Terminal.code](Terminal.code) defines overloads of `send` and `sendLine` for string, bool, char, int, long, float, double and enumerations. Both flush output. Only `sendLine` appends a newline. The overloads call the same [primitive formatter](../SPEC.md#primitive-formatting) used by string concatenation. Booleans are lowercase. Enums use the first declared name or the unnamed value's decimal digits. Floats and doubles display up to 7 and 15 significant digits respectively. Call `int(ch)` to print the numeric value of a character.
+[Terminal.code](Terminal.code) defines overloads of `send` and `sendLine` for string, bool, char, byte, sbyte, short, ushort, int, uint, long, ulong, nint, nuint, float, double and enumerations. Both flush output. Only `sendLine` appends a newline. The overloads call the same [primitive formatter](../SPEC.md#primitive-formatting) used by string concatenation. Booleans are lowercase. Enums use the first declared name or the unnamed value's decimal digits. Floats and doubles display up to 7 and 15 significant digits respectively. Call `int(ch)` to print the numeric value of a character.
 
 Windows floating-point formatting uses the Universal CRT. Standard nearest-even rounding requires Windows 10 version 2004 or newer. Numeric output assumes the default C numeric locale.
 
@@ -78,3 +78,55 @@ Both Standard and Freeball programs use the same API. Run `codec run app.code --
 - `Dictionary.contains(key)` is equivalent to `containsKey(key)`. `keys()` and `values()` produce independent shallow List snapshots in matching insertion order. `remove(key)` returns bool and `clear()` releases the entries.
 
 See [ReadLines.code](../examples/ReadLines.code) for a file processing example and [Phase7.code](../tests/Phase7.code) for executable API checks.
+
+## Native interop
+
+The compiler supplies typed addresses, native layouts and call instructions. The loader, memory APIs and string conversion are ordinary CODE source. Read the [ABI restrictions and callback example](../SPEC.md#phase-8-native-interop) before binding a foreign API. The C declaration and CODE signature must agree, including ownership, pointer depth, field packing, scalar widths and the callback convention.
+
+### NativeLibrary
+
+| Operation | Result and ownership |
+| --- | --- |
+| `NativeLibrary.open(string path)` | Returns a Library with an owned OS handle. Use a trusted path. |
+| `library.getFunction<T>(string name)` | Returns a callable NativeProcedure<T>, where T is a native function signature. It retains the Library and checks that it remains open when called. |
+| `library.getData(string name)` | Returns a borrowed ptr to an export. Use `nativeCast<T*>(address)` with its actual data type. |
+| `library.close()` | Releases the handle. Subsequent operations and calls through loaded wrappers throw InvalidNativeOperationException. |
+
+Windows uses LoadLibraryW, GetProcAddress and FreeLibrary. Linux uses dlopen with immediate symbol resolution, dlsym and dlclose. Use try/finally to close the library exactly once. Neither dropping the last CODE reference nor freeing a callback closes a handle. Wait until all active calls finish and unregister callbacks before closing. Raw addresses, including a raw function address obtained through the low-level nativeTarget accessor, are unsafe and valid only while the owner remains open. Never free a borrowed export.
+
+An open failure raises NativeLibraryNotFoundException. A missing export raises NativeSymbolNotFoundException. The exception message identifies the library or export. Invalid operations raise InvalidNativeOperationException. These errors cover ordinary loader failures. Native faults and foreign exceptions are outside CODE recovery.
+
+### NativeMemory
+
+```code
+let storage = NativeMemory.allocateZeroed(2 * sizeof(int));
+try {
+    let values = nativeCast<int*>(storage);
+    values[0] = 40;
+    values[1] = 2;
+    Terminal.sendLine(values[0] + values[1]);
+} finally { NativeMemory.free(storage); }
+```
+
+| Signature | Contract |
+| --- | --- |
+| `ptr allocate(long size)` | Allocate uninitialized storage. Size must be positive. |
+| `ptr allocateZeroed(long size)` | Allocate zero-filled storage. Size must be positive. |
+| `ptr reallocate(ptr address, long size)` | Resize. Use the new address and invalidate old aliases on success. On failure the old allocation remains owned by the caller. |
+| `void free(ptr address)` | Release one owned allocation. Null is allowed. |
+| `void copy(ptr destination, ptr source, long size)` | Copy disjoint byte ranges. |
+| `void move(ptr destination, ptr source, long size)` | Copy with possible overlap. |
+| `void fill(ptr destination, int value, long size)` | Repeat the low byte. |
+| `int compare(ptr first, ptr second, long size)` | Compare unsigned bytes, returning negative, zero or positive. |
+
+Sizes count bytes. Invalid allocation sizes and allocation failures raise NativeAllocationException. Null range arguments and negative range sizes raise InvalidNativeOperationException. Keep the allocation alive through every use. Bounds, alignment, dangling addresses and double frees are the caller's responsibility. Use the foreign API's own release function for buffers it allocated unless its contract specifically permits this allocator.
+
+### NativeString
+
+`NativeString.toUtf8(string text)` and `NativeString.toUtf16(string text)` return owned ptr buffers including a zero terminator. Free each with NativeMemory.free. UTF-16 uses little-endian 16-bit code units on both targets, including surrogate pairs. Linux wchar_t generally has a different width.
+
+`NativeString.fromUtf8(ptr data)` and `NativeString.fromUtf16(ptr data)` borrow terminated buffers and return independent CODE strings. Overloads taking an additional int length read exactly that many UTF-8 bytes or UTF-16 code units, excluding the terminator. Invalid input or embedded zero in an explicitly sized range raises InvalidNativeOperationException. The caller must supply readable memory, including a reachable terminator when length is omitted.
+
+### Native callbacks
+
+`nativeCallback<native cdecl (int) -> int>(handler)` registers a CODE function, bound method or compatible closure and returns a raw native function pointer. The registration retains the managed callable. After unregistering it from the library, call `releaseCallback(pointer)` exactly once. Each signature has 32 simultaneous slots. A native pointer copy does not create an additional registration. Only synchronous calls on the CODE thread are supported. General multithreading and callbacks from foreign threads are deferred.

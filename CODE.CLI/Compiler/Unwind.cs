@@ -33,6 +33,7 @@ sealed partial class LLVM
         module.AppendLine("@code.pending = internal global ptr null");
         foreach (var (error, type) in new Dictionary<string, string>
         {
+            ["InvalidNativeOperation"] = "InvalidNativeOperation",
             ["DivisionByZero"] = "DivideByZero",
             ["IntegerOverflow"] = "InvalidOperation",
             ["InvalidArrayLength"] = "InvalidArgument",
