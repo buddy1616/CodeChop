@@ -1,4 +1,4 @@
-# CODE language specification · Phase 8.1
+# CODE language specification · Phase 9
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -249,9 +249,9 @@ Floating-point display uses nearest-even rounding at ties. Windows floating-poin
 
 Literals use UTF-8 bytes with a trailing zero. Supported escapes include `\\`, `\"`, `\n`, `\r` and `\t`. Strings cannot contain embedded NUL. Equality compares bytes. Literals have static storage and an immortal count. Concatenation and `NativeString.fromUtf8(p)` allocate immutable owned copies.
 
-Arrays, objects and dynamic strings use non-atomic reference counting. A new allocation owns one reference. Reading a counted value retains it before the source can be released. Assignment transfers the evaluated reference and releases the previous destination, including for self-assignment. Calls borrow operands, with the callee retaining its parameter and receiver slots. Returning a reference transfers ownership to the caller before releasing the callee's locals. Discarded expressions, scope exit, loop transfers and early returns release owned references. At zero, a class-specific destructor releases counted fields recursively and frees storage. Allocation failure reports a runtime error.
+Arrays, objects and dynamic strings use atomic reference counting. A new allocation owns one reference. Reading a counted value retains it before the source can be released. Assignment transfers the evaluated reference and releases the previous destination, including for self-assignment. Calls borrow operands, with the callee retaining its parameter and receiver slots. Returning a reference transfers ownership to the caller before releasing the callee's locals. Discarded expressions, scope exit, loop transfers and early returns release owned references. At zero, a class-specific destructor releases counted fields recursively and frees storage. Allocation failure reports a runtime error.
 
-Strong cycles cannot be collected automatically. Clear a link with `null` while the cycle is reachable. Very deep destruction chains can exhaust the native stack. There is no tracing collector, thread-safe ownership, user-defined finalization or cleanup guarantee on abnormal termination.
+Strong cycles cannot be collected automatically. Clear a link with `null` while the cycle is reachable. Very deep destruction chains can exhaust the native stack. There is no tracing collector, user-defined finalization or cleanup guarantee on abnormal termination.
 
 String indexing reads an unsigned byte as int without a bounds check. Use `NativeString.fromUtf8(p)` to copy terminated UTF-8 from a live buffer. The compiler copies a borrowed, non-null external string result immediately, before releasing the arguments. External functions may borrow CODE string bytes only during a call. Raw pointers have no automatic ownership. External declarations cannot take or return managed class or array references. Use Pointer for native allocations, copy text before releasing the underlying buffer and use the allocator's matching release routine. Native code must never free or mutate CODE-owned strings.
 
@@ -475,7 +475,7 @@ A try block requires one or more catches, a finally block, or both. Throw an ins
 
 Finally runs once on fallthrough, return, loop transfer out of the region and exception propagation. A return expression is evaluated before cleanup. A new exception or return from finally supersedes the suspended transfer. Fatal runtime termination and explicit process exit bypass this mechanism.
 
-CODE emits LLVM branches for exceptional control flow. A pending reference owns the exception until the caller or handler takes it. Each exceptional edge releases live locals and intermediate references, including unfinished arrays and constructor receivers. The native entry point reports an uncaught exception's concrete type, message and source position to stderr, then exits with code 1. The pending slot is process-global for the current single-threaded execution model. Foreign exceptions, signals and invalid native pointers cannot be caught. The default exception classes are required for try and throw.
+CODE emits LLVM branches for exceptional control flow. A pending reference owns the exception until the caller or handler takes it. Each exceptional edge releases live locals and intermediate references, including unfinished arrays and constructor receivers. The native entry point reports an uncaught exception's concrete type, message and source position to stderr, then exits with code 1. Each concurrent entry has a thread-local pending slot. Rethrowing a shared failure preserves its original location. Foreign exceptions, signals and invalid native pointers cannot be caught. The default exception classes are required for try and throw.
 
 | Failure | Catch type |
 | --- | --- |
@@ -576,9 +576,9 @@ try {
 }
 ```
 
-Registration accepts an exactly compatible namespace function, bound method or closure. A generated C ABI entry point holds a strong reference to the CODE function until release. Each signature has 32 concurrent registrations. Exhaustion and invalid release signal InvalidNativeOperation when exception handling is active. Unregister with the foreign library before release. Release once, even if the pointer was copied. Never call a released address, which may be reused. Callbacks must execute on the originating CODE thread during an active CODE-to-native call. Asynchronous and foreign-thread callbacks are unsupported.
+Registration accepts an exactly compatible namespace function, bound method or closure. A generated C ABI entry point holds a strong reference to the CODE function until release. Each signature has 32 concurrent registrations. Exhaustion and invalid release signal InvalidNativeOperation when exception handling is active. Unregister with the foreign library before release. Release once, even if the pointer was copied. Never call a released address, which may be reused. Foreign OS threads attach automatically at the outermost callback and detach before returning. The host must finish all callbacks before releasing the registration, unloading its library or exiting the process.
 
-A throwing callback returns zero or void to the native caller. Further callback invocations while an exception is pending also return zero or void. CODE checks the pending exception when the native function returns. No exception unwinds through C. A native crash, ABI mismatch, thread violation or corrupt memory cannot reliably be translated to a CODE exception.
+A throwing callback returns zero or void to the native caller. Further callback invocations while an exception is pending also return zero or void. On an attached CODE thread the surrounding native call checks the pending exception on return. A fresh foreign entry has no surrounding CODE call. It releases any uncaught exception on detach. Catch exceptions in the callback to return a distinct error code or report details. No exception unwinds through C. A native crash, ABI mismatch, thread violation or corrupt memory cannot reliably be translated to a CODE exception.
 
 ### Project references
 
@@ -597,3 +597,59 @@ A throwing callback returns zero or void to the native caller. Further callback 
 Reference paths resolve from the manifest. Omit target to apply a group on both targets. Sources accept CODE files or directories, using normal declaration discovery. Search paths resolve native dependencies. Libraries list actual dependency filenames. Linux passes library names to the linker. Windows generates import libraries for reachable extern declarations. Use `linkInputs` for additional explicit object or archive paths. Only files named in `deploy` are copied beside the executable. Linux deployment adds an executable-relative loader search path. Declare only application-owned libraries for deployment. No packages are downloaded.
 
 Binding and layout errors use compiler diagnostics. Explicit dependencies are checked for existence, and DLL and shared-object headers for target architecture. Remaining linker errors include the tool's diagnostic. Static loader failures may precede CODE startup. Runtime library, export, operation and allocation failures use the [native library exceptions](StandardLibrary/README.md#native-interop).
+
+## Concurrency
+
+Phase 9 keeps the thread, pool, task and synchronization APIs in the [CODE library](StandardLibrary/README.md#threading). There is no lock keyword, forced termination or async/await syntax.
+
+### Ownership and publication
+
+Each heap allocation has one aligned 64-bit count. All inheritance views retain and release the same allocation root. LLVM uses monotonic atomic increments and acquire-release decrements. Only the decrement observing a previous count of one runs destruction. Literal strings keep the immortal sentinel. The same rules apply to ordinary structs, arrays, collection backing storage, typed callback environments, captured cells and bound receivers.
+
+Retaining requires an existing live reference. A thread must synchronize access to any variable that another thread might rebind, even when that variable holds a managed reference. For example, protect both reading and replacing a shared object field with the same mutex. A load followed by a retain cannot on its own prevent another worker from destroying the old referent between those two operations. Synchronize conflicting ordinary memory accesses, including closure captures. Do not mix atomic and ordinary accesses to the same concurrently accessed location. Break strong cycles explicitly and keep borrowed native memory alive through every worker access.
+
+Initialization before start is visible to the worker. A successful join observes the completed work. Mutex unlock publishes to the next lock. A task writes its result or exception before signaling completion. Synchronization establishes visibility for data protected by that protocol. Scheduling order, fairness and the order of concurrent Terminal output are unspecified.
+
+### Atomic instructions
+
+The following operations accept writable, naturally aligned native integer storage passed by ref. Supported types are char, byte, sbyte, short, ushort, int, uint, long, ulong, nint and nuint. Managed values, bool, floating point, enums, pointers and aggregates are unsupported atomic operands. Address checks reject misaligned storage before executing the instruction. Packed fields may be misaligned. The programmer must still supply live memory. Arithmetic wraps at the declared width.
+
+| Operation | Result |
+| --- | --- |
+| `atomicLoad(ref x)` | Current value |
+| `atomicStore(ref x, next)` | Void |
+| `atomicExchange(ref x, next)` | Previous value |
+| `atomicCompareExchange(ref x, expected, next)` | Observed previous value, replacing it only on equality |
+| `atomicIncrement(ref x)`, `atomicDecrement(ref x)` | Updated value |
+| `atomicAdd(ref x, delta)`, `atomicSubtract(ref x, delta)` | Updated value |
+| `atomicFence()` | Void |
+
+An optional final constant selects the order. The default is `MemoryOrder.Sequential` (0, LLVM seq_cst). `Relaxed` (1, monotonic) only provides atomicity and per-location ordering. `Acquire` (2) orders following accesses after the operation. `Release` (3) publishes preceding accesses. `AcquireRelease` (4) combines both. Acquire and release synchronize through the same atomic publication. Use the numeric codes without the standard library.
+
+Loads permit sequential, relaxed and acquire. Stores permit sequential, relaxed and release. Read-modify-write operations permit all five. Compare-exchange uses the same failure order except that release becomes relaxed and acquire-release becomes acquire. Fences permit all except relaxed. Unsupported orders and nonconstant orders are compilation errors.
+
+```code
+int ready = 0;
+atomicStore(ref ready, 1, MemoryOrder.Release);
+let published = atomicLoad(ref ready, MemoryOrder.Acquire);
+```
+
+### Runtime entries
+
+Process startup establishes a TLS key for programs with worker or native callback entry points. The outer entry installs a stack-owned frame with an exception slot and diagnostic caller location. Synchronous reentry reuses this frame. Fresh foreign entries detach on both success and failure. A program with only the main entry uses a single frame without TLS imports. Process arguments are initialized once before application code. The callback registry is shared by design. Registration claims a slot atomically and invocation retains its callable while synchronized with removal. The slot gate is released before running user code. Each invocation and each worker owns a reference through completion.
+
+A Thread captures exceptions before returning through the native ABI. Joining closes the native resource before rethrowing. Tasks capture failures individually, leaving their worker available for subsequent jobs. No CODE exception crosses an unmanaged stack frame. The runtime cannot recover from native memory corruption or OS faults.
+
+### Freestanding boundary
+
+| Layer | Current implementation | Required replacement for a new host |
+| --- | --- | --- |
+| CPU operations | Atomics.cs and Lifetime.cs lower to LLVM atomic instructions | Target instruction selection and alignment guarantees |
+| Scheduling and TLS | ThreadRuntime.cs adapts CreateThread and Windows TLS or pthread_create and pthread keys | Entry trampoline, per-thread storage, thread creation and ABI |
+| Synchronization and clocks | Threads.windows.code uses wait-by-address and kernel handles. Threads.linux.code uses private x86-64 futex operations, clock_gettime and pthread_join | Park-if-equal, wake, monotonic time, thread IDs, sleep, yield, join and CPU count |
+| Allocation and strings | Hosted malloc/free, C byte operations, number formatting, locales and parsing | Allocator, byte helpers, text and numeric routines |
+| Startup and shutdown | Native.cs links a hosted executable. LLVM.cs supplies main. Diagnostics.cs, Unwind.cs and the platform library use CRT streams, exit, abort and OS facilities | Entry point, image layout, arguments, error sink, panic and termination policy |
+
+Raw atomics on aligned locals lower directly without imports or runtime initialization. Dynamic safety checks can still require diagnostic support. The standard library's managed wrappers require allocation. Only the trusted ThreadHost library adapter may borrow ref int wait words for the duration of a native wait or wake. User native declarations continue to require explicit pointers.
+
+A standalone x86-64 UEFI target needs a tested PE/COFF EFI application subsystem, firmware calling convention and entry signature, relocation handling, stack and compiler helper support, a firmware allocator and console, and a link mode that excludes hosted imports. A kernel additionally needs memory-map handling, transition out of boot services, page tables, interrupts, CPU initialization, a scheduler, synchronization, thread-local storage and device services. Neither target is currently implemented. The hosted compiler still uses .NET and generated executables use native code.

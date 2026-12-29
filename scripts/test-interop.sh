@@ -6,7 +6,7 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/app" "$work/lib"
 cp tests/native/App.code "$work/app"
 cp tests/native/Bindings.code "$work/lib"
-cc -fPIC -shared tests/native/probe.c -o "$work/lib/libprobe.so"
+cc -pthread -fPIC -shared tests/native/probe.c -o "$work/lib/libprobe.so"
 dotnet build --nologo >/dev/null
 compiler="$PWD/CODE.CLI/bin/Debug/net10.0/codec.dll"
 repo="$PWD"
@@ -44,7 +44,9 @@ done
 echo 'PASS missing and incompatible library diagnostics'
 if command -v "${CLANG:-clang}" >/dev/null && command -v lld-link >/dev/null; then
     "${CLANG:-clang}" --target=x86_64-pc-windows-msvc -O2 -c "$repo/tests/native/probe.c" -o probe.obj
-    lld-link /dll /noentry /nodefaultlib /out:../lib/probe.dll probe.obj
+    printf '%s\n' "LIBRARY kernel32.dll" EXPORTS CreateThread WaitForSingleObject CloseHandle >kernel.def
+    lld-link /lib /machine:x64 /def:kernel.def /out:kernel.lib
+    lld-link /dll /noentry /nodefaultlib /out:../lib/probe.dll probe.obj kernel.lib
     build_target win-x64
     if [[ -n "${CODE_WINE:-}" ]]; then
         (cd bin/win-x64 && "$CODE_WINE" Demo.exe probe.dll) | tr -d '\r' | grep -Fx native-ok

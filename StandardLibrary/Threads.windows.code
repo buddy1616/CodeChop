@@ -1,0 +1,22 @@
+namespace ThreadHost {
+    extern "kernel32.dll" win64 "GetCurrentThreadId" int id();
+    extern "kernel32.dll" win64 "GetTickCount64" long now();
+    extern "kernel32.dll" win64 "Sleep" void sleepFor(int ms);
+    extern "kernel32.dll" win64 "SwitchToThread" int giveUp();
+    private extern "kernel32.dll" win64 "GetActiveProcessorCount" int active(ushort group);
+    private extern "kernel32.dll" win64 "WaitForSingleObject" int waitHandle(Pointer handle, int ms);
+    private extern "kernel32.dll" win64 "CloseHandle" int closeHandle(Pointer handle);
+    private extern "kernelbase.dll" win64 "WaitOnAddress" int waitAddress(ref int word, Pointer<int> expected, long size, int ms);
+    private extern "kernelbase.dll" win64 "WakeByAddressSingle" void wakeOne(ref int word);
+    private extern "kernelbase.dll" win64 "WakeByAddressAll" void wakeAll(ref int word);
+
+    int processors() { return active((ushort)65535); }
+    void park(ref int word, int expected, int ms) { waitAddress(ref word, @expected, 4, ms); }
+    void wake(ref int word, bool all) {
+        if (all) { wakeAll(ref word); }
+        else { wakeOne(ref word); }
+    }
+    bool joinHandle(Pointer handle) {
+        return waitHandle(handle, -1) == 0 && closeHandle(handle) != 0;
+    }
+}

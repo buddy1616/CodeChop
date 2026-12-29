@@ -38,6 +38,26 @@ Deploy the entire fresh publish folder. Self-contained publishing includes the .
 
 The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and LLVM.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
 
+## Phase 9 native concurrency
+
+```code
+let count = new Atomic<int>(0);
+let thread = new Thread(() => { count.increment(); });
+thread.start();
+thread.join();
+Terminal.sendLine(count.load());
+
+let pool = new ThreadPool(4);
+try {
+    let task = pool.submit<int>(() => { return 42; });
+    Terminal.sendLine(task.getResult());
+} finally { pool.shutdown(); }
+```
+
+Workers use native Windows or Linux threads. Join every started thread and shut down every pool. A failed worker throws into the caller at `join()` or `getResult()`. Atomic reference counts keep shared allocations alive. Protect mutable fields, captured variables and ordinary collections with synchronization.
+
+See the [threading API](StandardLibrary/README.md#threading), [memory model](SPEC.md#concurrency) and [host dependencies](SPEC.md#freestanding-boundary). Run `codec run tests/Phase9.code` for a stress test or `dotnet run --file tests/Integration.cs` for the compiler suite. On Linux, `bash scripts/test-lifetime.sh` instruments worker lifetimes and `SANITIZE=1 bash scripts/test-interop.sh` tests foreign callbacks. CODE currently targets hosted x64 executables.
+
 ## Phase 8.1 pointers, references and casts
 
 ```code

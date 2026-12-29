@@ -1,0 +1,125 @@
+namespace Threading {
+    class Cancellation {
+        private int requested;
+        void cancel() { atomicStore(ref requested, 1); }
+        bool isCancellationRequested() { return atomicLoad(ref requested) != 0; }
+    }
+
+    class Task<T> {
+        private Event completed = new Event();
+        private Cancellation local = new Cancellation();
+        private Cancellation group;
+        private () -> T work;
+        private Exception failure;
+        private T result;
+        private int started;
+        Task(() -> T action, Cancellation token) { work = action; group = token; }
+
+        void execute() {
+            if (atomicExchange(ref started, 1) != 0) { throw new InvalidOperationException("Task already started"); }
+            try {
+                if (isCancellationRequested()) { throw new OperationCanceledException(); }
+                result = work();
+            } catch (Exception error) { failure = error; }
+            finally { work = null; completed.set(); }
+        }
+        void cancel() { local.cancel(); }
+        bool isCancellationRequested() { return local.isCancellationRequested() || group.isCancellationRequested(); }
+        bool isCompleted() { return completed.wait(0); }
+        bool wait(int milliseconds) { return completed.wait(milliseconds); }
+        void wait() { completed.wait(); }
+        T getResult() {
+            completed.wait();
+            if (failure != null) { throw failure; }
+            return result;
+        }
+    }
+
+    class ThreadPool {
+        private Mutex gate = new Mutex();
+        private ConditionVariable ready = new ConditionVariable();
+        private ConditionVariable idle = new ConditionVariable();
+        private Queue<() -> void> queue = new Queue<() -> void>();
+        private List<Thread> workers = new List<Thread>();
+        private Cancellation group = new Cancellation();
+        private int pending;
+        private bool stopping;
+
+        ThreadPool(int count) {
+            if (count < 1) { throw new InvalidArgumentException("Worker count must be positive"); }
+            try {
+                for (int i = 0; i < count; i++) {
+                    let thread = new Thread(this.runWorker);
+                    thread.start();
+                    workers.add(thread);
+                }
+            } catch (Exception error) { shutdown(); throw; }
+        }
+        private void runWorker() {
+            while (true) {
+                () -> void job = null;
+                gate.lock();
+                try {
+                    while (queue.count == 0 && !stopping) { ready.wait(gate); }
+                    if (queue.count == 0) { return; }
+                    job = queue.dequeue();
+                } finally { gate.unlock(); }
+                try { job(); }
+                finally {
+                    gate.lock();
+                    pending--;
+                    if (pending == 0) { idle.notifyAll(); }
+                    gate.unlock();
+                }
+            }
+        }
+        private void schedule(() -> void job) {
+            gate.lock();
+            try {
+                if (stopping || isCancellationRequested()) { throw new InvalidOperationException("Pool closed"); }
+                queue.enqueue(job);
+                pending++;
+                ready.notifyOne();
+            } finally { gate.unlock(); }
+        }
+        Task<T> submit<T>(() -> T action) {
+            let task = new Task<T>(action, group);
+            schedule(task.execute);
+            return task;
+        }
+        Task<bool> post(() -> void action) {
+            return submit<bool>(() => { action(); return true; });
+        }
+        void cancel() { group.cancel(); }
+        bool isCancellationRequested() { return group.isCancellationRequested(); }
+        private void requireCaller() {
+            let me = ThreadHost.id();
+            foreach (worker in workers) {
+                if (worker.isAlive() && worker.getId() == me) {
+                    throw new InvalidOperationException("Pool worker cannot wait for its own pool");
+                }
+            }
+        }
+        void wait() {
+            requireCaller();
+            gate.lock();
+            try {
+                while (pending != 0) { idle.wait(gate); }
+            } finally { gate.unlock(); }
+        }
+        void shutdown() {
+            requireCaller();
+            gate.lock();
+            try {
+                if (stopping) { throw new InvalidOperationException("Pool already closed"); }
+                stopping = true;
+                ready.notifyAll();
+            } finally { gate.unlock(); }
+            Exception failure = null;
+            foreach (worker in workers) {
+                try { worker.join(); } catch (Exception error) { failure = error; }
+            }
+            if (failure != null) { throw failure; }
+        }
+    }
+}

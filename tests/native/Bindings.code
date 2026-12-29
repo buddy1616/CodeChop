@@ -3,6 +3,7 @@ native struct Block { byte flag; Point origin; ushort items[3]; Pointer<Point> l
 native struct Mixed { double a; int b; }
 native(1) struct Packed { byte prefix; int value; }
 namespace Probe {
+    extern "probe.dll" "libprobe.so" cdecl "invoke_foreign" int foreign(native cdecl (int)->int callback);
     extern "probe.dll" "libprobe.so" cdecl "numbers" ulong numbers(sbyte a, byte b, short c, ushort d, uint e, ulong f, nint g, nuint h);
     extern "probe.dll" "libprobe.so" cdecl "add_real" double add(float a, double b);
     extern "probe.dll" "libprobe.so" cdecl "output" void output(Pointer<int> value, Pointer<Pointer<int>> address);

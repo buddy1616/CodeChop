@@ -5,14 +5,18 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 | Phase | Focus |
 | --- | --- |
 | 8 | Native interoperability and external libraries |
-| 8.1 | Native pointers, reference parameters and explicit casts (current) |
-| 9 | Multithreading and concurrency |
+| 8.1 | Native pointers, reference parameters and explicit casts |
+| 9 | Native multithreading and concurrency (current) |
 | 10 | Compiled CODE libraries, metadata and package management |
 | 11 | Automatic native binding generation from C headers and Win32 metadata |
 | 12 | Optional .NET runtime hosting and managed assembly interoperability |
 | 13 | Cross-platform GUI and graphics |
 | 14 | CodeChop IDE written in CODE |
 | 15 | Self-hosting CODE compiler |
+
+## Future platform work
+
+The [host boundary](SPEC.md#freestanding-boundary) separates CPU atomics from the hosted thread, synchronization and TLS adapters. A separate freestanding target requires its own ABI, startup, allocation, diagnostics and platform services. UEFI and a standalone operating system remain long-term objectives. Phase 10 remains compiled CODE libraries.
 
 ## Follow-up work
 

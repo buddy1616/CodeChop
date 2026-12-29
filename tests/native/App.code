@@ -11,6 +11,16 @@ native cdecl (int)->int capture(int start) {
     return nativeCallback<native cdecl (int)->int>((int n) => { start += n; return start; });
 }
 void callbacks() {
+    let caller = Threading.getCurrentThreadId();
+    let visits = new Atomic<int>(0);
+    let external = nativeCallback<native cdecl (int)->int>((int n) => {
+        visits.increment();
+        if (n < 0) { throw new Exception("foreign failure"); }
+        if (Threading.getCurrentThreadId() == caller) { return -1; }
+        return n + visits.load();
+    });
+    try { verify(Probe.foreign(external) == 9, "foreign attachment"); }
+    finally { releaseCallback(external); }
     let fn = nativeCallback<native cdecl (int)->int>(plus);
     Probe.remember(fn);
     verify(Probe.invoke(2) == 3, "namespace callback");

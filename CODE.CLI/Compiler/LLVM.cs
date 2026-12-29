@@ -121,11 +121,14 @@ sealed partial class LLVM(NativeTarget target)
             code.AppendLine("define i32 @main(i32 %argc, ptr %argv) {");
             Line("store ptr %argv, ptr @code.argv");
         }
+        if (Concurrent) AttachMain();
         Line($"call void @{Name(compilation.Entry)}()");
         Unhandled();
         Line("ret i32 0");
         code.AppendLine("}");
+        if (workers) EmitWorker();
         EmitCallbacks();
+        EmitThreadState();
         EmitParsers();
         EmitFormatters();
         EmitLifetimeHelpers();
@@ -376,14 +379,14 @@ sealed partial class LLVM(NativeTarget target)
         if (!inLibrary && f.Import == null && program.IsLibrary(f))
         {
             tracksCaller = true;
-            caller = Temp("load ptr, ptr @code.caller");
+            caller = Temp($"load ptr, ptr {Temp("call ptr @code.caller()")}");
             var location = Literal($"  Called from: {Position(site)}\n");
-            Line($"store ptr {location}, ptr @code.caller");
+            Line($"store ptr {location}, ptr {Temp("call ptr @code.caller()")}");
         }
         string result = "";
         if (f.Result == Kind.Void) Line(call);
         else result = Temp(call);
-        if (caller != null) Line($"store ptr {caller}, ptr @code.caller");
+        if (caller != null) Line($"store ptr {caller}, ptr {Temp("call ptr @code.caller()")}");
         CheckPending();
         if (f.Import != null && f.Result == Kind.String) result = Concat(result, Literal(""));
         for (int i = 0; i < values.Length; i++) Release(f.Parameters[i].Type, values[i]);
@@ -456,6 +459,14 @@ sealed partial class LLVM(NativeTarget target)
             case Update u: return Write(u.Target, u.Source, true, u.Postfix);
             case Previous: return previous.Peek();
             case Refine r: return EmitValue(r.Source);
+            case AtomicOp atom: return EmitAtomic(atom);
+            case StartWorker worker:
+                workers = true;
+                var callback = EvaluateHeld(worker.Callback);
+                Guard(callback);
+                var handle = Temp($"call ptr @code.start(ptr {callback})");
+                Release(worker.Callback.Type, callback);
+                return handle;
             case CheckedCast check: return CheckObject(check);
             case ParseValue parse: return ParsePrimitive(parse);
             case Inspect test: return InspectType(test);

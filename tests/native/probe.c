@@ -29,3 +29,37 @@ API void change(Point *p){p->x=81;}
 static int (*saved)(int);
 API void remember(int (*fn)(int)){ saved=fn; }
 API int invoke_saved(int value){return saved(value);}
+
+// Enter the same registered CODE thunk twice on a foreign thread. A failure
+// on the first entry must not leave pending state for the next entry.
+#ifdef _WIN32
+__declspec(dllimport) void *CreateThread(void *, unsigned long long,
+    unsigned long (*)(void *), void *, unsigned long, void *);
+__declspec(dllimport) unsigned long WaitForSingleObject(void *, unsigned long);
+__declspec(dllimport) int CloseHandle(void *);
+#define THREAD_RESULT unsigned long
+#else
+#include <pthread.h>
+#define THREAD_RESULT void *
+#endif
+struct invocation { int (*callback)(int); int result; };
+static THREAD_RESULT run_foreign(void *context) {
+    struct invocation *job = context;
+    int first = job->callback(-1);
+    job->result = first == 0 ? job->callback(7) : -1;
+    return 0;
+}
+API int invoke_foreign(int (*callback)(int)) {
+    struct invocation job = {callback, -1};
+#ifdef _WIN32
+    void *thread = CreateThread(0, 0, run_foreign, &job, 0, 0);
+    if (!thread) return -1;
+    WaitForSingleObject(thread, 0xffffffff);
+    CloseHandle(thread);
+#else
+    pthread_t thread;
+    if (pthread_create(&thread, 0, run_foreign, &job)) return -1;
+    pthread_join(thread, 0);
+#endif
+    return job.result;
+}
