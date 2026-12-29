@@ -90,13 +90,13 @@ namespace Directory {
 }
 namespace File {
     namespace Native {
-        extern "msvcrt.dll" "libc.so.6" cdecl "fclose" int close(ptr stream);
-        extern "msvcrt.dll" "libc.so.6" cdecl "fgetc" int read(ptr stream);
-        extern "msvcrt.dll" "libc.so.6" cdecl "fputc" int write(int b, ptr stream);
-        extern "msvcrt.dll" "libc.so.6" cdecl "ferror" int failed(ptr stream);
+        extern "msvcrt.dll" "libc.so.6" cdecl "fclose" int close(Pointer stream);
+        extern "msvcrt.dll" "libc.so.6" cdecl "fgetc" int read(Pointer stream);
+        extern "msvcrt.dll" "libc.so.6" cdecl "fputc" int write(int b, Pointer stream);
+        extern "msvcrt.dll" "libc.so.6" cdecl "ferror" int failed(Pointer stream);
     }
     bool exists(string path) { return Platform.kind(path) == 8; }
-    private ptr openStream(string path, string mode) {
+    private Pointer openStream(string path, string mode) {
         Path.validate(path);
         let stream = Platform.open(path, mode);
         if (stream == null) {
@@ -118,7 +118,7 @@ namespace File {
                     for (int i = 0; i < size; i++) { larger[i] = buffer[i]; }
                     buffer = larger;
                 }
-                buffer[size] = byte(next);
+                buffer[size] = (byte)next;
                 size++;
                 next = Native.read(stream);
             }
@@ -131,20 +131,20 @@ namespace File {
     string readAllText(string path) {
         let bytes = readAllBytes(path);
         if (!NativeString.validText(bytes)) { throw new IOException("Expected NUL-free UTF-8 text in " + path); }
-        let data = Buffers.reserve(long(bytes.length) + 1);
+        let data = Buffers.reserve((long)bytes.length + 1);
         try {
             for (int i = 0; i < bytes.length; i++) {
-                data[i] = int(bytes[i]);
+                ((Pointer<byte>)data)[i] = bytes[i];
             }
-            data[bytes.length] = 0;
-            return string(data);
+            ((Pointer<byte>)data)[bytes.length] = (byte)(0);
+            return Buffers.copyUtf8(data);
         } finally { Buffers.release(data); }
     }
     private void writeStream(string path, string mode, byte[] content) {
         let stream = openStream(path, mode);
         try {
             foreach (b in content) {
-                if (Native.write(int(b), stream) < 0) { throw new IOException("Cannot write " + path); }
+                if (Native.write((int)b, stream) < 0) { throw new IOException("Cannot write " + path); }
             }
         } finally {
             if (Native.close(stream) != 0) { throw new IOException("Cannot close " + path); }
@@ -152,7 +152,7 @@ namespace File {
     }
     private byte[] encode(string text) {
         let bytes = new byte[text.length];
-        for (int i = 0; i < bytes.length; i++) { bytes[i] = byte(text[i]); }
+        for (int i = 0; i < bytes.length; i++) { bytes[i] = (byte)text[i]; }
         return bytes;
     }
     void writeAllBytes(string path, byte[] content) { writeStream(path, "wb", content); }
@@ -160,7 +160,7 @@ namespace File {
         let bytes = new byte[content.length];
         for (int i = 0; i < bytes.length; i++) {
             if (content[i] < 0 || content[i] > 255) { throw new InvalidArgumentException("Invalid byte."); }
-            bytes[i] = byte(content[i]);
+            bytes[i] = (byte)content[i];
         }
         writeStream(path, "wb", bytes);
     }

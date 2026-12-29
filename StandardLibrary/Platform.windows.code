@@ -1,38 +1,38 @@
 // Win64 uses UTF-16 paths, environment strings and command lines.
 namespace Platform {
-    extern "kernel32.dll" win64 "MultiByteToWideChar" int decode(int page, int flags, string input, int size, ptr output, int capacity);
-    extern "kernel32.dll" win64 "WideCharToMultiByte" int encode(int page, int flags, ptr input, int size, ptr output, int capacity, ptr fallback, ptr used);
-    extern "kernel32.dll" win64 "GetFileAttributesW" int attributes(ptr path);
-    extern "kernel32.dll" win64 "FindFirstFileW" long first(ptr pattern, ptr data);
-    extern "kernel32.dll" win64 "FindNextFileW" int next(long handle, ptr data);
+    extern "kernel32.dll" win64 "MultiByteToWideChar" int decode(int page, int flags, string input, int size, Pointer output, int capacity);
+    extern "kernel32.dll" win64 "WideCharToMultiByte" int encode(int page, int flags, Pointer input, int size, Pointer output, int capacity, Pointer fallback, Pointer used);
+    extern "kernel32.dll" win64 "GetFileAttributesW" int attributes(Pointer path);
+    extern "kernel32.dll" win64 "FindFirstFileW" long first(Pointer pattern, Pointer data);
+    extern "kernel32.dll" win64 "FindNextFileW" int next(long handle, Pointer data);
     extern "kernel32.dll" win64 "FindClose" int close(long handle);
     extern "kernel32.dll" win64 "GetLastError" int errorCode();
-    extern "kernel32.dll" win64 "GetModuleFileNameW" int moduleName(ptr handle, ptr buffer, int size);
-    extern "kernel32.dll" win64 "GetEnvironmentVariableW" int variable(ptr name, ptr buffer, int size);
-    extern "kernel32.dll" win64 "SetEnvironmentVariableW" int assign(ptr name, ptr value);
-    extern "kernel32.dll" win64 "GetCommandLineW" ptr command();
-    extern "shell32.dll" win64 "CommandLineToArgvW" ptr arguments(ptr line, ptr count);
-    extern "kernel32.dll" win64 "LocalFree" ptr dispose(ptr buffer);
-    extern "msvcrt.dll" cdecl "_wfopen" ptr fopen(ptr path, ptr mode);
-    extern "msvcrt.dll" cdecl "_wremove" int unlink(ptr path);
-    extern "msvcrt.dll" cdecl "_wrename" int rename(ptr source, ptr destination);
-    extern "msvcrt.dll" cdecl "_wmkdir" int mkdir(ptr path);
-    extern "msvcrt.dll" cdecl "_wrmdir" int rmdir(ptr path);
-    extern "msvcrt.dll" cdecl "_wchdir" int chdir(ptr path);
-    extern "msvcrt.dll" cdecl "_wgetcwd" ptr cwd(ptr buffer, int size);
-    extern "msvcrt.dll" cdecl "_wfullpath" ptr full(ptr buffer, ptr path, long size);
-    extern "msvcrt.dll" cdecl "_errno" ptr errorNumber();
+    extern "kernel32.dll" win64 "GetModuleFileNameW" int moduleName(Pointer handle, Pointer buffer, int size);
+    extern "kernel32.dll" win64 "GetEnvironmentVariableW" int variable(Pointer name, Pointer buffer, int size);
+    extern "kernel32.dll" win64 "SetEnvironmentVariableW" int assign(Pointer name, Pointer value);
+    extern "kernel32.dll" win64 "GetCommandLineW" Pointer command();
+    extern "shell32.dll" win64 "CommandLineToArgvW" Pointer arguments(Pointer line, Pointer count);
+    extern "kernel32.dll" win64 "LocalFree" Pointer dispose(Pointer buffer);
+    extern "msvcrt.dll" cdecl "_wfopen" Pointer fopen(Pointer path, Pointer mode);
+    extern "msvcrt.dll" cdecl "_wremove" int unlink(Pointer path);
+    extern "msvcrt.dll" cdecl "_wrename" int rename(Pointer source, Pointer destination);
+    extern "msvcrt.dll" cdecl "_wmkdir" int mkdir(Pointer path);
+    extern "msvcrt.dll" cdecl "_wrmdir" int rmdir(Pointer path);
+    extern "msvcrt.dll" cdecl "_wchdir" int chdir(Pointer path);
+    extern "msvcrt.dll" cdecl "_wgetcwd" Pointer cwd(Pointer buffer, int size);
+    extern "msvcrt.dll" cdecl "_wfullpath" Pointer full(Pointer buffer, Pointer path, long size);
+    extern "msvcrt.dll" cdecl "_errno" Pointer<int> errorNumber();
 
-    ptr wide(string text) {
+    Pointer wide(string text) {
         let capacity = text.length + 1;
-        let data = Buffers.reserve(long(capacity) * 2);
+        let data = Buffers.reserve((long)capacity * 2);
         if (decode(65001, 8, text, -1, data, capacity) == 0) {
             Buffers.release(data);
             throw new InvalidArgumentException("Invalid UTF-8 input.");
         }
         return data;
     }
-    string utf8(ptr data) {
+    string utf8(Pointer data) {
         int capacity = encode(65001, 128, data, -1, null, 0, null, null);
         if (capacity <= 0) { throw new IOException("Invalid UTF-16 input."); }
         let bytes = Buffers.reserve(capacity);
@@ -52,7 +52,7 @@ namespace Platform {
         if (flags / 16 % 2 == 1) { return 4; }
         return 8;
     }
-    ptr open(string path, string mode) {
+    Pointer open(string path, string mode) {
         let p = wide(path);
         try {
             let m = wide(mode);
@@ -138,7 +138,7 @@ namespace Environment {
         let vector = Platform.arguments(Platform.command(), size);
         try {
             if (vector == null) { throw new IOException("Cannot read arguments."); }
-            int count = size[0] + size[1] * 256 - 1;
+            int count = ((Pointer<byte>)size)[0] + ((Pointer<byte>)size)[1] * 256 - 1;
             let result = new string[count];
             for (int i = 0; i < count; i++) {
                 result[i] = Platform.utf8(Buffers.pointerAt(vector + (i + 1) * 8));
@@ -178,12 +178,12 @@ namespace Environment {
 }
 
 namespace Loader {
-    private extern "kernel32.dll" win64 "LoadLibraryW" ptr loadRaw(ptr path);
-    extern "kernel32.dll" win64 "GetProcAddress" ptr lookup(ptr handle, string name);
-    private extern "kernel32.dll" win64 "FreeLibrary" int closeRaw(ptr handle);
-    ptr load(string path) {
+    private extern "kernel32.dll" win64 "LoadLibraryW" Pointer loadRaw(Pointer path);
+    extern "kernel32.dll" win64 "GetProcAddress" Pointer lookup(Pointer handle, string name);
+    private extern "kernel32.dll" win64 "FreeLibrary" int closeRaw(Pointer handle);
+    Pointer load(string path) {
         let data = Platform.wide(path);
         try { return loadRaw(data); } finally { Buffers.release(data); }
     }
-    bool unload(ptr handle) { return closeRaw(handle) != 0; }
+    bool unload(Pointer handle) { return closeRaw(handle) != 0; }
 }

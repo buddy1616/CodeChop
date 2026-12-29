@@ -61,7 +61,8 @@ public sealed partial class Compilation
     }
     CodeType NativeFunction(CallbackContext syntax, string convention, string scope, Location at)
     {
-        var types = syntax.spec().Select(s => ResolveType(s, scope, at)).ToArray();
+        if (syntax.callbackParam().Any(p => p.modifier != null)) throw Problem(at, "Use Pointer<T> for native output parameters");
+        var types = syntax.callbackParam().Select(p => ResolveType(p.spec(), scope, at)).Append(ResolveType(syntax.spec(), scope, at)).ToArray();
         if (types[..^1].Any(t => !t.Native() || t.Record != null) || types[^1].Counted || types[^1].Record != null)
             throw Problem(at, "Native function references require scalar ABI types");
         var name = convention + "(" + Key(types[..^1]) + ")->" + types[^1];

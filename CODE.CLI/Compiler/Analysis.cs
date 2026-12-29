@@ -30,7 +30,7 @@ public sealed partial class Compilation
     readonly Dictionary<Function, ChainContext[]> chains = [];
     readonly Dictionary<ClassDef, FieldContext[]> initializers = [];
     readonly Dictionary<Function, StatementContext[]> definitions = [];
-    readonly Dictionary<string, Kind> types = Enum.GetValues<Kind>().Where(k => k < Kind.Object).ToDictionary(k => k.ToString().ToLowerInvariant());
+    readonly Dictionary<string, Kind> types = Enum.GetValues<Kind>().Where(k => k < Kind.Ptr).ToDictionary(k => k.ToString().ToLowerInvariant());
     readonly HashSet<Function> library = [];
     internal bool IsLibrary(Function f) => library.Contains(f);
     string file = "";
@@ -41,6 +41,7 @@ public sealed partial class Compilation
         IEnumerable<(string Path, string Text)>? standard = null, string defaultNamespace = "main")
     {
 
+        types.Add("Pointer", Kind.Ptr);
         defaultSpace = defaultNamespace;
         if (string.IsNullOrEmpty(defaultSpace) || !Regex.IsMatch(defaultSpace, @"^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*$") || defaultSpace.Split('.')[0] == "struct")
         {
@@ -54,7 +55,9 @@ public sealed partial class Compilation
         }
         StatementContext[] top = [];
         Location start = new(project, 1, 1);
-        void Discover((string Path, string Text) source, bool lib)
+        var typeNames = types.Keys.ToHashSet();
+        var inputs = new List<(string Path, bool Library, CommonTokenStream Tokens, Errors Listener)>();
+        void Scan((string Path, string Text) source, bool lib)
         {
             file = source.Path;
             var listener = new Errors(file, Errors);
@@ -62,7 +65,17 @@ public sealed partial class Compilation
             lexer.RemoveErrorListeners();
             lexer.AddErrorListener(listener);
             var tokens = new CommonTokenStream(lexer);
-            var parser = new CodeParser(tokens);
+            tokens.Fill();
+            var all = tokens.GetTokens();
+            for (int i = 1; i < all.Count; i++)
+                if (all[i].Type == CodeParser.ID && all[i - 1].Text is "class" or "struct" or "enum" or "def")
+                    typeNames.Add(all[i].Text);
+            inputs.Add((source.Path, lib, tokens, listener));
+        }
+        void Discover(string path, bool lib, CommonTokenStream tokens, Errors listener)
+        {
+            file = path;
+            var parser = new CodeParser(tokens) { TypeNames = typeNames };
             parser.RemoveErrorListeners();
             parser.AddErrorListener(listener);
             int before = Errors.Count;
@@ -85,8 +98,9 @@ public sealed partial class Compilation
                 start = At(top[0]);
             }
         }
-        foreach (var source in sources) Discover(source, false);
-        foreach (var source in standard ?? []) Discover(source, true);
+        foreach (var source in sources) Scan(source, false);
+        foreach (var source in standard ?? []) Scan(source, true);
+        foreach (var input in inputs) Discover(input.Path, input.Library, input.Tokens, input.Listener);
         if (Errors.Count > 0) return;
 
         foreach (var (key, a) in aliases.ToArray())
@@ -274,6 +288,7 @@ public sealed partial class Compilation
         // visibility of its arguments. Check them where that type escapes.
         if (classes.TryGetValue(Parent(key), out var owner) && classArguments.ContainsKey(owner)
             && environment.Values.Contains(type)) return;
+        if (type.Tag == Kind.Ref) { ValidateSignature(key, type.Referent, at); return; }
         if (type.Array != null) { ValidateSignature(key, type.Array.Element, at); return; }
         if (type.Enum != null && !Accessible(type.Enum.Name, Boundary(policies, key))) Errors.Add(new(at, "Signature exposes inaccessible type " + type));
         if (type.Tag != Kind.Object) return;
@@ -312,8 +327,8 @@ public sealed partial class Compilation
 
         Parameter[] Parameters(ParamContext[] parameters)
         {
-            var args = parameters.Select(p => new Parameter(p.ID().GetText(), TypeOf(p.spec()))).ToArray();
-            if (args.Any(p => p.Type == Kind.Void || p.Name is "this" or "base") || args.DistinctBy(p => p.Name).Count() != args.Length)
+            var args = parameters.Select(p => new Parameter(p.ID().GetText(), TypeOf(p.spec()).ByRef(p.modifier != null))).ToArray();
+            if (args.Any(p => p.Type.Referent == Kind.Void || p.Name is "this" or "base") || args.DistinctBy(p => p.Name).Count() != args.Length)
                 Error(d, "Invalid or duplicate parameter");
             return args;
         }
@@ -377,7 +392,7 @@ public sealed partial class Compilation
             if (f.external() is { } ext)
             {
                 var names = ext.STRING().Select(t => t.GetText().Trim('"')).ToArray();
-                if (f.block() != null || owner != null || result.Tag is Kind.Object or Kind.Array || parameters.Any(p => p.Type.Tag is Kind.Object or Kind.Array) || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
+                if (f.block() != null || owner != null || result.Tag is Kind.Object or Kind.Array || parameters.Any(p => p.Type.Tag is Kind.Object or Kind.Array or Kind.Ref) || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
                     || !Regex.IsMatch(names[^1], @"^[A-Za-z_][A-Za-z0-9_]*$"))
                     Error(f, "Invalid external declaration or native name");
                 if (ext.convention.Text == "&" && (parameters.Length != 0 || result.Tag != Kind.Pointer))

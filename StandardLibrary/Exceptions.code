@@ -6,6 +6,11 @@ namespace Exceptions {
         Exception(string message) { this.message = message; }
     }
 
+    class InvalidCastException : Exception {
+        InvalidCastException() {}
+        InvalidCastException(string message) : Exception(message) {}
+    }
+
     class IndexOutOfBoundsException : Exception {
         IndexOutOfBoundsException() {}
         IndexOutOfBoundsException(string message) : Exception(message) {}

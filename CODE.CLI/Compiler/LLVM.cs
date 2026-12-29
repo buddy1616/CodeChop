@@ -11,6 +11,7 @@ sealed partial class LLVM(NativeTarget target)
     public IEnumerable<IGrouping<string, string>> Libraries =>
         imports.Keys.GroupBy(name => imports[name].Library);
     int serial;
+    bool copyUtf8;
 
 
     static string TypeOf(CodeType k) => k.Tag switch
@@ -24,7 +25,7 @@ sealed partial class LLVM(NativeTarget target)
         Kind.Double => "double",
         Kind.Char or Kind.Byte or Kind.Sbyte => "i8",
         Kind.Bool => "i1",
-        Kind.String or Kind.Ptr or Kind.Pointer or Kind.NativeFn or Kind.Array or Kind.Object => "ptr",
+        Kind.Ref or Kind.String or Kind.Ptr or Kind.Pointer or Kind.NativeFn or Kind.Array or Kind.Object => "ptr",
         Kind.Void => "void",
         _ => throw new ArgumentException()
     };
@@ -78,7 +79,12 @@ sealed partial class LLVM(NativeTarget target)
                     throw new InvalidDataException($"{ext.Convention} requires a Windows target");
                 if ((target.Windows ? ext.Windows : ext.Linux) == "code.runtime")
                 {
-                    if (ext.Export == "code_load_pointer" && result == "ptr" && types is ["ptr"])
+                    if (ext.Export == "code_copy_utf8" && f.Result == Kind.String && types is ["ptr"])
+                    {
+                        if (!copyUtf8) module.AppendLine("define internal ptr @code_copy_utf8(ptr %p) { ret ptr %p }");
+                        copyUtf8 = true;
+                    }
+                    else if (ext.Export == "code_load_pointer" && result == "ptr" && types is ["ptr"])
                         module.AppendLine("define internal ptr @code_load_pointer(ptr %address) { %value = load ptr, ptr %address, align 1 ret ptr %value }");
                     else if (!target.Windows && ext.Export == "code_arguments" && result == "ptr" && types.Length == 0)
                         module.AppendLine("define internal ptr @code_arguments() { %value = load ptr, ptr @code.argv ret ptr %value }");
@@ -120,6 +126,7 @@ sealed partial class LLVM(NativeTarget target)
         Line("ret i32 0");
         code.AppendLine("}");
         EmitCallbacks();
+        EmitParsers();
         EmitFormatters();
         EmitLifetimeHelpers();
         EmitDiagnostics();
@@ -249,6 +256,25 @@ sealed partial class LLVM(NativeTarget target)
 
     string Typed(Value v) => TypeOf(v.Type) + " " + EmitValue(v);
     // Keep receiver storage alive across RHS evaluation, including calls that replace a field.
+    // Keep each referenced member or array owner live through the call.
+    // Exceptional edges release the same owners via the held stack.
+    string[] CallArguments(Value[] arguments, out List<Action> releases)
+    {
+        releases = [];
+        var values = new string[arguments.Length];
+        for (int i = 0; i < arguments.Length; i++)
+        {
+            if (arguments[i] is RefArgument r)
+            {
+                var location = Locate(r.Target);
+                values[i] = location.Address;
+                releases.Add(location.Done);
+            }
+            else values[i] = EvaluateHeld(arguments[i]);
+        }
+        return values;
+    }
+
     (string Address, Action Done) Locate(Place place)
     {
         switch (place)
@@ -260,6 +286,8 @@ sealed partial class LLVM(NativeTarget target)
             case NativeMember member when member.Owner is Place owner:
                 var (parent, release) = Locate(owner);
                 return (Temp($"getelementptr i8, ptr {parent}, i64 {member.Field.Offset}"), release);
+            case Load { Slot.IsRef: true } alias:
+                return (Temp($"load ptr, ptr %s{alias.Slot.Id}"), () => { });
             case Load { Slot.Box: { } field } l:
                 return (FieldAddress(field, Temp($"load ptr, ptr %s{l.Slot.Id}")), () => { });
             case Load l: return ($"%s{l.Slot.Id}", () => { });
@@ -428,16 +456,19 @@ sealed partial class LLVM(NativeTarget target)
             case Update u: return Write(u.Target, u.Source, true, u.Postfix);
             case Previous: return previous.Peek();
             case Refine r: return EmitValue(r.Source);
+            case CheckedCast check: return CheckObject(check);
+            case ParseValue parse: return ParsePrimitive(parse);
             case Inspect test: return InspectType(test);
             case ProjectView projection: return RouteValue(projection, EmitValue(projection.Source), false).Pointer;
             case Adjust a:
                 return AdjustAddress(EmitValue(a.Source), a.Source.Type.Class!, a.Path);
             case Construct n:
                 var start = held.Count;
-                var args = n.Arguments.Select(EvaluateHeld).ToArray();
+                var args = CallArguments(n.Arguments, out var ctorRefs);
                 var obj = Allocate(n.Class);
                 Hold(n.Type, obj);
                 Call(n.Constructor, obj, args);
+                foreach (var finish in ctorRefs) finish();
                 Forget(start);
                 Hold(n.Type, obj);
                 foreach (var init in n.Fields)
@@ -456,13 +487,14 @@ sealed partial class LLVM(NativeTarget target)
                     (receiver, dynamicSlot) = RouteValue(p, EmitValue(p.Source), false);
                 else if (i.Receiver != null) receiver = EmitValue(i.Receiver);
                 if (i.Receiver != null) Hold(i.Receiver.Type, receiver!);
-                var result = Call(i.Target, receiver, i.Arguments.Select(EvaluateHeld).ToArray(), i.Virtual, dynamicSlot);
+                var result = Call(i.Target, receiver, CallArguments(i.Arguments, out var refs), i.Virtual, dynamicSlot);
+                foreach (var finish in refs) finish();
                 if (i.Receiver != null) Release(i.Receiver.Type, receiver!);
                 return result;
             case FormatValue format: return FormatPrimitive(format.Source);
             case ConvertValue cast:
                 var from = cast.Source.Type.Tag;
-                if (cast.Type == Kind.String) return Concat(EmitValue(cast.Source), Literal(""));
+
                 var destination = cast.Type.Tag;
                 if (TypeOf(from) == type) return EmitValue(cast.Source);
                 bool fromFp = from is Kind.Float or Kind.Double;
@@ -471,8 +503,8 @@ sealed partial class LLVM(NativeTarget target)
                 {
                     (true, true) => from == Kind.Float ? "fpext" : "fptrunc",
                     (true, false) => destination.Unsigned() ? "fptoui" : "fptosi",
-                    (false, true) => from.Unsigned() ? "uitofp" : "sitofp",
-                    _ => cast.Source.Type.Size() > cast.Type.Size() ? "trunc" : from.Unsigned() ? "zext" : "sext"
+                    (false, true) => (from == Kind.Bool || from.Unsigned()) ? "uitofp" : "sitofp",
+                    _ => cast.Source.Type.Size() > cast.Type.Size() ? "trunc" : (from == Kind.Bool || from.Unsigned()) ? "zext" : "sext"
                 };
                 return Temp($"{op} {Typed(cast.Source)} to {type}");
             case Operation o: return Binary(o);

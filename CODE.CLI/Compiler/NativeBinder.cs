@@ -29,6 +29,8 @@ public sealed partial class Compilation
             AddressOf => true,
             Load local => local.Slot.BorrowsFrame,
             ShiftPointer shift => Borrowed(shift.Base),
+            PointerOffset offset => Borrowed(offset.Address),
+            ConvertValue convert => Borrowed(convert.Source),
             NativeCast cast => Borrowed(cast.Source),
             RecordInit record => record.Items.Any(i => Borrowed(i.Value)),
             NativeMember m when m.Type.PointerLike() || m.Type.Record != null => Borrowed(m.Owner),
@@ -44,7 +46,7 @@ public sealed partial class Compilation
             if (!Borrowed(value)) return;
             Value root = destination;
             while (root is NativeMember member) root = member.Owner;
-            if (root is not Load local || local.Slot.Box != null)
+            if (root is not Load local || local.Slot.IsRef || local.Slot.Box != null)
                 throw Fail(node, "Cannot store a borrowed frame address outside a native local");
             local.Slot.BorrowsFrame = true;
         }
@@ -53,7 +55,7 @@ public sealed partial class Compilation
         {
             var root = value;
             while (root is NativeMember m) root = m.Owner;
-            if (root is Load local && local.Type.Native() && local.Slot.Box == null)
+            if (root is Load local && local.Type.Native() && !local.Slot.IsRef && local.Slot.Box == null)
                 local.Slot.AddressTaken = true;
             else if (root is not Indirect) throw Fail(node, "Address requires an uncaptured native local or native memory");
             if (value is not Place storage) throw Fail(node, "Expected addressable storage");
@@ -64,6 +66,7 @@ public sealed partial class Compilation
         {
             var amount = Require(node, offset, Kind.Long);
             if (negative) amount = new Operation(Kind.Long, "-", new Constant(Kind.Long, "0"), amount);
+            if (pointer.Type == Kind.Ptr) return new PointerOffset(pointer, amount);
             return new ShiftPointer(pointer, amount, pointer.Type);
         }
 
@@ -78,15 +81,6 @@ public sealed partial class Compilation
             }
             if (types?.spec().Length != 1) throw Fail(node, "Expected one native type argument");
             var target = index.ResolveType(types.spec(0), scopeName, At(node));
-            if (name == "nativeCast")
-            {
-                var source = Expr(args[0]);
-                bool PointerOperand(CodeType t) => t.PointerLike() || t.Signature != null;
-                bool Integer(CodeType t) => Numeric(t) && t.Size() == 8 && t != Kind.Double;
-                if (!(PointerOperand(source.Type) && (PointerOperand(target) || Integer(target)) ||
-                     Integer(source.Type) && PointerOperand(target))) throw Fail(node, "Invalid native pointer conversion");
-                return new NativeCast(source, target);
-            }
             var signature = target.Signature?.Contract ?? throw Fail(node, "Expected native callback type");
             var managed = index.Callback(signature.Parameters.Select(p => p.Type).ToArray(), signature.Result, At(node));
             var value = Expected(args[0], managed.Type);

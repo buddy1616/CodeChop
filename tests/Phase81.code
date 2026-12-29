@@ -1,0 +1,95 @@
+native struct Point { int x; int y; }
+enum State { Ready = 2 }
+class Entity { int id; }
+class Named { string name = "Ada"; }
+class Person : Named, Entity {
+    string toString() { return name; }
+}
+class Holder { Entity item; }
+class Left : Entity {}
+class Right : Entity {}
+class Joined : Left as left, Right as right {}
+
+void swap<T>(ref T first, ref T second) {
+    let temp = first;
+    first = second;
+    second = temp;
+}
+
+void add(ref int n) { n++; }
+void change(int n) { n = 0; }
+void change(ref int n) { add(ref n); }
+void set(ref Point p) { p.x = 11; }
+void advance(ref Pointer<int> p) { p++; }
+void replace(ref Entity e) { e = new Person(); e.id = 42; }
+void apply((ref int) -> void f, ref int n) { f(ref n); }
+void verify(bool ok) { if (!ok) { throw new Exception("Phase 8.1 check failed"); } }
+
+class Program {
+    void main() {
+        let first = "a" + "b";
+        let second = "c" + "d";
+        swap(ref first, ref second);
+        verify(first == "cd" && second == "ab");
+        int n = 10;
+        change(n);
+        change(ref n);
+        (ref int) -> void inc = change;
+        apply(inc, ref n);
+        apply((ref int k) => { k++; }, ref n);
+        verify(n == 13);
+        let twice = (int x) => x * 2;
+        verify((n) - 3 * 2 == 7 && (twice)(4) == 8);
+        Point point;
+        set(ref point);
+        Pointer<Point> pos = @point;
+        pos.value.y = 14;
+        Pointer<int> p = @pos.value.x;
+        Pointer<Pointer<int>> q = @p;
+        advance(ref p);
+        verify(q.value.value == 14 && p - @point.x == 1);
+        p--;
+        p[1] = 15;
+        verify(point.y == 15 && p.value == 11 && sizeof(Pointer) == 8 && sizeof(Pointer<Point>) == 8);
+        Pointer raw = (Pointer)p;
+        raw++;
+        verify(raw - (Pointer)p == 1 && ((Pointer<int>)(raw + 3)).value == 15);
+        verify((Pointer<int>)(nuint)p == p && (Pointer<int>)null == null);
+        Entity item = new Entity();
+        let old = item;
+        replace(ref item);
+        let holder = new Holder();
+        replace(ref holder.item);
+        Entity[] items = [old];
+        replace(ref items[0]);
+        verify(old.id == 0 && holder.item.id == 42 && items[0].id == 42);
+        let person = (Person)item;
+        let both = (Entity & Named)item;
+        verify(person == item && (Named)item == person && both.id == 42 && person.toString() == "Ada");
+        let joined = new Joined();
+        Entity x = (Entity)joined.left;
+        Entity y = (Entity)joined.right;
+        x.id = 12;
+        y.id = 34;
+        verify(x.id + y.id == 46 && (Joined)x == y);
+        Entity empty = null;
+        verify((Person)empty == null);
+        verify((int)3.75 == 3 && (int)true == 1 && (bool)-1 && (int)'A' == 65);
+        verify((string)(char)"é" == "é" && (bool)"true" && !(bool)"false");
+        verify((State)"Ready" == (State)2 && (int)(State)"-1" == -1);
+        verify((int)"-2147483648" == -2147483647 - 1 && (ulong)"18446744073709551615" == 18446744073709551615UL);
+        verify((double)"-1.25e2" == -125.0 && (float)"+0.5" == 0.5f);
+        int errors = 0;
+        try { let bad = (Person)old; } catch (InvalidCastException ex) { errors++; }
+        try { let bad = (byte)"256"; } catch (InvalidCastException ex) { errors++; }
+        try { let bad = (ulong)"18446744073709551616"; } catch (InvalidCastException ex) { errors++; }
+        try { let bad = (int)"12x"; } catch (InvalidCastException ex) { errors++; }
+        try { let bad = (double)"1,2"; } catch (InvalidCastException ex) { errors++; }
+        try { let bad = (float)"1e40"; } catch (InvalidCastException ex) { errors++; }
+        try { let bad = (double)"1e-400"; } catch (InvalidCastException ex) { errors++; }
+        try { let bad = (bool)"True"; } catch (InvalidCastException ex) { errors++; }
+        try { let bad = (char)"ab"; } catch (InvalidCastException ex) { errors++; }
+        verify(errors == 9);
+        Terminal.sendLine("phase81");
+    }
+}

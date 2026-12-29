@@ -13,6 +13,13 @@ public sealed partial class Compilation
         int loopDepth;
         string scopeName = Parent(fn.Name);
         Dictionary<Slot, CodeType> facts = [];
+        // Two ref parameters can designate the same caller variable.
+        void Invalidate(Slot slot)
+        {
+            facts.Remove(slot);
+            if (slot.IsRef)
+                foreach (var other in fn.Slots.Where(s => s.IsRef)) facts.Remove(other);
+        }
         Value ReadSlot(Slot slot) => facts.TryGetValue(slot, out var t) ? new Refine(new Load(slot), t) : new Load(slot);
         Location At(ParserRuleContext c) => new(fn.At.File, c.Start.Line, c.Start.Column + 1);
         BindingError Fail(ParserRuleContext c, string message) => new(new(At(c), message));
@@ -77,6 +84,7 @@ public sealed partial class Compilation
         {
             if (type == Kind.Void || v.Type == Kind.Void) throw new BindingError(new(at, "Expected a value"));
             if (v.Type == type) return v;
+            if (type.Tag == Kind.Ref || v.Type.Tag == Kind.Ref) throw new BindingError(new(at, $"Incompatible ref argument. Expected {type}, got {v.Type}"));
             if (Rank(v, type) < 0) throw new BindingError(new(at, $"Expected {type}, got {v.Type}"));
             if (type.Tag is Kind.Array or Kind.Pointer or Kind.NativeFn) return new Constant(type, "null");
             if (type.Tag != Kind.Object) return new ConvertValue(type.Tag, v);
@@ -169,8 +177,8 @@ public sealed partial class Compilation
 
         Value? Lookup(ParserRuleContext node, Value receiver, string name, bool inherited)
         {
-            if (receiver.Type.Tag == Kind.Pointer && receiver.Type.Element!.Element.Record != null)
-                receiver = new Indirect(receiver, receiver.Type.Element.Element);
+            if (receiver.Type.Tag == Kind.Pointer && name == "value") return new Indirect(receiver, receiver.Type.Element!.Element);
+            if (receiver.Type == Kind.Ptr && name == "value") throw Fail(node, "Cast Pointer to Pointer<T> before dereferencing");
             if (receiver.Type.Record is { } layout && layout.Fields.TryGetValue(name, out var nativeField))
                 return new NativeMember(receiver, nativeField);
             if (receiver.Type == Kind.String && name == "length") return StringMember(node, receiver, name, []);
@@ -257,7 +265,7 @@ public sealed partial class Compilation
                     var target = Writable(a.expr(0));
                     var rhs = a.op.Text == "=" ? Expected(a.expr(1), target.Type) : Expr(a.expr(1));
                     TrackBorrow(a, target, rhs);
-                    if (target is Load changed) facts.Remove(changed.Slot);
+                    if (target is Load changed) Invalidate(changed.Slot);
                     if (a.op.Text != "=")
                     {
                         rhs = Binary(a, a.op.Text[..1], new Previous(target.Type), rhs);
@@ -384,23 +392,10 @@ public sealed partial class Compilation
         Value Call(ParserRuleContext node, string name, ArgumentsContext? args, Value? receiver = null, Value[]? supplied = null)
         {
             var typeArgs = node switch { InvokeContext i => i.typeArgs(), MemberContext m => m.typeArgs(), _ => null };
-            if (receiver == null && args != null && name is "nativeCast" or "nativeCallback" or "releaseCallback")
+            if (receiver == null && args != null && name is "nativeCallback" or "releaseCallback")
                 return InteropCall(node, name, typeArgs, args.expr());
-            if (receiver == null && args != null && args.expr().Length == 1 && Enumeration(name, At(node)) is { } enumeration)
-            {
-                var number = Expr(args.expr(0));
-                if (number.Type != Kind.Int) throw Fail(node, "Enum conversion requires int");
-                return new Refine(number, enumeration.Type);
-            }
-            if (receiver == null && args != null && index.types.TryGetValue(name, out var to))
-            {
-                if (args.expr().Length != 1) throw Fail(node, "Expected one conversion argument");
-                var arg = Expr(args.expr(0));
-                if (to == Kind.Int && arg.Type.Enum != null) return new Refine(arg, Kind.Int);
-                if (Numeric(arg.Type) && Numeric(to) || arg.Type == Kind.Ptr && to == Kind.String)
-                    return arg.Type == to ? arg : new ConvertValue(to, arg);
-                throw Fail(node, $"Invalid conversion from {arg.Type} to {to}");
-            }
+            if (receiver == null && (index.types.ContainsKey(name) || name == "nativeCast" || Enumeration(name, At(node)) != null))
+                throw Fail(node, "Use (Type)expression for explicit casts");
             var requested = name;
             if (receiver == null && !locals.ContainsKey(name.Split('.')[0])) name = index.ExpandName(scopeName, name, At(node), out _);
             bool canonical = requested != name && index.groups.ContainsKey(name);
@@ -444,11 +439,6 @@ public sealed partial class Compilation
                     reference?.Type.Class?.Callable != null) return InvokeCallback(node, reference, args.expr().Select(Expr).ToArray());
             }
             var values = supplied ?? CallValues(node, receiver, name, args!.expr());
-            if (receiver != null && name == "toString" && Formattable(receiver.Type))
-            {
-                if (values.Length != 0 || typeArgs != null) throw Fail(node, "Primitive toString takes no arguments");
-                return Format(receiver);
-            }
             if (receiver?.Type == Kind.String) return StringMember(node, receiver, name, values);
             if (index.genericFunctions.Count > 0 || typeArgs != null)
             {
@@ -524,7 +514,7 @@ public sealed partial class Compilation
         Value Increment(ExprContext node, ExprContext operand, string op, bool post)
         {
             var target = Writable(operand);
-            if (target.Type.Tag == Kind.Pointer)
+            if (target.Type.PointerLike())
                 return new Update(target, Offset(node, new Previous(target.Type), Number(1), op == "--"), post);
             if (!Numeric(target.Type)) throw Fail(node, "Expected numeric operand");
             return new Update(target, new Operation(target.Type.Tag, op[..1], new Previous(target.Type),
@@ -565,6 +555,15 @@ public sealed partial class Compilation
         {
             switch (c)
             {
+                case ReferenceArgContext reference:
+                    if (reference.Parent is not ArgumentsContext) throw Fail(reference, "ref is only allowed on a call argument");
+                    if (reference.expr() is CastContext) throw Fail(reference, "Cannot pass a cast by ref");
+                    var storage = Writable(reference.expr());
+                    if (storage is ByteAt || storage.Type.Tag == Kind.Inline) throw Fail(reference, "Expected addressable ref variable");
+                    if (storage is Load changed) Invalidate(changed.Slot);
+                    return new RefArgument(storage);
+                case CastContext cast:
+                    return ExplicitCast(cast, index.ResolveType(cast.spec(), scopeName, At(cast)), Expr(cast.expr()));
                 case LayoutContext layout: return Measure(layout);
                 case AnonymousContext lambda: return Lambda(lambda.lambda());
                 case ApplyContext apply: return InvokeCallback(apply, Expr(apply.expr()), apply.arguments().expr().Select(Expr).ToArray());
@@ -609,7 +608,7 @@ public sealed partial class Compilation
                     if (buffer.Type.Tag == Kind.Pointer) return new Indirect(Offset(i, buffer, Expr(i.expr(1))), buffer.Type.Element!.Element);
                     if (buffer.Type.Array != null) return new Element(buffer, Require(i, Expr(i.expr(1)), Kind.Int));
                     if (buffer.Type.Tag == Kind.Object) return Method(i, buffer, "get", Expr(i.expr(1)));
-                    if (buffer.Type != Kind.Ptr && buffer.Type != Kind.String) throw Fail(i, "Expected pointer or string");
+                    if (buffer.Type != Kind.String) throw Fail(i, "Indexing requires a typed Pointer<T>, array or string");
                     return new ByteAt(buffer, Require(i, Expr(i.expr(1)), Kind.Long));
                 case ParenContext p: return Expr(p.expr());
                 case InvokeContext i: return Call(i, i.path().GetText(), i.arguments());
@@ -644,12 +643,7 @@ public sealed partial class Compilation
                 case UnaryContext u when u.op.Text is "++" or "--": return Increment(u, u.expr(), u.op.Text, false);
                 case UnaryContext u:
                     var operand = Expr(u.expr());
-                    if (u.op.Text == "&") return Address(u, operand);
-                    if (u.op.Text == "*")
-                    {
-                        if (operand.Type.Tag != Kind.Pointer) throw Fail(u, "Expected typed pointer");
-                        return new Indirect(operand, operand.Type.Element!.Element);
-                    }
+                    if (u.op.Text == "@") return Address(u, operand);
                     if (u.op.Text == "!") return new Operation(Kind.Bool, "==", Require(u, operand, Kind.Bool), new Constant(Kind.Bool, "false"));
                     if (!Numeric(operand.Type)) throw Fail(u, "Expected numeric operand");
                     return Binary(u, "-", new Constant(Kind.Int, "0"), operand);
@@ -659,6 +653,7 @@ public sealed partial class Compilation
                     facts = new(saved);
                     if (b.op.Text is "&&" or "||") Narrow(left, b.op.Text == "&&");
                     var right = Expr(b.expr(1));
+                    foreach (var slot in saved.Keys.Where(k => !facts.ContainsKey(k)).ToArray()) saved.Remove(slot);
                     facts = saved;
                     return Binary(b, b.op.Text, left, right);
                 default: throw Fail(c, "Expected value or method call");
@@ -678,12 +673,12 @@ public sealed partial class Compilation
                 return new Operation(Kind.Bool, op, a, b);
             if (a.Type.Tag is Kind.Object or Kind.Array) b = Require(node, b, a.Type);
             if (b.Type.Tag is Kind.Object or Kind.Array) a = Require(node, a, b.Type);
-            if (a.Type.Tag == Kind.Pointer && op == "-" && b.Type == a.Type)
+            if (a.Type.PointerLike() && op == "-" && b.Type == a.Type)
             {
                 var delta = new Operation(Kind.Nint, "-", new NativeCast(a, Kind.Nint), new NativeCast(b, Kind.Nint));
-                return new Operation(Kind.Nint, "/", delta, new Constant(Kind.Nint, a.Type.Element!.Element.Size().ToString()));
+                return new Operation(Kind.Nint, "/", delta, new Constant(Kind.Nint, (a.Type.Element?.Element.Size() ?? 1).ToString()));
             }
-            if (a.Type.Tag == Kind.Pointer && op is "+" or "-") return Offset(node, a, b, op == "-");
+            if (a.Type.PointerLike() && op is "+" or "-") return Offset(node, a, b, op == "-");
             if (a.Type.Tag is Kind.Pointer or Kind.NativeFn || b.Type.Tag is Kind.Pointer or Kind.NativeFn)
             {
                 if (a.Type == Kind.Ptr) a = Require(node, a, b.Type);
@@ -704,7 +699,6 @@ public sealed partial class Compilation
                 bool comparison = op is "==" or "!=" or "<" or ">" or "<=" or ">=";
                 return new Operation(comparison ? Kind.Bool : k, op, Require(node, a, k), Require(node, b, k));
             }
-            if (a.Type == Kind.Ptr && op == "+" && Numeric(b.Type)) return new PointerOffset(a, Require(node, b, Kind.Long));
             if (op == "+" && (a.Type == Kind.String || b.Type == Kind.String) &&
                 Formattable(a.Type) && Formattable(b.Type))
                 return new Operation(Kind.String, op, Format(a), Format(b));

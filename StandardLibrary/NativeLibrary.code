@@ -1,6 +1,6 @@
 namespace NativeLibrary {
     class Library {
-        private ptr handle;
+        private Pointer handle;
         private string path;
         Library(string path) {
             this.path = path;
@@ -10,7 +10,7 @@ namespace NativeLibrary {
         void requireOpen() {
             if (handle == null) { throw new InvalidNativeOperationException("Closed library " + path); }
         }
-        ptr getData(string name) {
+        Pointer getData(string name) {
             requireOpen();
             let address = Loader.lookup(handle, name);
             if (address == null) { throw new NativeSymbolNotFoundException("Missing export " + name + " in " + path); }
@@ -27,11 +27,11 @@ namespace NativeLibrary {
     }
     class NativeProcedure<T: native> {
         private Library owner;
-        private ptr address;
-        NativeProcedure(Library owner, ptr address) { this.owner = owner; this.address = address; }
+        private Pointer address;
+        NativeProcedure(Library owner, Pointer address) { this.owner = owner; this.address = address; }
         T nativeTarget() {
             owner.requireOpen();
-            return nativeCast<T>(address);
+            return (T)address;
         }
     }
     Library open(string path) { return new Library(path); }

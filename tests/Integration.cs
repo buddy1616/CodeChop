@@ -302,7 +302,7 @@ try
             int number = 3;
             float single = 1.25f;
             double real = 2.5;
-            ptr address;
+            Pointer address;
             string name;
             Sample child;
             Sample() {}
@@ -620,6 +620,11 @@ try
     await Native(objProject, formatted);
     await WindowsObjects(formatted);
 
+    File.WriteAllText(app, File.ReadAllText(Fixture("Phase81.code")));
+    Project.Save(objProject, new Project("Object"));
+    await Native(objProject, "phase81");
+    await WindowsObjects("phase81");
+
     File.WriteAllText(hello, """
         let args = Environment.getArguments();
         if (args.length == 2 && args[0] == "two words" && args[1] == "--flag" &&
@@ -726,11 +731,34 @@ try
         ("native(3) struct X { int i; } int x=0;", "packing"),
         ("native struct X { int i[0]; } int x=0;", "array length"),
         ("native struct X { int i; } let n=offsetof(X, a);", "Unknown native field"),
-        ("int x=1; short* p=&x;", "Expected Short*"),
-        ("int* bad(){ int n=1; let p=&n; return p; } bad();","borrowed"),
-        ("class C { int value; } let c=new C(); let p=&c.value;", "Address requires"),
-        ("int n=0; let p=&n; let f=()=>n;", "Cannot capture"),
-        ("let a=[1]; let p=&a[0];","Address requires"),
+        ("ptr p = null;", "Unknown type"),
+        ("int* p = null;", "Unknown variable int"),
+        ("int n=1; let p=&n;", "extraneous input '&'"),
+        ("int n=1; let p=@n; let x=*p;", "extraneous input '*'"),
+        ("Pointer p=null; let n=p.value;", "Cast Pointer"),
+        ("Pointer p=null; let n=p[0];", "typed Pointer"),
+        ("Pointer<string> p=null;", "unmanaged"),
+        ("let n=int(2.5);", "explicit casts"),
+        ("let n=nativeCast<Pointer>(1L);", "explicit casts"),
+        ("let n=2; n.toString();", "Expected class receiver"),
+        ("let p=(Pointer)true;", "Unsupported cast"),
+        ("int f(ref int x) { return ref x; } int n=0; f(ref n);","ref"),
+        ("void f(ref int x) {} let g=f; g(1);","Incompatible ref"),
+        ("void f(ref Pointer<int> p) { int n=1; p=@n; } Pointer<int> p=null; f(ref p);","borrowed"),
+        ("void f(ref int x) {} f(ref 3);","writable"),
+        ("void f(ref int x) {} int n=1; f(ref n+1);","ref"),
+        ("void f(ref long x) {} int n=1; f(ref n);","Incompatible ref"),
+        ("void f(ref int x) {} f(3);","Incompatible ref"),
+        ("void f(int x) {} int n=1; f(ref n);","Incompatible ref"),
+        ("void f(ref int x) { let g=()=>x; } int n=1; f(ref n);","Cannot capture"),
+        ("void f(ref int x) { let p=@x; } int n=1; f(ref n);","Address requires"),
+        ("class A {} class B {} let a=new A(); let b=(B)a;", "Impossible cast"),
+        ("class A {} class B:A {} class C:A {} class D:B,C {} let a=(A)new D();","Ambiguous"),
+        ("int x=1; Pointer<short> p=@x;", "Expected Pointer<Short>"),
+        ("Pointer<int> bad(){ int n=1; let p=@n; return p; } bad();","borrowed"),
+        ("class C { int value; } let c=new C(); let p=@c.value;", "Address requires"),
+        ("int n=0; let p=@n; let f=()=>n;", "Cannot capture"),
+        ("let a=[1]; let p=@a[0];","Address requires"),
         ("native cdecl (string)->int callback=null;", "scalar ABI"),
         ("int f(int x){return x;} let cb=nativeCallback<native cdecl (int)->double>(f);","Expected"),
         ("foreach (let n in [1]) {}", "Omit let"),

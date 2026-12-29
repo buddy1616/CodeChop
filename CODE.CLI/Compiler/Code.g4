@@ -1,4 +1,20 @@
 grammar Code;
+
+@parser::members {
+    // (x)-y and (x)(y) also spell subtraction and callback application.
+    // Consult the declaration scan only for these ambiguous token sequences.
+    internal HashSet<string> TypeNames { get; init; } = [];
+
+    bool StartsCast()
+    {
+        if (TokenStream.LA(2) != ID) return true;
+        int last = 2;
+        while (TokenStream.LT(last+1).Text == "." && TokenStream.LA(last+2) == ID) last += 2;
+        if (TokenStream.LT(last+1).Text != ")" || TokenStream.LT(last+2).Text is not ("-" or "(")) return true;
+        return TypeNames.Contains(TokenStream.LT(last).Text);
+    }
+}
+
 unit: (decl | statement)* EOF;
 decl: access ('namespace' path '{' decl* '}'
     | nativeDecl
@@ -9,16 +25,17 @@ nativeDecl: 'native' ('(' NUMBER ')')? 'struct' ID '{' nativeField+ '}';
 nativeField: spec ID ('[' NUMBER ']')? ';';
 enumItem: ID ('=' '-'? NUMBER)?;
 parameters: '<' parameter (',' parameter)* '>';
-parameter: ID (':' (spec | category=('enum'|'native')))?;
+parameter: ID {TypeNames.Add($ID.text);} (':' (spec | category=('enum'|'native')))?;
 typeArgs: '<' spec (',' spec)* '>';
 access: ('public'|'private'|'protected'|'global')*;
 macro: access ('def' ID parameters? 'as' (spec | literalValue) ';' | DATA_BLOCK);
 literalValue: STRING | CHARACTER | NUMBER | 'true' | 'false' | 'null';
 spec: term ('|' term)*;
 term: atom ('&' atom)*;
-atom: '!' atom | ('(' spec ')' | path typeArgs? | nativeConvention? callback) stars+='*'* dimensions*;
+atom: '!' atom | ('(' spec ')' | path typeArgs? | nativeConvention? callback) dimensions*;
 nativeConvention: 'native' ('cdecl'|'stdcall'|'win64');
-callback: '(' (spec (',' spec)*)? ')' '->' spec;
+callback: '(' (callbackParam (',' callbackParam)*)? ')' '->' spec;
+callbackParam: modifier='ref'? spec;
 handler: 'catch' '(' spec ID ')' block;
 lambda: '(' (param (',' param)*)? ')' '=>' (expr | block);
 dimensions: '[' ']';
@@ -28,7 +45,7 @@ chain: path typeArgs? arguments;
 constructor: access ID '(' (param (',' param)*)? ')' (':' chain (',' chain)*)? block;
 function: access external? spec ID parameters? '(' (param (',' param)*)? ')' (block | ';');
 external: 'extern' STRING STRING? convention=('cdecl'|'stdcall'|'win64'|'&') STRING;
-param: spec ID;
+param: modifier='ref'? spec ID;
 path: (ID | 'struct') ('.' ID)*;
 block: '{' statement* '}';
 arm: ('case' expr (',' expr)* | 'default') ':' statement*;
@@ -55,7 +72,6 @@ initializer: '{' (assignment (',' assignment)* ','?)? '}';
 assignment: ID '=' expr;
 expr: measure=('sizeof'|'alignof'|'offsetof') '(' spec (',' ID)? ')' # layout
     | lambda # anonymous
-    | '(' expr ')'                                     # paren
     | '[' (expr (',' expr)* ','?)? ']' # arrayLiteral
     | 'new' atom '[' expr ']' dimensions* # arrayNew
     | 'new' path typeArgs? (arguments | initializer)                             # construct
@@ -66,7 +82,10 @@ expr: measure=('sizeof'|'alignof'|'offsetof') '(' spec (',' ID)? ')' # layout
     | expr arguments # apply
     | expr '[' expr ']'                                # index
     | expr op=('++'|'--')                              # postfix
-    | op=('-'|'!'|'++'|'--'|'&'|'*') expr                      # unary
+    | {StartsCast()}? '(' spec ')' expr # cast
+    | '(' expr ')' # paren
+    | 'ref' expr # referenceArg
+    | op=('-'|'!'|'++'|'--'|'@') expr                      # unary
     | expr op=('*'|'/'|'%') expr                       # binary
     | expr op=('+'|'-') expr                           # binary
     | expr 'is' spec # inspection
