@@ -6,6 +6,8 @@ namespace CODE.Compiler;
 public record BuildOptions(bool EmitIr = false, bool NoStdlib = false, string? Stdlib = null,
     string? Target = null, string? BootDirectory = null, string? Output = null)
 {
+    internal Action<NativeTarget, IEnumerable<string>>? BeforeCompile { get; init; }
+
     public IEnumerable<string> LibraryFiles()
     {
         if (NoStdlib) return [];
@@ -147,6 +149,9 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
             ? !file.EndsWith(".uefi.code", StringComparison.OrdinalIgnoreCase) &&
               !file.EndsWith(target.Windows ? ".linux.code" : ".windows.code", StringComparison.OrdinalIgnoreCase)
             : target.Firmware && file.EndsWith(".uefi.code", StringComparison.OrdinalIgnoreCase));
+        options.BeforeCompile?.Invoke(target, app.Concat(library).Concat(plan.Inputs)
+            .Concat([context, output, output + ".ll", options.BootDirectory == null ? output :
+                Path.Combine(options.BootDirectory, "EFI", "BOOT", "BOOTX64.EFI")]));
         static (string, string) ReadSource(string path) => (path, File.ReadAllText(path));
         var c = new Compilation(app.Select(ReadSource), mode, context, library.Select(ReadSource), defaultNamespace, target.Name, exports);
         if (c.Errors.Count > 0)

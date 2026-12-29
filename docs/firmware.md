@@ -37,3 +37,9 @@ OVMF exercised screen clearing, text output, event waiting and keyboard input. T
 Set GNU_EFI_INCLUDE to the directory containing efi.h for the optional [header checks](../tests/firmware/layout.c). GNU-EFI 3.0.18 confirmed the sizes, alignments and field offsets checked by the fixture, including ConIn, ConOut and BootServices at bytes 48, 64 and 96. The official UEFI site was inaccessible during verification. These checks cover the bound interfaces only.
 
 Both hosted regression runs passed 236 checks each, including Linux execution and Windows execution through Wine. Native interop, lifetime and bundled toolchain checks also passed. QEMU, OVMF and GNU-EFI are test dependencies only.
+
+## Phase 9.2 USB checks
+
+Run `dotnet run --file tests/UsbTests.cs` from the repository root for the simulated provider and real CODE compilation tests. On Linux with PowerShell 7 on PATH, `python3 scripts/test-storage.py` exercises the embedded Windows script against fake CIM and Storage commands. The mock replaces the Windows administrator check. These tests cannot establish Windows cmdlet compatibility or real hardware behavior.
+
+With dosfstools and mtools in addition to the VM prerequisites, `python3 scripts/test-uefi.py --fat32` creates a temporary partitioned disk image, copies and compares the staged EFI bytes and boots it as read-only USB storage. This passed with the demo output and keyboard return shown above. The image uses an MBR FAT32 partition and is built independently of Windows formatting. No physical drive was modified.

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Boot the CODE demo from a temporary, read-only FAT USB device under OVMF."""
 import os
+import struct
+import sys
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,6 +25,25 @@ with tempfile.TemporaryDirectory() as temp:
     boot = work / "media/EFI/BOOT"
     boot.mkdir(parents=True)
     shutil.copyfile(output / "media/EFI/BOOT/BOOTX64.EFI", boot / "BOOTX64.EFI")
+    media = "fat:media"
+    if "--fat32" in sys.argv:
+        # Only regular files in this private directory. No mount or device handles.
+        volume = work / "volume.img"
+        subprocess.run(["mkfs.fat", "-C", "-F", "32", "-h", "2048", "-n", "CODEBOOT",
+                        volume, "131072"], check=True)
+        subprocess.run(["mcopy", "-i", volume, "-s", work / "media/EFI", "::/"], check=True)
+        copy = work / "copy.efi"
+        subprocess.run(["mcopy", "-i", volume, "::/EFI/BOOT/BOOTX64.EFI", copy], check=True)
+        if copy.read_bytes() != (boot / "BOOTX64.EFI").read_bytes():
+            raise RuntimeError("USB image changed EFI bytes")
+        mbr = bytearray(512)
+        struct.pack_into("<B3xB3xII", mbr, 446, 0, 0x0c, 2048, volume.stat().st_size // 512)
+        mbr[510:] = b"\x55\xaa"
+        with (work / "usb.img").open("xb") as disk, volume.open("rb") as partition:
+            disk.write(mbr)
+            disk.seek(2048 * 512)
+            shutil.copyfileobj(partition, disk)
+        media = "usb.img"
     serial = work / "serial.log"
     serial.touch()
     paths = []
@@ -35,7 +56,7 @@ with tempfile.TemporaryDirectory() as temp:
         "-monitor", "stdio",
         "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={firmware}/OVMF_CODE_4M.fd",
         "-drive", "if=pflash,format=raw,unit=1,file=vars.fd",
-        "-device", "qemu-xhci", "-drive", "if=none,id=media,format=raw,readonly=on,file=fat:media",
+        "-device", "qemu-xhci", "-drive", f"if=none,id=media,format=raw,readonly=on,file={media}",
         "-device", "usb-storage,drive=media,bootindex=1"
     ]
     with subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as vm:

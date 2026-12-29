@@ -33,6 +33,15 @@ simulate() {
 }
 
 codec --help | grep -q freestanding-x64
+codec --help | grep -q -- -bootusb
+for target in win-x64 linux-x64 freestanding-x64; do
+    reject 'requires uefi-x64' demo/Hello.code --target "$target" -bootusb F
+done
+reject 'requires a Windows host' build demo/Hello.codeproj -bootusb f: -noformat
+reject 'drive letter' demo/Hello.code --target uefi-x64 -bootusb F:/wrong
+reject 'USB options require' build demo/Hello.codeproj -bootlabel CODEBOOT
+test ! -d demo/bin
+echo 'PASS USB option validation before compilation on Linux'
 codec rebuild demo/Hello.codeproj --emit-ir
 image=demo/bin/uefi-x64/Hello.efi
 cmp "$image" demo/bin/media/EFI/BOOT/BOOTX64.EFI

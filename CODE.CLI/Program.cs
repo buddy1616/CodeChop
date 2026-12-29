@@ -1,4 +1,5 @@
 using CODE.Compiler;
+using CODE.Deployment;
 
 const string usage = """
     codec [build|rebuild|run] file.code [more.code ...] [-o output]
@@ -11,6 +12,10 @@ const string usage = """
       uefi-x64: PE32+ .efi, native efiMain, optional --boot-dir DIR
       freestanding-x64: ELF64 relocatable .o, no entry required
       Firmware and freestanding builds exclude hosted and managed runtime features.
+    -bootusb F: [-noformat] [-bootlabel CODEBOOT] (Windows, uefi-x64 builds only)
+      Erases the selected partition after interactive confirmation. Over 30 GiB,
+      replaces it with a 30 GiB partition. -noformat updates existing FAT32 only.
+      Requires administrator access. Unsigned images may fail Secure Boot.
     -o PATH sets the artifact path (startup project for solutions).
     codec new path/name.codeproj [--freeball]
     """;
@@ -38,6 +43,7 @@ try
     int separator = action == "run" ? Array.IndexOf(args, "--") : -1;
     string[] arguments = separator < 0 ? [] : args[(separator + 1)..];
     if (separator >= 0) args = args[..separator];
+    var usb = UsbOptions.Parse(ref args, action);
     var inputs = new List<string>();
     var options = new BuildOptions();
     string? output = null;
@@ -70,6 +76,14 @@ try
     if (options.NoStdlib && options.Stdlib != null) throw new ArgumentException(usage);
     args = inputs.ToArray();
     options = options with { Output = output };
+    UsbDeployment? deployment = null;
+    if (usb != null)
+    {
+        if (args.Any(x => x.EndsWith(".codesln", StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("Specify one UEFI project or CODE sources for -bootusb.");
+        deployment = new UsbDeployment(usb, new WindowsStorage(), Console.Out);
+        options = options with { BeforeCompile = deployment.Inspect };
+    }
     string exe;
     if (args.Length == 1 && Path.GetExtension(args[0]) is ".codeproj" or ".codesln")
         exe = await Project.Build(args[0], action, options);
@@ -109,6 +123,7 @@ try
         return process.ExitCode;
     }
     Console.WriteLine(exe);
+    deployment?.Deploy(exe);
     return 0;
 }
 catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }

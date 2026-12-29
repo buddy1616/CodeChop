@@ -7,7 +7,8 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 | 8 | Native interoperability and external libraries |
 | 8.1 | Native pointers, reference parameters and explicit casts |
 | 9 | Native multithreading and concurrency |
-| 9.1 | Freestanding ELF objects and x64 UEFI applications (current) |
+| 9.1 | Freestanding ELF objects and x64 UEFI applications |
+| 9.2 | Windows USB deployment for UEFI applications (current) |
 | 10 | Compiled CODE libraries, metadata and package management |
 | 11 | Automatic native binding generation from C headers and Win32 metadata |
 | 12 | Optional .NET runtime hosting and managed assembly interoperability |
@@ -25,6 +26,10 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 - Establish a valid final memory map, boot-service handoff, physical allocator, virtual address space, page tables and fault handling.
 - Define interrupt entry and return ABIs, descriptor tables, saved CPU state, interrupt controllers and timer support.
 - Bring up additional processors, per-CPU data, TLS, context switching and a scheduler. Supply the existing thread and synchronization adapters with kernel implementations.
+
+## USB deployment follow-up
+
+Validate the Windows provider on disposable hardware, including unplug and reconnect, permission failures and FAT32 updates. Add a Linux storage provider behind the same deployment interface. Future ChopOS payloads can extend the verified file copy step to include the kernel, modules, drivers, configuration, filesystem images, libraries and applications. Phase 9.2 installs only the EFI application.
 
 ## Follow-up work
 
