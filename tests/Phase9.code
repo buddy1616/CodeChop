@@ -1,0 +1,204 @@
+void verify(bool ok, string message) {
+    if (!ok) { throw new Exception(message); }
+}
+
+native(1) struct PackedCounter { byte pad; long value; }
+
+void atomics() {
+    let n = new Atomic<int>(0);
+    n.storeRelaxed(3);
+    verify(n.increment() == 4 && n.decrement() == 3, "increment");
+    verify(n.exchange(9) == 3 && n.compareExchange(8, 7) == 9 && n.loadAcquire() == 9, "exchange");
+    verify(n.compareExchange(9, 4) == 9 && n.add(3) == 7 && n.subtract(2) == 5, "arithmetic");
+    n.storeRelease(21);
+    verify(n.loadRelaxed() == 21, "ordered load");
+    long word = 1;
+    atomicAdd(ref word, 9L, MemoryOrder.AcquireRelease);
+    atomicFence(MemoryOrder.Sequential);
+    verify(atomicLoad(ref word) == 10L, "raw");
+    PackedCounter packed;
+    try { atomicStore(ref packed.value, 1L); }
+    catch (InvalidNativeOperationException err) { return; }
+    throw new Exception("misaligned atomic accepted");
+}
+
+class Named { string text = "shared" + "!"; }
+class Base { int number = 42; }
+class Shared : Named, Base {
+    int read() { return number; }
+}
+
+Thread makeWorker(Shared item, Atomic<int> count, Semaphore started, Event go, Mutex gate, int[] protectedCount) {
+    let bound = item.read;
+    let refs = [item];
+    return new Thread(() => {
+        started.release();
+        go.wait();
+        for (int i = 0; i < 5000; i++) {
+            Base view = refs[0];
+            let copy = (Shared)view;
+            let text = copy.text;
+            let fn = bound;
+            let local = refs;
+            if (text != "shared!" || fn() != 42 || local[0] != view) { throw new Exception("lifetime"); }
+            count.increment();
+            gate.lock();
+            try { protectedCount[0]++; } finally { gate.unlock(); }
+        }
+    });
+}
+
+void stress() {
+    let count = new Atomic<int>(0);
+    let started = new Semaphore(0);
+    let go = new Event();
+    let gate = new Mutex();
+    let protectedCount = [0];
+    let threads = new List<Thread>();
+    let shared = new Shared();
+    for (int i = 0; i < 8; i++) {
+        let t = makeWorker(shared, count, started, go, gate, protectedCount);
+        threads.add(t);
+        t.start();
+    }
+    shared = null;
+    for (int i = 0; i < 8; i++) { verify(started.wait(10000), "parallel startup"); }
+    foreach (worker in threads) {
+        verify(worker.isAlive() && worker.getId() != Threading.getCurrentThreadId(), "thread status");
+    }
+    go.set();
+    foreach (worker in threads) { worker.join(); verify(worker.isCompleted(), "join"); }
+    verify(count.load() == 40000 && protectedCount[0] == 40000, "shared updates");
+}
+
+void synchronization() {
+    verify(Threading.getProcessorCount() > 0, "cpu");
+    Threading.yield();
+    Threading.sleep(1);
+    let m = new Mutex();
+    let cv = new ConditionVariable();
+    let rw = new ReadWriteLock();
+    let auto = new Event(false, true);
+    verify(auto.wait(0) && !auto.wait(2), "auto reset");
+    let sem = new Semaphore(0, 1);
+    verify(!sem.wait(2), "semaphore timeout");
+    m.lock();
+    verify(!cv.wait(m, 2) && m.owned(), "condition timeout");
+    rw.readLock();
+    let t = new Thread(() => {
+        verify(!m.tryLock(3), "timed mutex");
+        verify(!rw.tryWriteLock(3), "timed write");
+        rw.readLock();
+        rw.readUnlock();
+        sem.release();
+        m.lock();
+        cv.notifyOne();
+        m.unlock();
+    });
+    t.start();
+    verify(sem.wait(5000), "reader concurrency");
+    verify(cv.wait(m, 5000) && m.owned(), "notify");
+    m.unlock();
+    t.join();
+    rw.readUnlock();
+    rw.writeLock();
+    rw.writeUnlock();
+    int rejected = 0;
+    try { t.start(); } catch (InvalidOperationException err) { rejected++; }
+    try { t.join(); } catch (InvalidOperationException err) { rejected++; }
+    Thread self = null;
+    self = new Thread(() => { self.join(); });
+    self.start();
+    try { self.join(); } catch (InvalidOperationException err) { rejected++; }
+    verify(rejected == 3, "invalid lifecycle");
+    Thread stop = null;
+    stop = new Thread(() => {
+        sem.release();
+        while (!stop.isCancellationRequested()) { Threading.yield(); }
+    });
+    stop.start();
+    sem.wait();
+    stop.cancel();
+    stop.join();
+}
+
+void tasks() {
+    let pool = new ThreadPool(4);
+    let barrier = new Event();
+    let active = new Semaphore(0);
+    let failures = new List<Task<int>>();
+    for (int i = 0; i < 4; i++) {
+        let id = i;
+        failures.add(pool.submit<int>(() => {
+            active.release();
+            barrier.wait();
+            if (id >= 0) { throw new Exception("worker" + id); }
+            return id;
+        }));
+    }
+    for (int i = 0; i < 4; i++) { verify(active.wait(5000), "pool size"); }
+    let canceled = pool.submit<int>(() => 0);
+    canceled.cancel();
+    barrier.set();
+    int caught = 0;
+    for (int i = 0; i < 4; i++) {
+        try { failures[i].getResult(); }
+        catch (Exception err) { verify(err.message == "worker" + i, "thread-local exception"); caught++; }
+    }
+    try { canceled.getResult(); } catch (OperationCanceledException err) { caught++; }
+    let task = pool.submit<int>(() => { return 42; });
+    verify(task.getResult() == 42 && task.isCompleted() && caught == 5, "task result");
+    let q = new ConcurrentQueue<int>();
+    let d = new ConcurrentDictionary<int, string>();
+    let b = new BlockingQueue<int>();
+    int value = 0;
+    verify(!b.tryDequeue(ref value, 2), "blocking timeout");
+    for (int i = 0; i < 100; i++) {
+        let key = i;
+        pool.post(() => {
+            q.enqueue(key);
+            d.set(key, "v" + key);
+            b.enqueue(key);
+        });
+    }
+    int sum = 0;
+    for (int i = 0; i < 100; i++) { sum += b.dequeue(); }
+    pool.wait();
+    verify(sum == 4950 && q.count() == 100 && d.count() == 100, "concurrent counts");
+    while (q.tryDequeue(ref value)) {
+        verify(d.get(value) == "v" + value && d.remove(value), "concurrent data");
+    }
+    b.close();
+    let final = pool.submit<string>(() => "drained" + "!");
+    pool.shutdown();
+    verify(final.getResult() == "drained!", "drain");
+    try { pool.submit<int>(() => 1); } catch (InvalidOperationException err) { return; }
+    throw new Exception("submission after shutdown");
+}
+
+void cancelPool() {
+    let pool = new ThreadPool(1);
+    let ready = new Event();
+    let running = pool.post(() => {
+        ready.set();
+        while (!pool.isCancellationRequested()) { Threading.yield(); }
+    });
+    ready.wait();
+    let pending = pool.submit<int>(() => 123);
+    pool.cancel();
+    pool.shutdown();
+    verify(running.getResult(), "running job");
+    try { pending.getResult(); } catch (OperationCanceledException err) { return; }
+    throw new Exception("pool cancellation");
+}
+
+class Program {
+    void main() {
+        atomics();
+        stress();
+        synchronization();
+        tasks();
+        cancelPool();
+        Terminal.sendLine("phase9-ok");
+    }
+}

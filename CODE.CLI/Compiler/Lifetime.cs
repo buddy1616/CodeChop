@@ -56,12 +56,11 @@ sealed partial class LLVM
                   br i1 %nil, label %done, label %read
                 read:
                   %header = getelementptr i8, ptr %p, i64 -8
-                  %count = load i64, ptr %header
+                  %count = load atomic i64, ptr %header monotonic, align 8
                   %static = icmp eq i64 %count, -1
                   br i1 %static, label %done, label %inc
                 inc:
-                  %next = add i64 %count, 1
-                  store i64 %next, ptr %header
+                  %old = atomicrmw add ptr %header, i64 1 monotonic
                   br label %done
                 done:
                   ret void
@@ -79,13 +78,12 @@ sealed partial class LLVM
                   br i1 %nil, label %done, label %read
                 read:
                   %header = getelementptr i8, ptr %p, i64 -8
-                  %count = load i64, ptr %header
+                  %count = load atomic i64, ptr %header monotonic, align 8
                   %static = icmp eq i64 %count, -1
                   br i1 %static, label %done, label %dec
                 dec:
-                  %next = sub i64 %count, 1
-                  store i64 %next, ptr %header
-                  %last = icmp eq i64 %next, 0
+                  %old = atomicrmw sub ptr %header, i64 1 acq_rel
+                  %last = icmp eq i64 %old, 1
                   br i1 %last, label %destroy, label %done
                 destroy:
                 """);

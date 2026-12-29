@@ -131,4 +131,64 @@ Sizes count bytes. Invalid allocation sizes and allocation failures raise Native
 
 ### Native callbacks
 
-`nativeCallback<native cdecl (int) -> int>(handler)` registers a CODE function, bound method or compatible closure and returns a raw native function pointer. The registration retains the managed callable. After unregistering it from the library, call `releaseCallback(pointer)` exactly once. Each signature has 32 simultaneous slots. A native pointer copy does not create an additional registration. Only synchronous calls on the CODE thread are supported. General multithreading and callbacks from foreign threads are deferred.
+`nativeCallback<native cdecl (int) -> int>(handler)` registers a CODE function, bound method or compatible closure and returns a raw native function pointer. The registration retains the managed callable. After unregistering it from the library, call `releaseCallback(pointer)` exactly once. Each signature has 32 simultaneous slots. A native pointer copy does not create an additional registration. Foreign threads attach on entry and detach on return. Wait for all invocations to finish before releasing the registration. Exceptions propagate to a surrounding CODE call on that thread. On a fresh foreign entry, an uncaught failure returns zero or void and the runtime releases the exception. Use an explicit error channel when zero is also a valid result. Async signal handlers, stale pointers and invocations during process teardown are unsupported.
+
+## Threading
+
+The following classes live in Threading. Concurrent collections live in Collections. Existing CODE name lookup allows the short class names shown here.
+
+```code
+let mutex = new Mutex();
+let counter = new Atomic<int>(0);
+let thread = new Thread(() => {
+    mutex.lock();
+    try { Terminal.sendLine("Worker running"); }
+    finally { mutex.unlock(); }
+    counter.increment();
+});
+thread.start();
+thread.join();
+Terminal.sendLine(counter.load());
+```
+
+- `Thread(() -> void work)` accepts a closure, function or bound method. Call `start()` once and `join()` once for every successful start. Joining before start, joining yourself, concurrent joins and repeated starts or joins raise InvalidOperationException. Join releases the native handle and propagates the worker's original failure. Dropping a running thread reference cannot substitute for joining it.
+- `getId()` returns zero until the worker enters. `isAlive()` covers startup and execution. `isCompleted()` indicates that the action finished, including failure. OS thread IDs may be reused.
+- `Threading.sleep(int milliseconds)`, `Threading.yield()`, `Threading.getCurrentThreadId()` and `Threading.getProcessorCount()` use the selected host. Sleep requires a nonnegative duration.
+- `cancel()` requests cancellation. Work canceled before dispatch raises OperationCanceledException. Running code must poll `isCancellationRequested()` and return or throw. A shared `Cancellation` object provides those same two operations for closures. Cancellation does not interrupt a blocked wait.
+- `Atomic<T>(initial)` offers `load()`, `store(next)`, `exchange(next)`, `compareExchange(expected, next)`, `increment()`, `decrement()`, `add(delta)` and `subtract(delta)`. The default is sequential consistency. Use `loadAcquire()`, `storeRelease(next)`, `loadRelaxed()` and `storeRelaxed(next)` for weaker ordering. See [atomic instructions](../SPEC.md#atomic-instructions) for types, return values, barriers and all explicit orders.
+
+### Blocking and ownership
+
+Timed operations take integer milliseconds and return false on timeout. Zero polls. Minus one waits indefinitely except for BlockingQueue.tryDequeue, which takes a nonnegative timeout. Waits use monotonic deadlines and may resume late. The synchronization objects store their wait words inline and own no persistent OS handles. Keep them reachable until all users finish. Always release acquired locks in finally blocks. There is no automatic abandoned-lock recovery or fairness guarantee.
+
+| Class | Operations and behavior |
+| --- | --- |
+| `Mutex()` | `lock()`, `tryLock()`, `tryLock(ms)`, `owned()`, `unlock()`. Nonrecursive, only the owner may unlock. |
+| `ConditionVariable()` | `wait(mutex)` and `wait(mutex, ms)` require ownership, release the mutex and reacquire it before returning. Use a predicate loop and change the predicate under the same mutex. `notifyOne()` and `notifyAll()` do not store permits. |
+| `Semaphore(initial)` or `Semaphore(initial, maximum)` | `wait()` or `wait(ms)` consumes one permit. Any thread can `release()` one permit. Exceeding the maximum throws. |
+| `ReadWriteLock()` | `readLock()`, `tryReadLock(ms)`, `readUnlock()`, `writeLock()`, `tryWriteLock(ms)`, `writeUnlock()`. Multiple readers or one writer. No recursion or upgrades. New readers may delay writers. |
+| `Event()` or `Event(manualReset, initial)` | Defaults to manual reset and unsignaled. `set()`, `reset()`, `wait()`, `wait(ms)`. A successful auto-reset wait consumes the signal. Repeated sets coalesce. |
+
+### Pools and tasks
+
+```code
+let pool = new ThreadPool(4);
+try {
+    let task = pool.submit<int>(() => { return 42; });
+    Terminal.sendLine(task.getResult());
+} finally { pool.shutdown(); }
+```
+
+A positive worker count creates a fixed set of reusable threads. `submit<T>(() -> T)` returns Task<T>. For a void callback, `post(() -> void)` returns Task<bool> with true on success. The unbounded FIFO queue orders admission to workers. Completion order may differ. `pool.wait()` waits for the pending count to reach zero. `shutdown()` stops admission, drains work and joins workers. Call it exactly once. Individual failures are observed through task results.
+
+Tasks provide `isCompleted()`, `wait()`, `wait(ms)`, `getResult()`, `cancel()` and `isCancellationRequested()`. Waiting observes completion. Getting a result waits and returns the stored value or rethrows the original exception. Multiple readers share managed results. Use the pool to create tasks and reserve `execute()` for worker dispatch. Pool cancellation rejects new work and requests cancellation of all remaining jobs. Queued cancellations complete when a worker dequeues them. Running jobs may capture a shared token or poll the pool.
+
+Workers can submit nested work while admission is open. Calling pool.wait or shutdown from one of its workers throws. Waiting for another task can deadlock if all workers wait on queued tasks. Avoid cyclic waits and keep a worker available for every dependency. No work stealing or async/await is provided.
+
+### Concurrent collections
+
+- `ConcurrentQueue<T>` supports `enqueue(item)`, `dequeue()`, `tryDequeue(ref result)` and `count()`.
+- `ConcurrentDictionary<K,V>` supports `set(key, value)`, `get(key)`, `tryAdd(key, value)`, `tryGet(key, ref result)`, `remove(key)` and `count()`.
+- `BlockingQueue<T>` supports `enqueue(item)`, blocking `dequeue()`, `tryDequeue(ref result, ms)` and `close()`. Closing wakes waiters and rejects further writes. Queued elements remain readable. An empty closed queue throws on dequeue and returns false on tryDequeue.
+
+Each method synchronizes its own operation. Counts are snapshots. Values returned by reference remain shared. Protect compound operations and mutable elements separately. Ordinary List, Stack, Queue and Dictionary instances require external synchronization when shared with writers.

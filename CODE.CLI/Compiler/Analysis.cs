@@ -392,7 +392,7 @@ public sealed partial class Compilation
             if (f.external() is { } ext)
             {
                 var names = ext.STRING().Select(t => t.GetText().Trim('"')).ToArray();
-                if (f.block() != null || owner != null || result.Tag is Kind.Object or Kind.Array || parameters.Any(p => p.Type.Tag is Kind.Object or Kind.Array or Kind.Ref) || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
+                if (f.block() != null || owner != null || result.Tag is Kind.Object or Kind.Array || parameters.Any(p => p.Type.Tag is Kind.Object or Kind.Array || p.Type.Tag == Kind.Ref && !(lib && scope == "ThreadHost" && p.Type.Referent == Kind.Int)) || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
                     || !Regex.IsMatch(names[^1], @"^[A-Za-z_][A-Za-z0-9_]*$"))
                     Error(f, "Invalid external declaration or native name");
                 if (ext.convention.Text == "&" && (parameters.Length != 0 || result.Tag != Kind.Pointer))

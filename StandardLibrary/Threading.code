@@ -1,0 +1,252 @@
+namespace Exceptions {
+    class OperationCanceledException : Exception {
+        OperationCanceledException() : Exception("Operation canceled") {}
+    }
+}
+
+namespace Threading {
+    enum MemoryOrder { Sequential, Relaxed, Acquire, Release, AcquireRelease }
+
+    class Atomic<T> {
+        private T value;
+        Atomic(T initial) { value = initial; }
+        T load() { return atomicLoad(ref value); }
+        T loadRelaxed() { return atomicLoad(ref value, MemoryOrder.Relaxed); }
+        T loadAcquire() { return atomicLoad(ref value, MemoryOrder.Acquire); }
+        void store(T next) { atomicStore(ref value, next); }
+        void storeRelaxed(T next) { atomicStore(ref value, next, MemoryOrder.Relaxed); }
+        void storeRelease(T next) { atomicStore(ref value, next, MemoryOrder.Release); }
+        T exchange(T next) { return atomicExchange(ref value, next); }
+        T compareExchange(T expected, T next) { return atomicCompareExchange(ref value, expected, next); }
+        T increment() { return atomicIncrement(ref value); }
+        T decrement() { return atomicDecrement(ref value); }
+        T add(T n) { return atomicAdd(ref value, n); }
+        T subtract(T n) { return atomicSubtract(ref value, n); }
+    }
+
+    void sleep(int milliseconds) {
+        if (milliseconds < 0) { throw new InvalidArgumentException("Negative sleep duration"); }
+        ThreadHost.sleepFor(milliseconds);
+    }
+    void yield() { ThreadHost.giveUp(); }
+    int getCurrentThreadId() { return ThreadHost.id(); }
+    int getProcessorCount() { return ThreadHost.processors(); }
+
+    private long deadline(int ms) {
+        if (ms < -1) { throw new InvalidArgumentException("Invalid timeout"); }
+        if (ms == -1) { return -1L; }
+        return ThreadHost.now() + ms;
+    }
+    private int remaining(long end) {
+        if (end < 0) { return -1; }
+        let delay = end - ThreadHost.now();
+        if (delay <= 0) { return 0; }
+        return (int)delay;
+    }
+
+    class Mutex {
+        private int owner;
+        bool owned() { return atomicLoad(ref owner) == ThreadHost.id(); }
+        void lock() { tryLock(-1); }
+        bool tryLock() { return tryLock(0); }
+        bool tryLock(int ms) {
+            let end = deadline(ms);
+            int me = ThreadHost.id();
+            while (true) {
+                int previous = atomicCompareExchange(ref owner, 0, me, MemoryOrder.Acquire);
+                if (previous == 0) { return true; }
+                if (previous == me) { throw new InvalidOperationException("Recursive mutex lock"); }
+                int left = remaining(end);
+                if (left == 0) { return false; }
+                ThreadHost.park(ref owner, previous, left);
+            }
+            return false;
+        }
+        void unlock() {
+            if (!owned()) { throw new InvalidOperationException("Mutex not owned"); }
+            atomicStore(ref owner, 0, MemoryOrder.Release);
+            ThreadHost.wake(ref owner, false);
+        }
+    }
+
+    class ConditionVariable {
+        private int version;
+        void wait(Mutex gate) { wait(gate, -1); }
+        bool wait(Mutex gate, int ms) {
+            let end = deadline(ms);
+            int observed = atomicLoad(ref version);
+            gate.unlock();
+            try {
+                while (atomicLoad(ref version) == observed) {
+                    int left = remaining(end);
+                    if (left == 0) { return false; }
+                    ThreadHost.park(ref version, observed, left);
+                }
+                return true;
+            } finally { gate.lock(); }
+        }
+        void notifyOne() { atomicIncrement(ref version); ThreadHost.wake(ref version, false); }
+        void notifyAll() { atomicIncrement(ref version); ThreadHost.wake(ref version, true); }
+    }
+
+    class Event {
+        private Mutex gate = new Mutex();
+        private ConditionVariable changed = new ConditionVariable();
+        private bool manual = true;
+        private bool signaled;
+        Event() {}
+        Event(bool manualReset, bool initial) { manual = manualReset; signaled = initial; }
+        void set() {
+            gate.lock();
+            try {
+                signaled = true;
+                if (manual) { changed.notifyAll(); } else { changed.notifyOne(); }
+            } finally { gate.unlock(); }
+        }
+        void reset() { gate.lock(); signaled = false; gate.unlock(); }
+        void wait() { wait(-1); }
+        bool wait(int ms) {
+            let end = deadline(ms);
+            gate.lock();
+            try {
+                while (!signaled) {
+                    if (!changed.wait(gate, remaining(end)) && !signaled) { return false; }
+                }
+                if (!manual) { signaled = false; }
+                return true;
+            } finally { gate.unlock(); }
+        }
+    }
+
+    class Semaphore {
+        private int permits;
+        private int maximum = 2147483647;
+        Semaphore(int initial) { initialize(initial, 2147483647); }
+        Semaphore(int initial, int limit) { initialize(initial, limit); }
+        private void initialize(int initial, int limit) {
+            if (initial < 0 || limit < 1 || initial > limit) { throw new InvalidArgumentException("Invalid semaphore count"); }
+            permits = initial;
+            maximum = limit;
+        }
+        void wait() { wait(-1); }
+        bool wait(int ms) {
+            let end = deadline(ms);
+            while (true) {
+                let n = atomicLoad(ref permits);
+                if (n > 0) {
+                    if (atomicCompareExchange(ref permits, n, n - 1) == n) { return true; }
+                } else {
+                    let left = remaining(end);
+                    if (left == 0) { return false; }
+                    ThreadHost.park(ref permits, 0, left);
+                }
+            }
+            return false;
+        }
+        void release() {
+            while (true) {
+                let n = atomicLoad(ref permits);
+                if (n == maximum) { throw new InvalidOperationException("Semaphore full"); }
+                if (atomicCompareExchange(ref permits, n, n + 1) == n) { break; }
+            }
+            ThreadHost.wake(ref permits, false);
+        }
+    }
+
+    class ReadWriteLock {
+        private Mutex gate = new Mutex();
+        private ConditionVariable changed = new ConditionVariable();
+        private int writer;
+        private int readers;
+        private Dictionary<int, bool> owners = new Dictionary<int, bool>();
+        private bool enter(bool writing, int ms) {
+            let end = deadline(ms);
+            let me = ThreadHost.id();
+            gate.lock();
+            try {
+                if (writer == me || owners.containsKey(me)) { throw new InvalidOperationException("Recursive read/write lock"); }
+                while (writer != 0 || (writing && readers != 0)) {
+                    let left = remaining(end);
+                    if (left == 0) { return false; }
+                    changed.wait(gate, left);
+                }
+                if (writing) { writer = me; }
+                else { readers++; owners.add(me, true); }
+                return true;
+            } finally { gate.unlock(); }
+        }
+        void readLock() { enter(false, -1); }
+        void writeLock() { enter(true, -1); }
+        bool tryReadLock(int ms) { return enter(false, ms); }
+        bool tryWriteLock(int ms) { return enter(true, ms); }
+        void readUnlock() {
+            gate.lock();
+            try {
+                if (!owners.remove(ThreadHost.id())) { throw new InvalidOperationException("Read lock not owned"); }
+                readers--;
+                if (readers == 0) { changed.notifyAll(); }
+            } finally { gate.unlock(); }
+        }
+        void writeUnlock() {
+            gate.lock();
+            try {
+                if (writer != ThreadHost.id()) { throw new InvalidOperationException("Write lock not owned"); }
+                writer = 0;
+                changed.notifyAll();
+            } finally { gate.unlock(); }
+        }
+    }
+
+    class Thread {
+        private () -> void action;
+        private Pointer handle;
+        private Mutex gate = new Mutex();
+        private int state;
+        private int workerId;
+        private int canceled;
+        private bool joining;
+        private Exception failure;
+        Thread(() -> void work) { action = work; }
+        bool isAlive() { return atomicLoad(ref state) == 1; }
+        bool isCompleted() { return atomicLoad(ref state) >= 2; }
+        int getId() { return atomicLoad(ref workerId); }
+        void cancel() { atomicStore(ref canceled, 1); }
+        bool isCancellationRequested() { return atomicLoad(ref canceled) != 0; }
+        private void run() {
+            atomicStore(ref workerId, ThreadHost.id());
+            try {
+                if (isCancellationRequested()) { throw new OperationCanceledException(); }
+                action();
+            } catch (Exception error) { failure = error; }
+            finally { action = null; atomicStore(ref state, 2); }
+        }
+        void start() {
+            gate.lock();
+            try {
+                if (atomicLoad(ref state) != 0) { throw new InvalidOperationException("Thread already started"); }
+                atomicStore(ref state, 1);
+                handle = nativeStartWorker(this.run);
+                if (handle == null) {
+                    atomicStore(ref state, 0);
+                    throw new InvalidOperationException("Cannot create thread");
+                }
+            } finally { gate.unlock(); }
+        }
+        void join() {
+            gate.lock();
+            try {
+                if (joining || handle == null || (isAlive() && getId() == ThreadHost.id())) {
+                    throw new InvalidOperationException("Invalid thread join");
+                }
+                joining = true;
+            } finally { gate.unlock(); }
+            let ok = ThreadHost.joinHandle(handle);
+            gate.lock();
+            joining = false;
+            if (ok) { handle = null; }
+            gate.unlock();
+            if (!ok) { throw new InvalidOperationException("Native join failed"); }
+            if (failure != null) { throw failure; }
+        }
+    }
+}

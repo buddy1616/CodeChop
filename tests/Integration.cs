@@ -625,6 +625,11 @@ try
     await Native(objProject, "phase81");
     await WindowsObjects("phase81");
 
+    File.WriteAllText(app, File.ReadAllText(Fixture("Phase9.code")));
+    Project.Save(objProject, new Project("Object", Optimize:true));
+    await Native(objProject, "phase9-ok");
+    await WindowsObjects("phase9-ok");
+
     File.WriteAllText(hello, """
         let args = Environment.getArguments();
         if (args.length == 2 && args[0] == "two words" && args[1] == "--flag" &&
@@ -642,6 +647,7 @@ try
           escaped.Output.Contains("Unhandled IOException: unhandled test") && escaped.Output.Contains("Hello.code:1:"),
           "unhandled exception identifies the original throw after cleanup");
     foreach (var (invalid, diagnostic) in new[] {
+        ("let invalid = new Atomic<string>(\"unsafe\");", "native integer scalar"),
         ("string text = 42;", "Expected String"),
         ("int number = \"42\";", "Expected Int"),
         ("void requireText(string value) {} requireText(42);", "Expected String"),
@@ -731,6 +737,12 @@ try
         ("native(3) struct X { int i; } int x=0;", "packing"),
         ("native struct X { int i[0]; } int x=0;", "array length"),
         ("native struct X { int i; } let n=offsetof(X, a);", "Unknown native field"),
+        ("int x=0; atomicLoad(ref x, 3);", "Invalid memory order"),
+        ("int x=0; atomicStore(ref x, 2, 2);", "Invalid memory order"),
+        ("int x=0; atomicAdd(ref x, 2, 9);", "Invalid memory order"),
+        ("int x=0; atomicFence(1);", "Invalid memory order"),
+        ("int x=0; atomicIncrement(x);", "requires ref"),
+        ("int x=0; atomicStore(ref x, true);", "Expected Int"),
         ("ptr p = null;", "Unknown type"),
         ("int* p = null;", "Unknown variable int"),
         ("int n=1; let p=&n;", "extraneous input '&'"),

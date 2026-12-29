@@ -275,7 +275,7 @@ public sealed partial class Compilation
                     break;
                 case EvaluateContext e:
                     var call = Expr(e.expr());
-                    if (call is not (Invoke or Update or Construct or NativeCall or ReleaseCallback)) throw Fail(e, "Expected a call or update");
+                    if (call is not (Invoke or Update or Construct or NativeCall or ReleaseCallback or AtomicOp)) throw Fail(e, "Expected a call or update");
                     body.Add(new Evaluate(call));
                     break;
             }
@@ -392,6 +392,15 @@ public sealed partial class Compilation
         Value Call(ParserRuleContext node, string name, ArgumentsContext? args, Value? receiver = null, Value[]? supplied = null)
         {
             var typeArgs = node switch { InvokeContext i => i.typeArgs(), MemberContext m => m.typeArgs(), _ => null };
+            if (receiver == null && args != null && name == "nativeStartWorker" && index.IsLibrary(fn))
+            {
+                if (args.expr().Length != 1) throw Fail(node, "Expected worker callback");
+                var signature = index.Callback([], Kind.Void, At(node));
+                fn.VirtualCalls.Add(signature.Callable!);
+                return new StartWorker(Expected(args.expr(0), signature.Type));
+            }
+            if (receiver == null && args != null && AtomicNames.Contains(name))
+                return BindAtomic(node, name, args.expr());
             if (receiver == null && args != null && name is "nativeCallback" or "releaseCallback")
                 return InteropCall(node, name, typeArgs, args.expr());
             if (receiver == null && (index.types.ContainsKey(name) || name == "nativeCast" || Enumeration(name, At(node)) != null))

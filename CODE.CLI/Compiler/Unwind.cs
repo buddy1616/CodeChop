@@ -30,7 +30,6 @@ sealed partial class LLVM
     {
         if (!reachable.Any(f => f.HandlesExceptions)) return;
         exception = program.ExceptionClass("Exception")!;
-        module.AppendLine("@code.pending = internal global ptr null");
         foreach (var (error, type) in new Dictionary<string, string>
         {
             ["InvalidCast"] = "InvalidCast",
@@ -60,10 +59,12 @@ sealed partial class LLVM
         if (!rethrow)
         {
             var location = ExceptionField(pointer, "location");
-            Release(Kind.String, Temp($"load ptr, ptr {location}"));
-            Line($"store ptr {Literal("  Location: " + Position(at) + "\n")}, ptr {location}");
+            // A shared task can rethrow the same failure to several waiters.
+            // Publish the original location once, before handing it off.
+            var origin = Literal("  Location: " + Position(at) + "\n");
+            Temp($"cmpxchg ptr {location}, ptr {Literal("")}, ptr {origin} monotonic monotonic");
         }
-        Line($"store ptr {pointer}, ptr @code.pending");
+        SetPending(pointer);
         Propagate();
     }
     void Propagate()
@@ -78,7 +79,7 @@ sealed partial class LLVM
         if (exception == null) return;
         var bad = Label();
         var ok = Label();
-        var pending = Temp("load ptr, ptr @code.pending");
+        var pending = Pending();
         Test(Temp($"icmp ne ptr {pending}, null"), bad, ok);
         Mark(bad);
         Propagate();
@@ -114,7 +115,7 @@ sealed partial class LLVM
         region = outer;
         if (!exits) Jump(done);
         Mark(incoming);
-        var pointer = Temp("load ptr, ptr @code.pending");
+        var pointer = Pending();
         var root = Owner(pointer);
         var table = Table(root);
         foreach (var clause in step.Catches)
@@ -132,7 +133,7 @@ sealed partial class LLVM
             }
             Test(Temp($"icmp ne ptr {candidate}, null"), hit, next);
             Mark(hit);
-            Line("store ptr null, ptr @code.pending");
+            SetPending("null");
             region = frame with { Landing = escape };
             InitSlot(step.Suspended, pointer);
             Retain(clause.Variable.Type, candidate);
@@ -147,14 +148,14 @@ sealed partial class LLVM
         Jump(escape);
         Mark(escape);
         // Suspend the exception so calls inside finally can complete normally.
-        var saved = Temp("load ptr, ptr @code.pending");
-        Line("store ptr null, ptr @code.pending");
+        var saved = Pending();
+        SetPending("null");
         InitSlot(step.Suspended, saved);
         var replaced = Block(step.Final);
         live.RemoveAt(live.Count - 1);
         if (!replaced)
         {
-            Line($"store ptr {saved}, ptr @code.pending");
+            SetPending(saved);
             Propagate();
         }
         if (exits) return true;
@@ -168,7 +169,7 @@ sealed partial class LLVM
         needsDiagnostics = true;
         var failed = Label();
         var ok = Label();
-        var value = Temp("load ptr, ptr @code.pending");
+        var value = Pending();
         Test(Temp($"icmp ne ptr {value}, null"), failed, ok);
         Mark(failed);
         var table = Table(Owner(value));

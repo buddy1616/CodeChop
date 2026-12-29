@@ -55,7 +55,6 @@ sealed partial class LLVM
     // platform's descriptor write ABI and a fixed stack buffer for signed i64.
     void EmitDiagnostics()
     {
-        if (tracksCaller || needsDiagnostics) module.AppendLine("@code.caller = internal global ptr null");
         if (!needsDiagnostics) return;
         Runtime("fflush", "i32", "ptr");
         Runtime("strlen", "i64", "ptr");
@@ -132,7 +131,8 @@ sealed partial class LLVM
               call void @code.stderr(ptr %heading)
               call void @code.detail(ptr %key1, i64 %v1)
               call void @code.detail(ptr %key2, i64 %v2)
-              %caller = load ptr, ptr @code.caller
+              %site = call ptr @code.caller()
+              %caller = load ptr, ptr %site
               %known = icmp ne ptr %caller, null
               br i1 %known, label %application, label %source
             application:

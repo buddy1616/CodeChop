@@ -1,0 +1,106 @@
+namespace Collections {
+    class ConcurrentQueue<T> {
+        private Mutex gate = new Mutex();
+        private Queue<T> items = new Queue<T>();
+        void enqueue(T value) {
+            gate.lock();
+            try { items.enqueue(value); } finally { gate.unlock(); }
+        }
+        T dequeue() {
+            gate.lock();
+            try { return items.dequeue(); } finally { gate.unlock(); }
+        }
+        bool tryDequeue(ref T result) {
+            gate.lock();
+            try {
+                if (items.count == 0) { return false; }
+                result = items.dequeue();
+                return true;
+            } finally { gate.unlock(); }
+        }
+        int count() {
+            gate.lock();
+            try { return items.count; } finally { gate.unlock(); }
+        }
+    }
+
+    class ConcurrentDictionary<K, V> {
+        private Mutex gate = new Mutex();
+        private Dictionary<K, V> items = new Dictionary<K, V>();
+        void set(K key, V value) {
+            gate.lock();
+            try { items.set(key, value); } finally { gate.unlock(); }
+        }
+        bool tryAdd(K key, V value) {
+            gate.lock();
+            try {
+                if (items.containsKey(key)) { return false; }
+                items.add(key, value);
+                return true;
+            } finally { gate.unlock(); }
+        }
+        V get(K key) {
+            gate.lock();
+            try { return items.get(key); } finally { gate.unlock(); }
+        }
+        bool tryGet(K key, ref V result) {
+            gate.lock();
+            try {
+                if (!items.containsKey(key)) { return false; }
+                result = items.get(key);
+                return true;
+            } finally { gate.unlock(); }
+        }
+        bool remove(K key) {
+            gate.lock();
+            try { return items.remove(key); } finally { gate.unlock(); }
+        }
+        int count() {
+            gate.lock();
+            try { return items.count; } finally { gate.unlock(); }
+        }
+    }
+
+    class BlockingQueue<T> {
+        private Mutex gate = new Mutex();
+        private ConditionVariable changed = new ConditionVariable();
+        private Queue<T> items = new Queue<T>();
+        private bool closed;
+        void enqueue(T value) {
+            gate.lock();
+            try {
+                if (closed) { throw new InvalidOperationException("Queue closed"); }
+                items.enqueue(value);
+                changed.notifyOne();
+            } finally { gate.unlock(); }
+        }
+        T dequeue() {
+            gate.lock();
+            try {
+                while (items.count == 0) {
+                    if (closed) { throw new InvalidOperationException("Queue closed"); }
+                    changed.wait(gate);
+                }
+                return items.dequeue();
+            } finally { gate.unlock(); }
+        }
+        bool tryDequeue(ref T result, int ms) {
+            if (ms < 0) { throw new InvalidArgumentException("Negative timeout"); }
+            long end = ThreadHost.now() + ms;
+            gate.lock();
+            try {
+                while (items.count == 0) {
+                    let delay = end - ThreadHost.now();
+                    if (closed || delay <= 0) { return false; }
+                    changed.wait(gate, (int)delay);
+                }
+                result = items.dequeue();
+                return true;
+            } finally { gate.unlock(); }
+        }
+        void close() {
+            gate.lock();
+            try { closed = true; changed.notifyAll(); } finally { gate.unlock(); }
+        }
+    }
+}

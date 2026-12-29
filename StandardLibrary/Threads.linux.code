@@ -1,0 +1,38 @@
+namespace ThreadHost {
+    native struct Time { long seconds; long nanos; }
+    private extern "libc.so.6" cdecl "clock_gettime" int clock(int kind, Pointer<Time> time);
+    private extern "libc.so.6" cdecl "nanosleep" int pauseFor(Pointer<Time> time, Pointer<Time> remaining);
+    private extern "libc.so.6" cdecl "syscall" long futex(long number, ref int word, int op, int value, Pointer<Time> timeout, Pointer extra, int flags);
+    private extern "libc.so.6" cdecl "sysconf" long config(int key);
+    private extern "libc.so.6" cdecl "pthread_join" int finish(Pointer thread, Pointer result);
+    extern "libc.so.6" cdecl "gettid" int id();
+    extern "libc.so.6" cdecl "sched_yield" int giveUp();
+
+    int processors() { return (int)config(84); }
+    long now() {
+        Time t;
+        clock(1, @t);
+        return t.seconds * 1000 + t.nanos / 1000000;
+    }
+    private Time duration(int ms) {
+        return new Time { seconds = ms / 1000, nanos = (ms % 1000) * 1000000 };
+    }
+    void sleepFor(int ms) {
+        let t = duration(ms);
+        while (pauseFor(@t, @t) != 0) {}
+    }
+    // x86-64 SYS_futex, private wait/wake. A changed word prevents sleeping.
+    void park(ref int word, int expected, int ms) {
+        if (ms < 0) { futex(202, ref word, 128, expected, null, null, 0); }
+        else {
+            let t = duration(ms);
+            futex(202, ref word, 128, expected, @t, null, 0);
+        }
+    }
+    void wake(ref int word, bool all) {
+        int n = 1;
+        if (all) { n = 2147483647; }
+        futex(202, ref word, 129, n, null, null, 0);
+    }
+    bool joinHandle(Pointer handle) { return finish(handle, null) == 0; }
+}
