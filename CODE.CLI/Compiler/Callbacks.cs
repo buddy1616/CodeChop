@@ -17,7 +17,7 @@ public sealed partial class Compilation
 
     ClassDef Callback(CodeType[] inputs, CodeType result, Location at)
     {
-        if (inputs.Contains(Kind.Void)) throw Problem(at, "Void callback parameter");
+        if (inputs.Any(t => t.Referent == Kind.Void)) throw Problem(at, "Void callback parameter");
         var key = "(" + Key(inputs) + ")->" + result;
         if (signaturesByType.TryGetValue(key, out var existing)) return existing;
         var cls = Synthetic("signature", at);
@@ -29,7 +29,7 @@ public sealed partial class Compilation
     }
     CodeType CallbackType(CallbackContext node, string scope, Location at)
     {
-        var types = node.spec().Select(s => ResolveType(s, scope, at)).ToArray();
+        var types = node.callbackParam().Select(p => ResolveType(p.spec(), scope, at).ByRef(p.modifier != null)).Append(ResolveType(node.spec(), scope, at)).ToArray();
         return Callback(types[..^1], types[^1], at).Type;
     }
 
@@ -57,6 +57,7 @@ public sealed partial class Compilation
         {
             if (locals.TryGetValue(name, out var slot))
             {
+                if (slot.IsRef) throw Problem(fn.At, "Cannot capture ref parameter " + name);
                 if (slot.AddressTaken || slot.BorrowsFrame) throw Problem(fn.At, "Cannot capture address-taken storage");
                 if (slot.Box == null)
                 {
@@ -91,8 +92,8 @@ public sealed partial class Compilation
 
         Value Lambda(LambdaContext node)
         {
-            var parameters = node.param().Select(p => new Parameter(p.ID().GetText(), index.ResolveType(p.spec(), scopeName, At(p)))).ToArray();
-            if (parameters.Any(p => p.Type == Kind.Void || p.Name is "this" or "base") || parameters.DistinctBy(p => p.Name).Count() != parameters.Length)
+            var parameters = node.param().Select(p => new Parameter(p.ID().GetText(), index.ResolveType(p.spec(), scopeName, At(p)).ByRef(p.modifier != null))).ToArray();
+            if (parameters.Any(p => p.Type.Referent == Kind.Void || p.Name is "this" or "base") || parameters.DistinctBy(p => p.Name).Count() != parameters.Length)
                 throw Fail(node, "Invalid lambda parameters");
             var cls = index.Synthetic("lambda", At(node));
             var method = new Function(cls.Name + ".$call", At(node), Kind.Void, parameters, null, cls);
@@ -140,7 +141,11 @@ public sealed partial class Compilation
             var method = new Function(cls.Name + ".$call", At(node), target.Result, target.Parameters, null, cls);
             var child = new Binder(index, method);
             child.Temporary(cls.Type);
-            var parameters = target.Parameters.Select(p => (Value)new Load(child.Temporary(p.Type))).ToArray();
+            var parameters = target.Parameters.Select(p =>
+            {
+                var local = new Load(child.Temporary(p.Type));
+                return p.Type.Tag == Kind.Ref ? (Value)new RefArgument(local) : local;
+            }).ToArray();
             var bound = receiver == null ? null : child.Capture("receiver", receiver);
             bool dispatch = bound != null && receiver is not Adjust { Qualified: true };
             if (dispatch) method.VirtualCalls.Add(target);

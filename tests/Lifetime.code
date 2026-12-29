@@ -119,3 +119,24 @@ let pair = makePair();
 if (pair.advance() != 5 || pair.read() != 5) {
     throw new Exception("Closures lost their shared state.");
 }
+
+class Child : Node { Child() : Node("child") {} }
+void replaceThenThrow(ref Node slot) {
+    slot = new Child();
+    throw new Exception("unwind");
+}
+void castAndReplace() {
+    Node[] list = [make("first")];
+    try { replaceThenThrow(ref list[0]); }
+    catch (Exception e) {
+        let child = (Child)list[0];
+        if (child != list[0]) { throw; }
+    }
+    try { let failed = (Child)make("base"); }
+    catch (InvalidCastException e) {
+        try { let invalid = (int)("12" + "x"); }
+        catch (InvalidCastException parse) { return; }
+    }
+    throw new Exception("cast failure expected");
+}
+for (int round = 0; round < 10000; round++) { castAndReplace(); }

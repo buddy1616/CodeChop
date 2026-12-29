@@ -55,7 +55,7 @@ public sealed partial class Compilation
             return new Formula.Not(Formula.Of(t)).AsType();
         }
         var type = atom.nativeConvention() is { } convention ? NativeFunction(atom.callback(), convention.GetText()[6..], scope, at) : atom.callback() is { } callback ? CallbackType(callback, scope, at) : atom.spec() is { } nested ? ResolveType(nested, scope, at) : NamedType(atom.path(), atom.typeArgs(), scope, at);
-        foreach (var star in atom._stars) type = Pointer(type, at);
+
         foreach (var dimension in atom.dimensions()) type = ArrayOf(type, at);
         return type;
     }
@@ -66,6 +66,11 @@ public sealed partial class Compilation
         if (environment.TryGetValue(raw, out var parameter) && args == null) return parameter;
         var name = ExpandName(scope, raw, at, out var alias);
         if (args == null && alias?.Type is { } t) return t;
+        if (name == "Pointer" && args != null)
+        {
+            if (args.spec().Length != 1) throw Problem(at, "Pointer requires one element type");
+            return Pointer(ResolveType(args.spec(0), scope, at), at);
+        }
         if (args == null && types.TryGetValue(name, out var kind)) return kind;
         var found = LookupNames(scope, name, at, k => templates.ContainsKey(k) || genericAliases.ContainsKey(k) || classes.ContainsKey(k) || enums.ContainsKey(k) || records.ContainsKey(k));
         if (name != raw && policies.ContainsKey(name)) found = [name];
@@ -108,11 +113,14 @@ public sealed partial class Compilation
             if (atom.callback() is { } callback)
             {
                 if (type.Class?.Callable is not { } function) return false;
-                var shape = function.Parameters.Select(p => p.Type).Append(function.Result);
-                return callback.spec().Length == function.Parameters.Length + 1 && callback.spec().Zip(shape).All(p => Match(p.First, p.Second));
+                return callback.callbackParam().Length == function.Parameters.Length &&
+                    callback.callbackParam().Zip(function.Parameters).All(p =>
+                        (p.First.modifier != null) == (p.Second.Type.Tag == Kind.Ref) && Match(p.First.spec(), p.Second.Type.Referent)) &&
+                    Match(callback.spec(), function.Result);
             }
             if (atom.path() == null) return true;
             var id = atom.path().GetText();
+            if (id == "Pointer" && atom.typeArgs()?.spec().Length == 1) return type.Tag == Kind.Pointer && Match(atom.typeArgs().spec(0), type.Element!.Element);
             if (names.Contains(id)) return inferred.TryAdd(id, type) || inferred[id] == type;
             if (atom.typeArgs() != null)
             {
@@ -123,7 +131,7 @@ public sealed partial class Compilation
             return true;
         }
         for (int i = 0; i < actual.Length; i++)
-            if (!Match(formal[i].spec(), actual[i].Type)) return null;
+            if ((formal[i].modifier != null) != (actual[i].Type.Tag == Kind.Ref) || !Match(formal[i].spec(), actual[i].Type.Referent)) return null;
         return names.All(inferred.ContainsKey) ? names.Select(n => inferred[n]).ToArray() : null;
     }
 
@@ -201,8 +209,8 @@ public sealed partial class Compilation
         {
             environment = template.Owner != null && classArguments.TryGetValue(template.Owner, out var map) ? new(map) : [];
             BindArguments(f.parameters(), args, template.Scope, at);
-            var parameters = f.param().Select(p => new Parameter(p.ID().GetText(), ResolveType(p.spec(), template.Scope, at))).ToArray();
-            if (f.block() == null || parameters.Any(p => p.Type == Kind.Void || p.Name is "this" or "base") || parameters.DistinctBy(p => p.Name).Count() != parameters.Length)
+            var parameters = f.param().Select(p => new Parameter(p.ID().GetText(), ResolveType(p.spec(), template.Scope, at).ByRef(p.modifier != null))).ToArray();
+            if (f.block() == null || parameters.Any(p => p.Type.Referent == Kind.Void || p.Name is "this" or "base") || parameters.DistinctBy(p => p.Name).Count() != parameters.Length)
                 throw Problem(at, "Invalid generic function " + key);
             var location = new Location(template.File, f.Start.Line, f.Start.Column + 1);
             if (!methodSuffixes.TryGetValue(Key(args), out int suffix)) methodSuffixes.Add(Key(args), suffix = serial++);

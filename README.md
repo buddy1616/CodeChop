@@ -38,15 +38,27 @@ Deploy the entire fresh publish folder. Self-contained publishing includes the .
 
 The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and LLVM.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
 
-## Phase 8 native interoperability
+## Phase 8.1 pointers, references and casts
+
+```code
+void increment(ref int number) { number++; }
+
+int number = (int)"41";
+increment(ref number);
+Terminal.sendLine("Count: " + number);
+```
+
+Use `ref` at both the declaration and call to change a caller's variable. Use `(string)number` for explicit formatting. A failed parse or checked object cast raises `InvalidCastException`. See [conversion rules](SPEC.md#explicit-casts) and the [executable examples](tests/Phase81.code).
+
+### Native interoperability
 
 CODE can link native x64 libraries or resolve exports at runtime. Bindings are handwritten. See the [ABI and syntax](SPEC.md#phase-8-native-interop), [library API and ownership rules](StandardLibrary/README.md#native-interop) and [C interoperability example](tests/native/App.code).
 
 ```code
 native struct Point { int x; int y; }
 Point p;
-int* coordinate = &p.x;
-*coordinate = 42;
+Pointer<int> coordinate = @p.x;
+coordinate.value = 42;
 Terminal.sendLine(p.x);
 ```
 

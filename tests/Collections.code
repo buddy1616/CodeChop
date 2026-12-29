@@ -144,7 +144,7 @@ class Program {
         if (map.count != 2 || !map.containsKey("mode")) { return; }
         if (!map.remove("other") || map.remove("missing")) { return; }
         Mode state = map["mode"][0];
-        if (int(Mode.End) != 5 || Mode(4) != state || int(flag) != -1) { return; }
+        if ((int)Mode.End != 5 || (Mode)4 != state || (int)flag != -1) { return; }
         switch (state) {
             case Mode.Start, Mode.End: return;
             case Mode.Play: total++;

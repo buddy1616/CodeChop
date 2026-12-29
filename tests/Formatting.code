@@ -10,20 +10,20 @@ string choose(string value) { return "string"; }
 class Program {
     void main() {
         let number = 42;
-        string text = number.toString();
+        string text = (string)number;
         let mode = Mode.Ready;
         let calls = new Counter();
-        if (text != "42" || text.toString() != text || (-5).toString() != "-5") { return; }
-        if (true.toString() != "true" || false.toString() != "false" || 'é'.toString() != "é") { return; }
-        if (Mode.Ready.toString() != "Ready" || Mode(99).toString() != "99") { return; }
+        if (text != "42" || (string)text != text || (string)(-5) != "-5") { return; }
+        if ((string)true != "true" || (string)false != "false" || (string)'é' != "é") { return; }
+        if ((string)Mode.Ready != "Ready" || (string)(Mode)99 != "99") { return; }
         if ("N=" + calls.next() + calls.next() != "N=12" || calls.count != 2) { return; }
         if (number + 1 != 43 || 1 + 2 + "!" != "3!" || "!" + 1 + 2 != "!12") { return; }
         if (choose(42) != "int" || choose(text) != "string") { return; }
         if ("pi=" + 3.14159265358979 != "pi=3.14159265358979" || 1.25f + "f" != "1.25f") { return; }
         // Exact halfway cases must use the same nearest-even rounding on both targets.
-        if (12345665.0f.toString() != "1.234566e+07" || 1234567890123445.0.toString() != "1.23456789012344e+15") { return; }
-        if (0.0000001.toString() != "1e-07" || 1234567890123456.0.toString() != "1.23456789012346e+15") { return; }
-        if ((1.0 / 0.0).toString() != "Infinity" || (0.0 / 0.0).toString() != "NaN") { return; }
+        if ((string)12345665.0f != "1.234566e+07" || (string)1234567890123445.0 != "1.23456789012344e+15") { return; }
+        if ((string)0.0000001 != "1e-07" || (string)1234567890123456.0 != "1.23456789012346e+15") { return; }
+        if ((string)(1.0 / 0.0) != "Infinity" || (string)(0.0 / 0.0) != "NaN") { return; }
         Terminal.send(true);
         Terminal.send(' ');
         Terminal.send(number);

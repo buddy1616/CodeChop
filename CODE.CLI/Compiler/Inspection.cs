@@ -29,6 +29,36 @@ sealed partial class LLVM
         return value;
     }
 
+    string CheckObject(CheckedCast cast)
+    {
+        var source = EvaluateHeld(cast.Source);
+        var root = Owner(source);
+        var empty = Label();
+        var read = Label();
+        var done = Label();
+        var nil = Temp($"icmp eq ptr {root}, null");
+        Test(nil, empty, read);
+        Mark(empty);
+        Jump(done);
+        Mark(read);
+        var table = Table(root);
+        var from = Formula.Of(cast.Source.Type);
+        var to = Formula.Of(cast.Type);
+        string result = "null";
+        foreach (var cls in allocated.Where(c => from.Matches(c) && to.Matches(c)))
+        {
+            var same = Temp($"icmp eq ptr {table}, @table.{cls.Name}");
+            var view = cast.Type.Class == null ? root : AdjustAddress(root, cls, cls.Root.Tree().Single(p => p.Class == cast.Type.Class));
+            result = Temp($"select i1 {same}, ptr {view}, ptr {result}");
+        }
+        Jump(done);
+        Mark(done);
+        var selected = Temp($"phi ptr [ null, %{empty} ], [ {result}, %{read} ]");
+        var valid = Temp($"icmp ne ptr {selected}, null");
+        Check(Temp($"or i1 {nil}, {valid}"), "InvalidCast", $"Cannot cast {cast.Source.Type} to {cast.Type}.");
+        return selected;
+    }
+
     (string Pointer, string Slot) RouteValue(ProjectView projection, string source, bool field)
     {
         var root = Owner(source);

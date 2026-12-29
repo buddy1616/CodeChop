@@ -27,39 +27,39 @@ namespace NativeString {
         return remaining == 0;
     }
 
-    private void validate(ptr address, int length) {
+    private void validate(Pointer address, int length) {
         if (address == null || length < 0) { throw new InvalidNativeOperationException("Invalid native string buffer."); }
     }
-    ptr toUtf8(string text) {
+    Pointer toUtf8(string text) {
         let size = text.length;
-        let data = NativeMemory.allocate(long(size) + 1);
-        for (int i = 0; i < size; i++) { data[i] = text[i]; }
-        data[size] = 0;
+        let data = NativeMemory.allocate((long)size + 1);
+        for (int i = 0; i < size; i++) { ((Pointer<byte>)data)[i] = (byte)(text[i]); }
+        ((Pointer<byte>)data)[size] = (byte)(0);
         return data;
     }
-    string fromUtf8(ptr data, int length) {
+    string fromUtf8(Pointer data, int length) {
         validate(data, length);
         let bytes = new byte[length];
-        for (int i = 0; i < length; i++) { bytes[i] = byte(data[i]); }
+        for (int i = 0; i < length; i++) { bytes[i] = ((Pointer<byte>)data)[i]; }
         if (!validText(bytes)) { throw new InvalidNativeOperationException("Invalid UTF-8 or embedded NUL."); }
-        let copy = NativeMemory.allocate(long(length) + 1);
+        let copy = NativeMemory.allocate((long)length + 1);
         try {
             NativeMemory.copy(copy, data, length);
-            copy[length] = 0;
-            return string(copy);
+            ((Pointer<byte>)copy)[length] = (byte)(0);
+            return Buffers.copyUtf8(copy);
         } finally { NativeMemory.free(copy); }
     }
-    string fromUtf8(ptr data) {
+    string fromUtf8(Pointer data) {
         validate(data, 0);
         int size = 0;
-        while (data[size] != 0) { size++; }
+        while (((Pointer<byte>)data)[size] != 0) { size++; }
         return fromUtf8(data, size);
     }
 
-    ptr toUtf16(string text) {
+    Pointer toUtf16(string text) {
         let size = text.length;
-        let raw = NativeMemory.allocate((long(size) + 1) * 2);
-        let words = nativeCast<ushort*>(raw);
+        let raw = NativeMemory.allocate(((long)size + 1) * 2);
+        let words = (Pointer<ushort>)raw;
         int j = 0;
         for (int i = 0; i < size; i++) {
             int scalar = text[i];
@@ -80,20 +80,20 @@ namespace NativeString {
             }
             if (scalar >= 65536) {
                 scalar -= 65536;
-                words[j] = ushort(55296 + scalar / 1024);
+                words[j] = (ushort)(55296 + scalar / 1024);
                 j++;
                 scalar = 56320 + scalar % 1024;
             }
-            words[j] = ushort(scalar);
+            words[j] = (ushort)scalar;
             j++;
         }
         words[j] = 0;
         return raw;
     }
-    string fromUtf16(ptr data, int length) {
+    string fromUtf16(Pointer data, int length) {
         validate(data, length);
-        let words = nativeCast<ushort*>(data);
-        let buffer = NativeMemory.allocate(long(length) * 3 + 1);
+        let words = (Pointer<ushort>)data;
+        let buffer = NativeMemory.allocate((long)length * 3 + 1);
         try {
             long j = 0;
             for (int i = 0; i < length; i++) {
@@ -108,29 +108,29 @@ namespace NativeString {
                 if (scalar == 0 || (scalar >= 56320 && scalar <= 57343)) {
                     throw new InvalidNativeOperationException("Invalid UTF-16 or embedded NUL.");
                 }
-                if (scalar < 128) { buffer[j] = scalar; j++; continue; }
-                if (scalar < 2048) { buffer[j] = 192 + scalar / 64; }
+                if (scalar < 128) { ((Pointer<byte>)buffer)[j] = (byte)(scalar); j++; continue; }
+                if (scalar < 2048) { ((Pointer<byte>)buffer)[j] = (byte)(192 + scalar / 64); }
                 else {
-                    if (scalar < 65536) { buffer[j] = 224 + scalar / 4096; }
+                    if (scalar < 65536) { ((Pointer<byte>)buffer)[j] = (byte)(224 + scalar / 4096); }
                     else {
-                        buffer[j] = 240 + scalar / 262144;
+                        ((Pointer<byte>)buffer)[j] = (byte)(240 + scalar / 262144);
                         j++;
-                        buffer[j] = 128 + scalar / 4096 % 64;
+                        ((Pointer<byte>)buffer)[j] = (byte)(128 + scalar / 4096 % 64);
                     }
                     j++;
-                    buffer[j] = 128 + scalar / 64 % 64;
+                    ((Pointer<byte>)buffer)[j] = (byte)(128 + scalar / 64 % 64);
                 }
                 j++;
-                buffer[j] = 128 + scalar % 64;
+                ((Pointer<byte>)buffer)[j] = (byte)(128 + scalar % 64);
                 j++;
             }
-            buffer[j] = 0;
-            return string(buffer);
+            ((Pointer<byte>)buffer)[j] = (byte)(0);
+            return Buffers.copyUtf8(buffer);
         } finally { NativeMemory.free(buffer); }
     }
-    string fromUtf16(ptr data) {
+    string fromUtf16(Pointer data) {
         validate(data, 0);
-        let words = nativeCast<ushort*>(data);
+        let words = (Pointer<ushort>)data;
         int size = 0;
         while (words[size] != 0) { size++; }
         return fromUtf16(data, size);

@@ -4,7 +4,8 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 
 | Phase | Focus |
 | --- | --- |
-| 8 | Native interoperability and external libraries (current) |
+| 8 | Native interoperability and external libraries |
+| 8.1 | Native pointers, reference parameters and explicit casts (current) |
 | 9 | Multithreading and concurrency |
 | 10 | Compiled CODE libraries, metadata and package management |
 | 11 | Automatic native binding generation from C headers and Win32 metadata |

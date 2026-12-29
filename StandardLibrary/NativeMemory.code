@@ -1,42 +1,42 @@
 namespace NativeMemory {
-    private extern "msvcrt.dll" "libc.so.6" cdecl "malloc" ptr alloc(long size);
-    private extern "msvcrt.dll" "libc.so.6" cdecl "calloc" ptr zero(long count, long size);
-    private extern "msvcrt.dll" "libc.so.6" cdecl "realloc" ptr resize(ptr address, long size);
-    extern "msvcrt.dll" "libc.so.6" cdecl "free" void free(ptr address);
-    private extern "msvcrt.dll" "libc.so.6" cdecl "memcpy" ptr copyRaw(ptr destination, ptr source, long size);
-    private extern "msvcrt.dll" "libc.so.6" cdecl "memmove" ptr moveRaw(ptr destination, ptr source, long size);
-    private extern "msvcrt.dll" "libc.so.6" cdecl "memset" ptr fillRaw(ptr destination, int value, long size);
-    private extern "msvcrt.dll" "libc.so.6" cdecl "memcmp" int compareRaw(ptr first, ptr second, long size);
+    private extern "msvcrt.dll" "libc.so.6" cdecl "malloc" Pointer alloc(long size);
+    private extern "msvcrt.dll" "libc.so.6" cdecl "calloc" Pointer zero(long count, long size);
+    private extern "msvcrt.dll" "libc.so.6" cdecl "realloc" Pointer resize(Pointer address, long size);
+    extern "msvcrt.dll" "libc.so.6" cdecl "free" void free(Pointer address);
+    private extern "msvcrt.dll" "libc.so.6" cdecl "memcpy" Pointer copyRaw(Pointer destination, Pointer source, long size);
+    private extern "msvcrt.dll" "libc.so.6" cdecl "memmove" Pointer moveRaw(Pointer destination, Pointer source, long size);
+    private extern "msvcrt.dll" "libc.so.6" cdecl "memset" Pointer fillRaw(Pointer destination, int value, long size);
+    private extern "msvcrt.dll" "libc.so.6" cdecl "memcmp" int compareRaw(Pointer first, Pointer second, long size);
 
     private long positive(long size) {
         if (size <= 0) { throw new NativeAllocationException("Allocation requires a positive size."); }
         return size;
     }
-    private ptr checkedAddress(ptr address) {
+    private Pointer checkedAddress(Pointer address) {
         if (address == null) { throw new NativeAllocationException("Native allocation failed."); }
         return address;
     }
-    ptr allocate(long size) { return checkedAddress(alloc(positive(size))); }
-    ptr allocateZeroed(long size) { return checkedAddress(zero(1, positive(size))); }
-    ptr reallocate(ptr address, long size) { return checkedAddress(resize(address, positive(size))); }
-    private void validate(ptr address, long size) {
+    Pointer allocate(long size) { return checkedAddress(alloc(positive(size))); }
+    Pointer allocateZeroed(long size) { return checkedAddress(zero(1, positive(size))); }
+    Pointer reallocate(Pointer address, long size) { return checkedAddress(resize(address, positive(size))); }
+    private void validate(Pointer address, long size) {
         if (address == null || size < 0) { throw new InvalidNativeOperationException("Invalid native buffer or length."); }
     }
-    void copy(ptr destination, ptr source, long size) {
+    void copy(Pointer destination, Pointer source, long size) {
         validate(destination, size);
         validate(source, size);
         copyRaw(destination, source, size);
     }
-    void move(ptr destination, ptr source, long size) {
+    void move(Pointer destination, Pointer source, long size) {
         validate(destination, size);
         validate(source, size);
         moveRaw(destination, source, size);
     }
-    void fill(ptr destination, int value, long size) {
+    void fill(Pointer destination, int value, long size) {
         validate(destination, size);
         fillRaw(destination, value, size);
     }
-    int compare(ptr first, ptr second, long size) {
+    int compare(Pointer first, Pointer second, long size) {
         validate(first, size);
         validate(second, size);
         return compareRaw(first, second, size);

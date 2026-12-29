@@ -1,16 +1,17 @@
 namespace Buffers {
-    extern "msvcrt.dll" "libc.so.6" cdecl "malloc" ptr allocate(long size);
-    extern "msvcrt.dll" "libc.so.6" cdecl "free" void release(ptr buffer);
-    extern "code.runtime" cdecl "code_load_pointer" ptr pointerAt(ptr address);
+    extern "code.runtime" cdecl "code_copy_utf8" string copyUtf8(Pointer address);
+    extern "msvcrt.dll" "libc.so.6" cdecl "malloc" Pointer allocate(long size);
+    extern "msvcrt.dll" "libc.so.6" cdecl "free" void release(Pointer buffer);
+    extern "code.runtime" cdecl "code_load_pointer" Pointer pointerAt(Pointer address);
 
-    ptr reserve(long size) {
+    Pointer reserve(long size) {
         let buffer = allocate(size);
         if (buffer == null) { runtimeError("AllocationFailure", "Cannot allocate native buffer.", "Bytes", size); }
         return buffer;
     }
-    string finish(ptr buffer, int size) {
-        buffer[size] = 0;
-        let result = string(buffer);
+    string finish(Pointer buffer, int size) {
+        ((Pointer<byte>)buffer)[size] = (byte)(0);
+        let result = copyUtf8(buffer);
         release(buffer);
         return result;
     }
@@ -30,8 +31,8 @@ namespace Strings {
         if (!boundary(text, start) || !boundary(text, start + size)) {
             throw new InvalidArgumentException("Substring splits a UTF-8 character.");
         }
-        let data = Buffers.reserve(long(size) + 1);
-        for (int i = 0; i < size; i++) { data[i] = text[start + i]; }
+        let data = Buffers.reserve((long)size + 1);
+        for (int i = 0; i < size; i++) { ((Pointer<byte>)data)[i] = (byte)(text[start + i]); }
         return Buffers.finish(data, size);
     }
     private bool matches(string text, int start, string value) {
@@ -87,12 +88,12 @@ namespace Strings {
     }
     private string changeCase(string text, bool upper) {
         int size = text.length;
-        let data = Buffers.reserve(long(size) + 1);
+        let data = Buffers.reserve((long)size + 1);
         for (int i = 0; i < size; i++) {
             int b = text[i];
             if (upper && b >= 97 && b <= 122) { b -= 32; }
             if (!upper && b >= 65 && b <= 90) { b += 32; }
-            data[i] = b;
+            ((Pointer<byte>)data)[i] = (byte)(b);
         }
         return Buffers.finish(data, size);
     }

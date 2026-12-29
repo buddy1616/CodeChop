@@ -1,4 +1,4 @@
-# CODE language specification · Phase 8
+# CODE language specification · Phase 8.1
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -112,7 +112,7 @@ Each `new` produces a distinct heap allocation, including for empty classes. The
 
 Constructors use the unqualified class name without a return type. A class with no declared constructor gets a parameterless constructor. Constructors follow the overload rules below. Arguments evaluate left to right before allocation. Fields start as zero, false, empty string or null as appropriate. Explicit initializers run in declaration order in the instance scope, then the constructor body runs. Standard mode uses the same constructor lookup and requires a parameterless Program constructor.
 
-Class locals, arguments, results and fields carry strong references. Assignment shares an instance. Rebinding a parameter changes the local binding, while mutation through it affects the caller's instance. Equality compares identity. References to different branches compare equal when they belong to the same complete allocation. Assignment accepts the same class, a unique superclass conversion or null. Untyped `let p = null;` still infers ptr. Use `Counter p = null;` for a nullable Counter. Null member access reports a runtime error.
+Class locals, arguments, results and fields carry strong references. Assignment shares an instance. Rebinding a by-value parameter changes the local binding, while mutation through it affects the caller's instance. Equality compares identity. References to different branches compare equal when they belong to the same complete allocation. Assignment accepts the same class, a unique superclass conversion or null. Untyped `let p = null;` infers Pointer. Use `Counter p = null;` for a nullable Counter. Null member access reports a runtime error.
 
 ### Inheritance and contracts
 
@@ -160,14 +160,14 @@ Each reachable implementation is emitted once. Per-path table entries supply a f
 | uint | i32 | Unsigned 32-bit integer |
 | ulong | i64 | Unsigned 64-bit integer |
 | nint, nuint | i64 | Signed and unsigned pointer-width integers on both x64 targets |
-| T* | ptr | Unmanaged typed address, 64 bits |
+| Pointer<T> | ptr | Unmanaged typed address, 64 bits |
 | native cdecl (T) -> U | ptr | Native function address, 64 bits |
 | int | i32 | Signed 32-bit integer |
 | long | i64 | Signed 64-bit integer |
 | float | float | IEEE binary32 |
 | double | double | IEEE binary64 |
 | string | ptr | Immutable NUL-terminated byte string |
-| ptr | ptr | Unsafe native byte pointer, including null |
+| Pointer | ptr | Untyped native address, including null |
 | class name | ptr | Reference with nominal class identity |
 | enum name | i32 | Distinct enumeration type |
 | T[] | ptr | Fixed-length native array |
@@ -190,7 +190,7 @@ let name = Terminal.receiveLine(); // string even for numeric input
 
 Double-quoted literals always infer `string`, including numeric text and leading zeros. Single-quoted characters infer `char`. Inference never parses a string as a number.
 
-Decimal integers default to int or long by range. Use L for long, U for unsigned (uint or ulong by range), UL for ulong and f or F for float. Decimal fractions default to double. Single quotes denote a byte character. Operators in descending precedence are parentheses and calls, unary minus and !, then `* / %`, then `+ -`, then `< <= > >=`, then `== !=`. Small integer operands promote to int. Binary arithmetic selects the later of int, uint, long, ulong, nint, nuint, float and double, converting the operands to that type. Use explicit casts when mixing unsigned and signed types. Implicit integer widening in assignments requires a wider type that can represent the full source range. Contextually typed native integer literals must fit the target. Integer casts truncate low bits on narrowing, preserve bits at equal width and extend according to source signedness on widening. Numeric conversions such as `int(x)` allow explicit narrowing. Integer division truncates toward zero. Remainder requires integers. Integer add, subtract and multiply wrap. Integer division and remainder check for zero divisors and signed overflow. Out-of-range floating-to-integer conversions remain unchecked. Boolean and pointer equality are supported.
+Decimal integers default to int or long by range. Use L for long, U for unsigned (uint or ulong by range), UL for ulong and f or F for float. Decimal fractions default to double. Single quotes denote a byte character. Operators in descending precedence are parentheses and calls, unary minus and !, then `* / %`, then `+ -`, then `< <= > >=`, then `== !=`. Small integer operands promote to int. Binary arithmetic selects the later of int, uint, long, ulong, nint, nuint, float and double, converting the operands to that type. Use explicit casts when mixing unsigned and signed types. Implicit integer widening in assignments requires a wider type that can represent the full source range. Contextually typed native integer literals must fit the target. Integer casts truncate low bits on narrowing, preserve bits at equal width and extend according to source signedness on widening. Numeric conversions such as `(int)x` allow explicit narrowing. Integer division truncates toward zero. Remainder requires integers. Integer add, subtract and multiply wrap. Integer division and remainder check for zero divisors and signed overflow. Out-of-range floating-to-integer conversions remain unchecked. Boolean and pointer equality are supported.
 
 ### Control flow and updates
 
@@ -198,18 +198,41 @@ Loops use `while (condition) { ... }`, `do { ... } while (condition);` or `for (
 
 Boolean `&&` and `||` short-circuit. They bind below equality, with `&&` tighter than `||`. Prefix and postfix `++` and `--` update numeric storage and produce the new and old value respectively. Compound assignment statements support `+=`, `-=`, `*=`, `/=` and `%=` using normal binary typing and assignment checks. String `+=` concatenates. The target address is evaluated once, before the right-hand expression.
 
+## Reference parameters
+
+```code
+void increment(ref int number) { number++; }
+int value = 10;
+(ref int) -> void step = increment;
+step(ref value);
+```
+
+A ref parameter aliases the caller's writable storage for the duration of the call. The modifier is required on both sides and participates in overload and callback signatures. The storage type must match exactly, even for subclasses and numeric types. Locals, writable fields, array elements and typed pointer locations are eligible. Literals, computed temporaries and immutable string bytes are ineligible. Passing the same location twice aliases it twice.
+
+Reading a ref parameter yields its current value. Assigning a counted value transfers ownership into the original location and releases the previous value. The caller keeps an array or object containing a referenced location alive through the call, including exceptional exits. A reference cannot be stored, returned, captured or converted to a stack pointer. Returning a copy of its current value follows ordinary return rules. Native declarations and native callback signatures use explicit pointers for output storage.
+
+## Explicit casts
+
+Use `(Type)expression`. Postfix member access and calls bind more tightly than a cast. Write `((Pointer<int>)memory).value` to access a converted pointer. Parenthesized names followed by subtraction or another argument list use declared type names to distinguish casts from grouped expressions. The former function-style conversions and primitive methods are removed.
+
+* Numeric, character and enum conversions follow the numeric rules above. Enum values use signed 32-bit storage. False converts to zero and true to one. Numeric zero converts to false and other values to true.
+* Text conversion is explicit except for string concatenation. Integer input accepts an optional sign and one or more ASCII decimal digits within the destination range. Unsigned targets reject a minus sign. Floating input uses the C numeric locale with a decimal point and optional signed e or E exponent. Input must be fully consumed. Spaces, grouping, hexadecimal notation, nonfinite values, overflow and nonzero values rounded to zero are rejected. Representable subnormals are allowed.
+* Boolean text is exactly `true` or `false`. A char takes one UTF-8 character in U+0001 through U+00FF. An enum accepts an exact member name or a signed decimal int. Malformed and out-of-range conversions raise InvalidCastException with the destination type.
+* Cast between pointer types, native function addresses and 64-bit integer addresses with expressions such as `(Pointer<int>)memory` and `(nuint)p`. Reinterpretation preserves bits. It does not convert the referenced contents or validate the address. Use NativeString for explicit copying and encoding.
+* An unambiguous superclass conversion is implicit. For `Person person = (Person)entity;` the compiler checks that a concrete class can satisfy both types. The runtime checks the actual allocation, selects the requested inheritance view and preserves identity. The same check supports Boolean constraints such as `(Named & Entity)entity`. Null stays null. An incompatible object raises InvalidCastException. Impossible casts and ambiguous projections are compile-time errors. Select a superclass alias to choose between repeated branches. The `is` test and flow-sensitive narrowing remain available.
+
 ## Primitive formatting
 
 ```code
 enum State { Ready, Running }
 let number = 42;
-string text = number.toString();
+string text = (string)number;
 Terminal.sendLine("Count: " + number);
 Terminal.sendLine(State.Ready);
 Terminal.sendLine(true);
 ```
 
-The zero-argument method `toString()` returns a string. The compiler uses the same operation for a non-string operand of binary `+` when the other operand is a string. Both operand orders work. Evaluation proceeds left to right, once per operand. Two numbers still add, so `1 + 2 + "!"` yields `"3!"` and `"!" + 1 + 2` yields `"!12"`. Assignments, returns and ordinary argument binding still require compatible types. Both `string text = 42;` and `int number = "42";` are errors.
+The cast `(string)value` formats a primitive or enum. Primitives have no instance methods. A class can declare an ordinary method named `toString`. The compiler uses the same operation for a non-string operand of binary `+` when the other operand is a string. Both operand orders work. Evaluation proceeds left to right, once per operand. Two numbers still add, so `1 + 2 + "!"` yields `"3!"` and `"!" + 1 + 2` yields `"!12"`. Assignments, returns and ordinary argument binding still require compatible types. Both `string text = 42;` and `int number = "42";` are errors.
 
 | Input | Text |
 | --- | --- |
@@ -224,13 +247,13 @@ Floating-point display uses nearest-even rounding at ties. Windows floating-poin
 
 ## Strings and ownership
 
-Literals use UTF-8 bytes with a trailing zero. Supported escapes include `\\`, `\"`, `\n`, `\r` and `\t`. Strings cannot contain embedded NUL. Equality compares bytes. Literals have static storage and an immortal count. Concatenation and `string(p)` allocate immutable owned copies.
+Literals use UTF-8 bytes with a trailing zero. Supported escapes include `\\`, `\"`, `\n`, `\r` and `\t`. Strings cannot contain embedded NUL. Equality compares bytes. Literals have static storage and an immortal count. Concatenation and `NativeString.fromUtf8(p)` allocate immutable owned copies.
 
 Arrays, objects and dynamic strings use non-atomic reference counting. A new allocation owns one reference. Reading a counted value retains it before the source can be released. Assignment transfers the evaluated reference and releases the previous destination, including for self-assignment. Calls borrow operands, with the callee retaining its parameter and receiver slots. Returning a reference transfers ownership to the caller before releasing the callee's locals. Discarded expressions, scope exit, loop transfers and early returns release owned references. At zero, a class-specific destructor releases counted fields recursively and frees storage. Allocation failure reports a runtime error.
 
 Strong cycles cannot be collected automatically. Clear a link with `null` while the cycle is reachable. Very deep destruction chains can exhaust the native stack. There is no tracing collector, thread-safe ownership, user-defined finalization or cleanup guarantee on abnormal termination.
 
-Adding an integer byte offset to a ptr produces another ptr. `p[i]` reads a byte as int. Pointer writes store the low eight bits. Strings support reads only. These operations have no bounds checks. `string(p)` requires a valid non-null pointer to terminated bytes. The compiler copies a borrowed, non-null external string result immediately, before releasing the arguments. External functions may borrow CODE string bytes only during a call. Raw pointers have no automatic ownership. External declarations cannot take or return managed class or array references. Use ptr for native allocations, copy text before releasing the underlying buffer and use the allocator's matching release routine. Native code must never free or mutate CODE-owned strings.
+String indexing reads an unsigned byte as int without a bounds check. Use `NativeString.fromUtf8(p)` to copy terminated UTF-8 from a live buffer. The compiler copies a borrowed, non-null external string result immediately, before releasing the arguments. External functions may borrow CODE string bytes only during a call. Raw pointers have no automatic ownership. External declarations cannot take or return managed class or array references. Use Pointer for native allocations, copy text before releasing the underlying buffer and use the allocator's matching release routine. Native code must never free or mutate CODE-owned strings.
 
 ## Native calls
 
@@ -429,7 +452,7 @@ switch (state) {
 }
 ```
 
-An enum is a distinct signed 32-bit type. Numbering starts at zero and increments after each implicit or explicit integer value. Use `int(state)` and `GameState(4)` for explicit conversions. Integer conversion to an enum permits unnamed values. Enum members are qualified and checked at compile time.
+An enum is a distinct signed 32-bit type. Numbering starts at zero and increments after each implicit or explicit integer value. Use `(int)state` and `(GameState)4` for explicit conversions. Integer conversion to an enum permits unnamed values. Enum members are qualified and checked at compile time.
 
 Switch evaluates an int, long, enum or string once. Use comma-separated labels or adjacent empty case labels to share a body. Labels must be compatible constants. Duplicate values and multiple defaults are errors. Each body exits automatically. A trailing break is optional. Explicit fallthrough is unsupported.
 
@@ -485,21 +508,21 @@ Lambda parameters require explicit types. Expression bodies return the expressio
 
 ## Phase 8 native interop
 
-CODE targets little-endian Windows x64 and Linux x86-64. Fixed-width integers have the sizes listed in [Types and execution](#types-and-execution). The default alignment is the width in bytes, including 8 for pointers and 1 for bool. A bool occupies one byte in memory and maps to C `_Bool`. Use int for a Win32 BOOL. C long is 32 bits on Windows and 64 bits on Linux. CODE long is always 64 bits. Signedness selects extension, division, remainder, comparison and formatting. Integer overflow wraps at the operation's width except for the existing checked division failures. A byte is numeric in Phase 8. Cast with `char(value)` for the previous character display.
+CODE targets little-endian Windows x64 and Linux x86-64. Fixed-width integers have the sizes listed in [Types and execution](#types-and-execution). The default alignment is the width in bytes, including 8 for pointers and 1 for bool. A bool occupies one byte in memory and maps to C `_Bool`. Use int for a Win32 BOOL. C long is 32 bits on Windows and 64 bits on Linux. CODE long is always 64 bits. Signedness selects extension, division, remainder, comparison and formatting. Integer overflow wraps at the operation's width except for the existing checked division failures. A byte is numeric in Phase 8. Cast with `(char)value` for the previous character display.
 
 ### Addresses and layouts
 
 ```code
 native struct Point { int x; int y; }
-native struct Packet { byte tag; Point position; ushort readings[4]; Point* link; }
+native struct Packet { byte tag; Point position; ushort readings[4]; Pointer<Point> link; }
 native(1) struct Wire { byte tag; uint length; }
 
 Packet packet;
 packet.position.x = 7;
 packet.readings[2] = 9;
-int* address = &packet.position.x;
-int** output = &address;
-**output = 100;
+Pointer<int> address = @packet.position.x;
+Pointer<Pointer<int>> output = @address;
+output.value.value = 100;
 let copy = packet;
 Terminal.sendLine(offsetof(Packet, readings));
 ```
@@ -508,7 +531,9 @@ Native declarations use their enclosing namespace. Ordinary CODE classes and str
 
 Fields follow declaration order with natural x64 alignment. The optional pack maximum in `native(N) struct` is 1, 2, 4 or 8. The default is 8. Each offset rounds up to the smaller of the pack and field alignment. Final size rounds up to the largest effective alignment. Inline arrays repeat the entire element layout. The compiler limits individual native layouts to 1 MiB. Large stack frames may exceed the Windows toolchain's stack-probe support. Use native allocations for large buffers. The expressions `sizeof(T)`, `alignof(T)` and `offsetof(T, field)` produce int constants in bytes.
 
-Use `T*`, `T**`, `&local`, `*p`, `p[i]` and `p.field` (implicit dereference of a native record pointer). Addition and subtraction of integer offsets, increments and decrements scale by element size. Subtracting same-type pointers gives an nint element distance. Compare same-type addresses or null. Use `nativeCast<int*>(raw)`, `nativeCast<ptr>(p)` and `nativeCast<nuint>(p)` for explicit reinterpretation. The integer side of a pointer cast must be 64 bits. Existing `ptr` arithmetic and indexing use bytes.
+Both `Pointer` and `Pointer<T>` are primitive machine addresses with no allocation, wrapper or reference count. T must have unmanaged storage. Use `@local`, `@record.field` or `@p[i]` to obtain an address. Assigning `p = @other` changes the address. Assigning `p.value = other` writes the referenced storage. Access native fields through `p.value.field`. The expression `p[i]` denotes `(p + i).value`.
+
+Integer offsets, increments and decrements scale by the element size for typed pointers and by one byte for untyped addresses. Subtracting same-type pointers gives an nint distance in those units. Compare same-type addresses or null. An untyped address requires an explicit cast such as `(Pointer<byte>)raw` before indexing or reading or writing a value. Multiplication and the `&` type intersection keep their existing meanings.
 
 Only uncaptured native stack locals, their native fields and native memory are addressable. Taking addresses into managed arrays, objects, strings or captured cells is rejected. A stack address borrows the current frame. Direct returns, captures and common stores of tracked stack aliases are rejected. The compiler cannot track all paths through foreign calls, casts, other functions or native memory. Never retain a local address beyond its call frame. For longer lifetimes use an explicitly owned `NativeMemory` buffer. Only dereference live, correctly sized storage. Pointer arithmetic, indexing, casts and native calls are unsafe. Null checks do not detect arbitrary invalid addresses, bounds violations or use after free.
 
@@ -516,8 +541,8 @@ Only uncaptured native stack locals, their native fields and native memory are a
 
 ```code
 extern "probe.dll" "libprobe.so" cdecl "translate" Point movePoint(Point value, int delta);
-extern "probe.dll" "libprobe.so" cdecl "output" void writeResult(int* value, int** address);
-extern "probe.dll" "libprobe.so" & "exported_count" int* countAddress();
+extern "probe.dll" "libprobe.so" cdecl "output" void writeResult(Pointer<int> value, Pointer<Pointer<int>> address);
+extern "probe.dll" "libprobe.so" & "exported_count" Pointer<int> countAddress();
 ```
 
 The `&` declaration is a parameterless accessor for an exported data address. Its result must be a typed pointer. Multiple namespaces may bind the same library and compatible export. The compiler checks the declaration and all CODE call sites. The programmer must match the real native export, including signedness, encoding, packing and lifetime. The compiler does not parse C headers. Static imports support fixed-arity scalar calls and native record values. Windows passes 1, 2, 4 and 8 byte records as integers and uses indirect copies and hidden result buffers otherwise. System V uses up to two eight-byte register groups classified as integer or SSE, falling back to memory for larger or unaligned records and arguments without sufficient registers.
@@ -529,8 +554,8 @@ let library = NativeLibrary.open("probe.dll");
 try {
     let twice = library.getFunction<native cdecl (int) -> int>("twice");
     Terminal.sendLine(twice(21));
-    let count = nativeCast<int*>(library.getData("exported_count"));
-    Terminal.sendLine(*count);
+    let count = (Pointer<int>)library.getData("exported_count");
+    Terminal.sendLine(count.value);
 } finally { library.close(); }
 ```
 

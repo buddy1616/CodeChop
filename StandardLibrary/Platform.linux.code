@@ -1,27 +1,27 @@
 // Linux x86-64 glibc ABI. stat.st_mode is at byte 24, dirent.d_name at 19.
 namespace Platform {
-    extern "libc.so.6" cdecl "stat" int status(string path, ptr info);
-    extern "libc.so.6" cdecl "fopen" ptr open(string path, string mode);
+    extern "libc.so.6" cdecl "stat" int status(string path, Pointer info);
+    extern "libc.so.6" cdecl "fopen" Pointer open(string path, string mode);
     extern "libc.so.6" cdecl "unlink" int removeFile(string path);
     extern "libc.so.6" cdecl "rename" int renameFile(string source, string destination);
     extern "libc.so.6" cdecl "mkdir" int mkdir(string path, int mode);
     extern "libc.so.6" cdecl "rmdir" int removeDirectory(string path);
-    extern "libc.so.6" cdecl "getcwd" ptr cwd(ptr buffer, long size);
+    extern "libc.so.6" cdecl "getcwd" Pointer cwd(Pointer buffer, long size);
     extern "libc.so.6" cdecl "chdir" int changeDirectory(string path);
-    extern "libc.so.6" cdecl "opendir" ptr openDirectory(string path);
-    extern "libc.so.6" cdecl "readdir" ptr readDirectory(ptr handle);
-    extern "libc.so.6" cdecl "closedir" int closeDirectory(ptr handle);
-    extern "libc.so.6" cdecl "__errno_location" ptr errorNumber();
-    extern "libc.so.6" cdecl "readlink" long readLink(string path, ptr buffer, long size);
-    extern "libc.so.6" cdecl "getenv" ptr variable(string name);
+    extern "libc.so.6" cdecl "opendir" Pointer openDirectory(string path);
+    extern "libc.so.6" cdecl "readdir" Pointer readDirectory(Pointer handle);
+    extern "libc.so.6" cdecl "closedir" int closeDirectory(Pointer handle);
+    extern "libc.so.6" cdecl "__errno_location" Pointer<int> errorNumber();
+    extern "libc.so.6" cdecl "readlink" long readLink(string path, Pointer buffer, long size);
+    extern "libc.so.6" cdecl "getenv" Pointer variable(string name);
     extern "libc.so.6" cdecl "setenv" int setVariable(string name, string value, int overwrite);
-    extern "code.runtime" cdecl "code_arguments" ptr arguments();
+    extern "code.runtime" cdecl "code_arguments" Pointer arguments();
 
     string separator() { return "/"; }
     int kind(string path) {
         let info = Buffers.reserve(256);
         int result = 0;
-        if (status(path, info) == 0) { result = info[25] / 16; }
+        if (status(path, info) == 0) { result = ((Pointer<byte>)info)[25] / 16; }
         Buffers.release(info);
         return result;
     }
@@ -30,7 +30,7 @@ namespace Platform {
     string current() {
         let buffer = cwd(null, 0);
         if (buffer == null) { throw new IOException("Cannot get current directory."); }
-        let result = string(buffer);
+        let result = Buffers.copyUtf8(buffer);
         Buffers.release(buffer);
         return result;
     }
@@ -46,7 +46,7 @@ namespace Platform {
                     if (error[0] != 0) { throw new IOException("Cannot read directory " + path); }
                     break;
                 }
-                Directory.includeEntry(path, string(entry + 19), directories, result);
+                Directory.includeEntry(path, Buffers.copyUtf8(entry + 19), directories, result);
             }
         } finally { closeDirectory(handle); }
     }
@@ -58,7 +58,7 @@ namespace Environment {
         int count = 0;
         while (Buffers.pointerAt(vector + (count + 1) * 8) != null) { count++; }
         let result = new string[count];
-        for (int i = 0; i < count; i++) { result[i] = string(Buffers.pointerAt(vector + (i + 1) * 8)); }
+        for (int i = 0; i < count; i++) { result[i] = Buffers.copyUtf8(Buffers.pointerAt(vector + (i + 1) * 8)); }
         return result;
     }
     string getExecutablePath() {
@@ -68,13 +68,13 @@ namespace Environment {
             Buffers.release(buffer);
             throw new IOException("Cannot resolve executable path.");
         }
-        return Buffers.finish(buffer, int(size));
+        return Buffers.finish(buffer, (int)size);
     }
     string getVariable(string name) {
         validateName(name);
         let value = Platform.variable(name);
         if (value == null) { return ""; }
-        return string(value);
+        return Buffers.copyUtf8(value);
     }
     void setVariable(string name, string value) {
         validateName(name);
@@ -99,9 +99,9 @@ namespace Platform {
 }
 
 namespace Loader {
-    private extern "libdl.so.2" cdecl "dlopen" ptr loadRaw(string path, int flags);
-    extern "libdl.so.2" cdecl "dlsym" ptr lookup(ptr handle, string name);
-    private extern "libdl.so.2" cdecl "dlclose" int closeRaw(ptr handle);
-    ptr load(string path) { return loadRaw(path, 2); }
-    bool unload(ptr handle) { return closeRaw(handle) == 0; }
+    private extern "libdl.so.2" cdecl "dlopen" Pointer loadRaw(string path, int flags);
+    extern "libdl.so.2" cdecl "dlsym" Pointer lookup(Pointer handle, string name);
+    private extern "libdl.so.2" cdecl "dlclose" int closeRaw(Pointer handle);
+    Pointer load(string path) { return loadRaw(path, 2); }
+    bool unload(Pointer handle) { return closeRaw(handle) == 0; }
 }

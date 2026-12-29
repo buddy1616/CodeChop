@@ -42,8 +42,8 @@ void dynamicTest(string path) {
     let library = NativeLibrary.open(path);
     let function = library.getFunction<native cdecl (int)->int>("twice");
     try {
-        let count = nativeCast<int*>(library.getData("exported_count"));
-        verify(*count == 73 && function(12) == 24, "dynamic symbols");
+        let count = (Pointer<int>)library.getData("exported_count");
+        verify(count.value == 73 && function(12) == 24, "dynamic symbols");
         library.getData("missing_export");
     } catch (NativeSymbolNotFoundException err) { errors++; }
     finally { library.close(); }
@@ -59,47 +59,47 @@ void buffers() {
         verify(NativeString.fromUtf8(utf8) == text && NativeString.fromUtf16(utf16) == text, "terminated");
         let memory = NativeMemory.allocateZeroed(16);
         try {
-            verify(memory[2] == 0, "zero");
+            verify(((Pointer<byte>)memory)[2] == 0, "zero");
             memory = NativeMemory.reallocate(memory, 32);
-            let basePointer = nativeCast<int*>(memory);
+            let basePointer = (Pointer<int>)memory;
             let next = basePointer + 2;
             next--;
-            verify(next - basePointer == nint(1) && next > basePointer, "pointer arithmetic");
+            verify(next - basePointer == (nint)1 && next > basePointer, "pointer arithmetic");
             next[0] = 82;
             verify(basePointer[1] == 82, "pointer index");
             NativeMemory.fill(memory, 9, 32);
             NativeMemory.copy(memory, utf8, 4);
             NativeMemory.move(memory + 1, memory, 4);
-            verify(NativeMemory.compare(memory + 1, utf8, 4) == 0 && memory[8] == 9, "move");
+            verify(NativeMemory.compare(memory + 1, utf8, 4) == 0 && ((Pointer<byte>)memory)[8] == 9, "move");
         } finally { NativeMemory.free(memory); }
     } finally { NativeMemory.free(utf8); NativeMemory.free(utf16); }
     try { NativeMemory.allocate(-1); } catch (NativeAllocationException err) { return; }
     throw new Exception("invalid size");
 }
 let max = 18446744073709551615UL;
-verify(Probe.numbers(sbyte(-7), byte(255), short(-300), ushort(65535), 4294967295U, max, nint(-4), nuint(8)) == max, "integer ABI");
+verify(Probe.numbers((sbyte)-7, (byte)255, (short)-300, (ushort)65535, 4294967295U, max, (nint)-4, (nuint)8) == max, "integer ABI");
 verify(max / 2UL == 9223372036854775807UL && max + 1UL == 0UL && max > 1UL, "unsigned");
-verify(max.toString() == "18446744073709551615" && sbyte(-1).toString() == "-1", "format");
-verify(*Second.countAddress() == 73, "static data");
+verify((string)max == "18446744073709551615" && (string)(sbyte)-1 == "-1", "format");
+verify(Second.countAddress().value == 73, "static data");
 verify(Probe.add(1.25f, 2.5) == 3.75 && Second.twice(2) == 4, "scalar ABI");
 int value;
-int* pointer = null;
-Probe.output(&value, &pointer);
-verify(*pointer == 93 && pointer == &value, "output");
-*pointer = 100;
+Pointer<int> pointer = null;
+Probe.output(@value, @pointer);
+verify(pointer.value == 93 && pointer == @value, "output");
+pointer.value = 100;
 verify(value == 100, "pointer write");
 verify(Probe.layout(sizeof(Block), alignof(Block), offsetof(Block, link), sizeof(Packed)) == 1, "layout");
 let point = new Point { x = 4, y = 6 };
 let translated = Probe.translate(point, 2);
 verify(point.x == 4 && translated.x == 6 && translated.y == 4, "by value");
-Probe.change(&point);
+Probe.change(@point);
 verify(point.x == 81, "by pointer");
 Block block;
 block.origin = point;
 block.items[1] = 3;
-block.link = &point;
+block.link = @point;
 let changed = Probe.edit(block);
-verify(changed.origin.x == 84 && changed.flag == 99 && changed.link.x == 81, "nested");
+verify(changed.origin.x == 84 && changed.flag == 99 && changed.link.value.x == 81, "nested");
 let packed = Probe.invert(new Packed { value = 42 });
 verify(packed.value == -42, "packed");
 let mixed = Probe.adjust(new Mixed { a = 1.25, b = 4 });
