@@ -38,6 +38,20 @@ Deploy the entire fresh publish folder. Self-contained publishing includes the .
 
 The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and LLVM.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
 
+## Phase 8 native interoperability
+
+CODE can link native x64 libraries or resolve exports at runtime. Bindings are handwritten. See the [ABI and syntax](SPEC.md#phase-8-native-interop), [library API and ownership rules](StandardLibrary/README.md#native-interop) and [C interoperability example](tests/native/App.code).
+
+```code
+native struct Point { int x; int y; }
+Point p;
+int* coordinate = &p.x;
+*coordinate = 42;
+Terminal.sendLine(p.x);
+```
+
+Run `bash scripts/test-interop.sh` on Linux with a C compiler to build the C probe and run its CODE client. Set `SANITIZE=1` for LLVM opt/llc and GCC AddressSanitizer checks. With Clang and lld-link available the script also cross-compiles a Windows DLL and client. Set `CLANG` to the Clang executable and `CODE_WINE` to Wine to run that client on Linux. The [sample bindings](tests/native/Bindings.code) use both library filenames. The [test script](scripts/test-interop.sh) shows target-specific project references and explicit deployment.
+
 ## Phase 7
 
 The [language specification](SPEC.md#exceptions) covers native exceptions, callbacks and escaping closures. The [library reference](StandardLibrary/README.md) covers UTF-8 strings, files, directories, paths, process state and collections.

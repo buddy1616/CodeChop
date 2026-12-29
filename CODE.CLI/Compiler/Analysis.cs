@@ -40,7 +40,7 @@ public sealed partial class Compilation
     public Compilation(IEnumerable<(string Path, string Text)> sources, string? mode, string project,
         IEnumerable<(string Path, string Text)>? standard = null, string defaultNamespace = "main")
     {
-        types["byte"] = Kind.Char;
+
         defaultSpace = defaultNamespace;
         if (string.IsNullOrEmpty(defaultSpace) || !Regex.IsMatch(defaultSpace, @"^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*$") || defaultSpace.Split('.')[0] == "struct")
         {
@@ -93,6 +93,9 @@ public sealed partial class Compilation
             try { ResolveAlias(key, a.Scope, a.At); }
             catch (BindingError e) { Errors.Add(e.Diagnostic); }
         if (Errors.Count != 0) return;
+        foreach (var record in records.Values)
+            try { Layout(record); } catch (BindingError e) { Errors.Add(e.Diagnostic); }
+        if (Errors.Count > 0) return;
         // Resolve all field and function signatures after every class name is indexed.
         foreach (var signature in signatures)
         {
@@ -214,6 +217,13 @@ public sealed partial class Compilation
             return;
         }
         if (scope == "") scope = defaultSpace;
+        if (d.nativeDecl() is { } native)
+        {
+            var key = Join(scope, native.ID().GetText());
+            Register(key, d.access());
+            records.TryAdd(key, new NativeRecord(key, native, At(d), scope));
+            return;
+        }
         ClassDef? owner = null;
         if (d.ID() != null)
         {
@@ -370,6 +380,8 @@ public sealed partial class Compilation
                 if (f.block() != null || owner != null || result.Tag is Kind.Object or Kind.Array || parameters.Any(p => p.Type.Tag is Kind.Object or Kind.Array) || names.Any(n => !Regex.IsMatch(n, @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
                     || !Regex.IsMatch(names[^1], @"^[A-Za-z_][A-Za-z0-9_]*$"))
                     Error(f, "Invalid external declaration or native name");
+                if (ext.convention.Text == "&" && (parameters.Length != 0 || result.Tag != Kind.Pointer))
+                    Error(f, "A data export requires a parameterless typed pointer accessor");
                 import = new(names[0], names.Length == 3 ? names[1] : names[0], ext.convention.Text, names[^1]);
             }
             else if (f.block() == null && owner == null) Error(f, "Expected a function body");

@@ -21,7 +21,7 @@ public record BuildOptions(bool EmitIr = false, bool NoStdlib = false, string? S
 public record Solution(string[] Projects, string StartupProject);
 public record Project(string OutputName, string EntryPoint = "Standard", string? Target = null,
     string[]? Exclude = null, string[]? AdditionalSources = null, bool Optimize = false,
-    string OutputType = "Exe", string DefaultNamespace = "main")
+    string OutputType = "Exe", string DefaultNamespace = "main", LibraryReference[]? References = null)
 {
     public const string Hello = "Terminal.sendLine(\"Hello, World!\");";
     public const string Template = "class Program {\n    void main() {\n        " + Hello + "\n    }\n}\n";
@@ -95,7 +95,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         var output = Path.Combine(dir, "bin", win ? "win-x64" : "linux-x64", p.OutputName + (win ? ".exe" : ""));
         if (action is "clean" or "rebuild" && File.Exists(output)) File.Delete(output);
         if (action == "clean") return output;
-        return await Compile(p.Sources(dir), output, win, p.Optimize, p.EntryPoint, file, options ?? new(), p.DefaultNamespace);
+        return await Compile(p.Sources(dir), output, win, p.Optimize, p.EntryPoint, file, options ?? new(), p.DefaultNamespace, p.References);
     }
 
     public static Task<string> BuildSources(IReadOnlyList<string> files, string? destination = null, BuildOptions? options = null)
@@ -118,19 +118,21 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
     }
 
     static async Task<string> Compile(IEnumerable<string> files, string output, bool win, bool optimize,
-        string? mode, string context, BuildOptions options, string defaultNamespace = "main")
+        string? mode, string context, BuildOptions options, string defaultNamespace = "main", LibraryReference[]? references = null)
     {
         // A published compiler may itself be under the project directory.
         // Exclude both variants from recursive application discovery.
         var allLibrary = options.LibraryFiles().ToArray();
-        var app = files.Except(allLibrary, OperatingSystem.IsWindows()
+        var plan = new LinkPlan(Path.GetDirectoryName(context)!, win, references);
+        var app = files.Where(plan.ApplicationFile).Concat(plan.Sources).Except(allLibrary, OperatingSystem.IsWindows()
             ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
         var library = allLibrary.Where(file => !file.EndsWith(win ? ".linux.code" : ".windows.code",
             StringComparison.OrdinalIgnoreCase));
         static (string, string) ReadSource(string path) => (path, File.ReadAllText(path));
         var c = new Compilation(app.Select(ReadSource), mode, context, library.Select(ReadSource), defaultNamespace);
         if (c.Errors.Count > 0) throw new InvalidDataException(string.Join(Environment.NewLine, c.Errors));
-        await Native.Build(c, output, win, optimize, options.EmitIr);
+        await Native.Build(c, output, win, optimize, options.EmitIr, plan);
+        plan.Deploy(output);
         return output;
     }
 }

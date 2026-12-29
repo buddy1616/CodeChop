@@ -22,6 +22,14 @@ namespace Terminal {
     }
 
     void send(bool value) { send(value.toString()); }
+    void send(byte value) { send(value.toString()); }
+    void send(sbyte value) { send(value.toString()); }
+    void send(short value) { send(value.toString()); }
+    void send(ushort value) { send(value.toString()); }
+    void send(uint value) { send(value.toString()); }
+    void send(ulong value) { send(value.toString()); }
+    void send(nint value) { send(value.toString()); }
+    void send(nuint value) { send(value.toString()); }
     void send(char value) { send(value.toString()); }
     void send(int value) { send(value.toString()); }
     void send(long value) { send(value.toString()); }
@@ -30,6 +38,14 @@ namespace Terminal {
     void send<T: enum>(T value) { send(value.toString()); }
 
     void sendLine(bool value) { sendLine(value.toString()); }
+    void sendLine(byte value) { sendLine(value.toString()); }
+    void sendLine(sbyte value) { sendLine(value.toString()); }
+    void sendLine(short value) { sendLine(value.toString()); }
+    void sendLine(ushort value) { sendLine(value.toString()); }
+    void sendLine(uint value) { sendLine(value.toString()); }
+    void sendLine(ulong value) { sendLine(value.toString()); }
+    void sendLine(nint value) { sendLine(value.toString()); }
+    void sendLine(nuint value) { sendLine(value.toString()); }
     void sendLine(char value) { sendLine(value.toString()); }
     void sendLine(int value) { sendLine(value.toString()); }
     void sendLine(long value) { sendLine(value.toString()); }

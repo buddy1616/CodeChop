@@ -128,36 +128,9 @@ namespace File {
             return result;
         } finally { Native.close(stream); }
     }
-    // Decode enough to reject truncated, overlong, surrogate and out-of-range
-    // sequences. CODE strings also reserve zero for the byte terminator.
-    private bool validText(byte[] bytes) {
-        int remaining = 0;
-        int low = 128;
-        int high = 191;
-        foreach (octet in bytes) {
-            if (remaining > 0) {
-                if (octet < low || octet > high) { return false; }
-                low = 128;
-                high = 191;
-                remaining--;
-                continue;
-            }
-            if (octet == 0) { return false; }
-            if (octet < 128) { continue; }
-            if (octet < 194 || octet > 244) { return false; }
-            remaining = 1;
-            if (octet >= 224) { remaining = 2; }
-            if (octet >= 240) { remaining = 3; }
-            if (octet == 224) { low = 160; }
-            if (octet == 237) { high = 159; }
-            if (octet == 240) { low = 144; }
-            if (octet == 244) { high = 143; }
-        }
-        return remaining == 0;
-    }
     string readAllText(string path) {
         let bytes = readAllBytes(path);
-        if (!validText(bytes)) { throw new IOException("Expected NUL-free UTF-8 text in " + path); }
+        if (!NativeString.validText(bytes)) { throw new IOException("Expected NUL-free UTF-8 text in " + path); }
         let data = Buffers.reserve(long(bytes.length) + 1);
         try {
             for (int i = 0; i < bytes.length; i++) {

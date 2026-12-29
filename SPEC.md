@@ -1,4 +1,4 @@
-# CODE language specification · Phase 7.1
+# CODE language specification · Phase 8
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -154,7 +154,14 @@ Each reachable implementation is emitted once. Per-path table entries supply a f
 |---|---|---|
 | void | void | No return value |
 | bool | i1 | true or false |
-| char, byte | i8 | Unsigned byte. Both names denote the same type. |
+| char | i8 | Unsigned character code |
+| byte, sbyte | i8 | Unsigned and signed 8-bit integers |
+| short, ushort | i16 | Signed and unsigned 16-bit integers |
+| uint | i32 | Unsigned 32-bit integer |
+| ulong | i64 | Unsigned 64-bit integer |
+| nint, nuint | i64 | Signed and unsigned pointer-width integers on both x64 targets |
+| T* | ptr | Unmanaged typed address, 64 bits |
+| native cdecl (T) -> U | ptr | Native function address, 64 bits |
 | int | i32 | Signed 32-bit integer |
 | long | i64 | Signed 64-bit integer |
 | float | float | IEEE binary32 |
@@ -183,7 +190,7 @@ let name = Terminal.receiveLine(); // string even for numeric input
 
 Double-quoted literals always infer `string`, including numeric text and leading zeros. Single-quoted characters infer `char`. Inference never parses a string as a number.
 
-Decimal integers default to int or long by range. Use L for long and f or F for float. Decimal fractions default to double. Single quotes denote a byte character. Operators in descending precedence are parentheses and calls, unary minus and !, then `* / %`, then `+ -`, then `< <= > >=`, then `== !=`. Numeric operands promote to at least int and the wider type in the table. Widening is implicit. Numeric conversions such as `int(x)` allow explicit narrowing. Integer division truncates toward zero. Remainder requires integers. Integer add, subtract and multiply wrap. Integer division and remainder check for zero divisors and signed overflow. Out-of-range floating-to-integer conversions remain unchecked. Boolean and pointer equality are supported.
+Decimal integers default to int or long by range. Use L for long, U for unsigned (uint or ulong by range), UL for ulong and f or F for float. Decimal fractions default to double. Single quotes denote a byte character. Operators in descending precedence are parentheses and calls, unary minus and !, then `* / %`, then `+ -`, then `< <= > >=`, then `== !=`. Small integer operands promote to int. Binary arithmetic selects the later of int, uint, long, ulong, nint, nuint, float and double, converting the operands to that type. Use explicit casts when mixing unsigned and signed types. Implicit integer widening in assignments requires a wider type that can represent the full source range. Contextually typed native integer literals must fit the target. Integer casts truncate low bits on narrowing, preserve bits at equal width and extend according to source signedness on widening. Numeric conversions such as `int(x)` allow explicit narrowing. Integer division truncates toward zero. Remainder requires integers. Integer add, subtract and multiply wrap. Integer division and remainder check for zero divisors and signed overflow. Out-of-range floating-to-integer conversions remain unchecked. Boolean and pointer equality are supported.
 
 ### Control flow and updates
 
@@ -207,8 +214,8 @@ The zero-argument method `toString()` returns a string. The compiler uses the sa
 | Input | Text |
 | --- | --- |
 | bool | `true` or `false` |
-| char (also byte) | UTF-8 encoding of the corresponding code point U+0001 through U+00FF. Zero produces the two printable characters `\0` because embedded NUL is unsupported. |
-| int, long | Signed decimal digits without grouping or suffix |
+| char | UTF-8 encoding of the corresponding code point U+0001 through U+00FF. Zero produces the two printable characters `\0` because embedded NUL is unsupported. |
+| Integer types | Decimal digits using the declared signedness, without grouping or suffix. Phase 8 distinguishes numeric byte from char. |
 | float, double | General decimal format with 7 and 15 significant digits respectively, omitting insignificant trailing zeros. Scientific notation uses lowercase `e`, a sign and at least two exponent digits. Special values print as `NaN`, `Infinity` or `-Infinity`. |
 | string | The original string |
 | enumeration | First declared member name for the value, or signed decimal for an unnamed value |
@@ -223,7 +230,7 @@ Arrays, objects and dynamic strings use non-atomic reference counting. A new all
 
 Strong cycles cannot be collected automatically. Clear a link with `null` while the cycle is reachable. Very deep destruction chains can exhaust the native stack. There is no tracing collector, thread-safe ownership, user-defined finalization or cleanup guarantee on abnormal termination.
 
-Adding an integer byte offset to a ptr produces another ptr. `p[i]` reads a byte as int. Pointer writes store the low eight bits. Strings support reads only. These operations have no bounds checks. `string(p)` requires a valid non-null pointer to terminated bytes. The compiler copies a borrowed, non-null external string result immediately, before releasing the arguments. External functions may borrow CODE string bytes only during a call. Raw pointers have no automatic ownership. External declarations cannot take or return class or array references. Use ptr for native allocations, copy text before releasing the underlying buffer and use the allocator's matching release routine. Native code must never free or mutate CODE-owned strings.
+Adding an integer byte offset to a ptr produces another ptr. `p[i]` reads a byte as int. Pointer writes store the low eight bits. Strings support reads only. These operations have no bounds checks. `string(p)` requires a valid non-null pointer to terminated bytes. The compiler copies a borrowed, non-null external string result immediately, before releasing the arguments. External functions may borrow CODE string bytes only during a call. Raw pointers have no automatic ownership. External declarations cannot take or return managed class or array references. Use ptr for native allocations, copy text before releasing the underlying buffer and use the allocator's matching release routine. Native code must never free or mutate CODE-owned strings.
 
 ## Native calls
 
@@ -236,7 +243,7 @@ namespace System {
 if (System.processId() != 0) { Terminal.sendLine("Running"); }
 ```
 
-On Windows x64, cdecl, stdcall and win64 use the unified target calling convention. Linux x64 accepts cdecl and uses the system ABI. Use exact ABI widths, e.g. int for a Windows LONG. Library filenames accept ASCII letters, digits, underscores, dots and hyphens, starting with a letter, digit or underscore. Exports use identifier syntax. Imports are fixed-arity and use the declared types. The programmer is responsible for ABI accuracy. Incompatible declarations for a reachable export are rejected. LLD generates import libraries from the reachable DLL exports. Linux links by exact library filename through the system linker. Target runtime dependencies for primitive string operations are separate from the CODE source library.
+On Windows x64, cdecl, stdcall and win64 use the unified target calling convention. Linux x64 accepts cdecl for functions and uses the System V ABI. Use exact ABI widths, e.g. int for a Windows LONG. Library filenames accept ASCII letters, digits, underscores, dots and hyphens, starting with a letter, digit or underscore. Exports use identifier syntax. Imports are fixed-arity and use the declared types. The programmer is responsible for ABI accuracy. Incompatible declarations for a reachable export are rejected. LLD generates import libraries from the reachable DLL exports. Linux links by exact library filename through the system linker. Target runtime dependencies for primitive string operations are separate from the CODE source library.
 
 ## Terminal and standard library
 
@@ -474,4 +481,94 @@ let result = count(4);
 
 A signature lists parameter types and a result, for example `(string) -> void` or `() -> bool`. It can type a local, field, parameter or return value. An unambiguous function name creates a reference. A typed callback variable or a uniquely determined callback parameter can disambiguate an overload by exact signature. An instance method reference evaluates and retains its receiver once and preserves dispatch. Calling the value checks arity and parameter conversions. Resolve overloaded functions with a typed lambda such as `(int n) => overloaded(n)`. Generic functions must be called inside a wrapper when a concrete reference is needed.
 
-Lambda parameters require explicit types. Expression bodies return the expression result. A block infers its result from the first return or defaults to void, with ordinary return checking on other paths. Lexical captures use shared, mutable, reference-counted storage, so writes are visible through other closures after the declaring frame returns. Bound methods and closures participate in the usual strong-reference cycles. Explicitly break cycles, for example by clearing a callback field. Function values use CODE's native object ABI and cannot be passed as raw C function pointers.
+Lambda parameters require explicit types. Expression bodies return the expression result. A block infers its result from the first return or defaults to void, with ordinary return checking on other paths. Lexical captures use shared, mutable, reference-counted storage, so writes are visible through other closures after the declaring frame returns. Bound methods and closures participate in the usual strong-reference cycles. Explicitly break cycles, for example by clearing a callback field. Managed function values use CODE’s object ABI. Register them with `nativeCallback` before passing them to C.
+
+## Phase 8 native interop
+
+CODE targets little-endian Windows x64 and Linux x86-64. Fixed-width integers have the sizes listed in [Types and execution](#types-and-execution). The default alignment is the width in bytes, including 8 for pointers and 1 for bool. A bool occupies one byte in memory and maps to C `_Bool`. Use int for a Win32 BOOL. C long is 32 bits on Windows and 64 bits on Linux. CODE long is always 64 bits. Signedness selects extension, division, remainder, comparison and formatting. Integer overflow wraps at the operation's width except for the existing checked division failures. A byte is numeric in Phase 8. Cast with `char(value)` for the previous character display.
+
+### Addresses and layouts
+
+```code
+native struct Point { int x; int y; }
+native struct Packet { byte tag; Point position; ushort readings[4]; Point* link; }
+native(1) struct Wire { byte tag; uint length; }
+
+Packet packet;
+packet.position.x = 7;
+packet.readings[2] = 9;
+int* address = &packet.position.x;
+int** output = &address;
+**output = 100;
+let copy = packet;
+Terminal.sendLine(offsetof(Packet, readings));
+```
+
+Native declarations use their enclosing namespace. Ordinary CODE classes and structs retain reference semantics. Native structs are values. Assignment and parameter passing copy the bytes, including any pointer values. Native locals without an initializer are zero initialized. Use `new Point { x = 3, y = 4 }` for named initialization. Native records contain fields only. Managed strings, arrays, objects and ordinary function references are forbidden. A positive literal after a field name declares inline storage. Inline arrays have no count header or runtime bounds checks. Recursive layouts require pointer indirection.
+
+Fields follow declaration order with natural x64 alignment. The optional pack maximum in `native(N) struct` is 1, 2, 4 or 8. The default is 8. Each offset rounds up to the smaller of the pack and field alignment. Final size rounds up to the largest effective alignment. Inline arrays repeat the entire element layout. The compiler limits individual native layouts to 1 MiB. Large stack frames may exceed the Windows toolchain's stack-probe support. Use native allocations for large buffers. The expressions `sizeof(T)`, `alignof(T)` and `offsetof(T, field)` produce int constants in bytes.
+
+Use `T*`, `T**`, `&local`, `*p`, `p[i]` and `p.field` (implicit dereference of a native record pointer). Addition and subtraction of integer offsets, increments and decrements scale by element size. Subtracting same-type pointers gives an nint element distance. Compare same-type addresses or null. Use `nativeCast<int*>(raw)`, `nativeCast<ptr>(p)` and `nativeCast<nuint>(p)` for explicit reinterpretation. The integer side of a pointer cast must be 64 bits. Existing `ptr` arithmetic and indexing use bytes.
+
+Only uncaptured native stack locals, their native fields and native memory are addressable. Taking addresses into managed arrays, objects, strings or captured cells is rejected. A stack address borrows the current frame. Direct returns, captures and common stores of tracked stack aliases are rejected. The compiler cannot track all paths through foreign calls, casts, other functions or native memory. Never retain a local address beyond its call frame. For longer lifetimes use an explicitly owned `NativeMemory` buffer. Only dereference live, correctly sized storage. Pointer arithmetic, indexing, casts and native calls are unsafe. Null checks do not detect arbitrary invalid addresses, bounds violations or use after free.
+
+### Static and dynamic symbols
+
+```code
+extern "probe.dll" "libprobe.so" cdecl "translate" Point movePoint(Point value, int delta);
+extern "probe.dll" "libprobe.so" cdecl "output" void writeResult(int* value, int** address);
+extern "probe.dll" "libprobe.so" & "exported_count" int* countAddress();
+```
+
+The `&` declaration is a parameterless accessor for an exported data address. Its result must be a typed pointer. Multiple namespaces may bind the same library and compatible export. The compiler checks the declaration and all CODE call sites. The programmer must match the real native export, including signedness, encoding, packing and lifetime. The compiler does not parse C headers. Static imports support fixed-arity scalar calls and native record values. Windows passes 1, 2, 4 and 8 byte records as integers and uses indirect copies and hidden result buffers otherwise. System V uses up to two eight-byte register groups classified as integer or SSE, falling back to memory for larger or unaligned records and arguments without sufficient registers.
+
+A native signature is written `native cdecl (int, int) -> int`. Windows also accepts stdcall and win64. A generic constraint `T: native` selects native function signatures. Dynamic functions and callback signatures support scalar types, enums and pointers. Use typed pointers for aggregate parameters and results in these signatures. Managed references and by-value records there produce compile-time errors. Variadics, unions, bitfields, vector types, C++ object ABIs and decorated export names are unsupported. Use a fixed-signature C wrapper for these interfaces.
+
+```code
+let library = NativeLibrary.open("probe.dll");
+try {
+    let twice = library.getFunction<native cdecl (int) -> int>("twice");
+    Terminal.sendLine(twice(21));
+    let count = nativeCast<int*>(library.getData("exported_count"));
+    Terminal.sendLine(*count);
+} finally { library.close(); }
+```
+
+The inferred type of a loaded function is a counted `NativeLibrary.NativeProcedure<T>`. A callable wrapper supplies `nativeTarget()` returning a typed native address. CODE resolves this target immediately before the indirect call, after evaluating arguments. The library wrapper retains the library object and checks the handle on every call. Explicit close invalidates every wrapper sharing that handle. Raw addresses obtained by hand have no lifetime guard.
+
+### Callbacks and exceptions
+
+```code
+extern "probe.dll" "libprobe.so" cdecl "remember" void remember(native cdecl (int) -> int callback);
+int total = 0;
+let callback = nativeCallback<native cdecl (int) -> int>((int n) => { total += n; return total; });
+try {
+    remember(callback);
+    // Call native code that uses the callback here.
+} finally {
+    remember(null);
+    releaseCallback(callback);
+}
+```
+
+Registration accepts an exactly compatible namespace function, bound method or closure. A generated C ABI entry point holds a strong reference to the CODE function until release. Each signature has 32 concurrent registrations. Exhaustion and invalid release signal InvalidNativeOperation when exception handling is active. Unregister with the foreign library before release. Release once, even if the pointer was copied. Never call a released address, which may be reused. Callbacks must execute on the originating CODE thread during an active CODE-to-native call. Asynchronous and foreign-thread callbacks are unsupported.
+
+A throwing callback returns zero or void to the native caller. Further callback invocations while an exception is pending also return zero or void. CODE checks the pending exception when the native function returns. No exception unwinds through C. A native crash, ABI mismatch, thread violation or corrupt memory cannot reliably be translated to a CODE exception.
+
+### Project references
+
+```json
+{
+  "outputName": "Demo",
+  "entryPoint": "Freeball",
+  "references": [
+    { "sources": ["../bindings"], "searchPaths": ["../native"] },
+    { "target": "linux-x64", "libraries": ["libprobe.so"], "deploy": ["libprobe.so"] },
+    { "target": "win-x64", "libraries": ["probe.dll"], "deploy": ["probe.dll"] }
+  ]
+}
+```
+
+Reference paths resolve from the manifest. Omit target to apply a group on both targets. Sources accept CODE files or directories, using normal declaration discovery. Search paths resolve native dependencies. Libraries list actual dependency filenames. Linux passes library names to the linker. Windows generates import libraries for reachable extern declarations. Use `linkInputs` for additional explicit object or archive paths. Only files named in `deploy` are copied beside the executable. Linux deployment adds an executable-relative loader search path. Declare only application-owned libraries for deployment. No packages are downloaded.
+
+Binding and layout errors use compiler diagnostics. Explicit dependencies are checked for existence, and DLL and shared-object headers for target architecture. Remaining linker errors include the tool's diagnostic. Static loader failures may precede CODE startup. Runtime library, export, operation and allocation failures use the [native library exceptions](StandardLibrary/README.md#native-interop).

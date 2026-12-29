@@ -63,7 +63,7 @@ static class Native
             "Install LLVM with Clang and LLD, then set CODE_LLVM_BIN to its bin directory or add it to PATH.");
     }
 
-    public static async Task Build(Compilation c, string output, bool windows, bool optimize, bool emitIr)
+    public static async Task Build(Compilation c, string output, bool windows, bool optimize, bool emitIr, LinkPlan plan)
     {
         var compiler = FindLlvmTool("llc", "clang");
         var linker = windows ? FindLlvmTool("lld-link") : "cc";
@@ -103,13 +103,18 @@ static class Native
                     IEnumerable<string> exports = group.Key == target.CRuntime
                         ? group.Union(["memset", "memcpy", "memmove"])
                         : group;
-                    File.WriteAllLines(Path.Combine(dir, prefix + ".def"), ["LIBRARY " + group.Key, "EXPORTS", .. exports]);
+                    File.WriteAllLines(Path.Combine(dir, prefix + ".def"), ["LIBRARY " + group.Key, "EXPORTS", .. exports.Select(e => backend.DataExports.Contains(e) ? e + " DATA" : e)]);
                     await Tool(linker, "/lib", "/machine:x64", "/def:" + prefix + ".def", "/out:" + prefix + ".lib");
                     args.Add(prefix + ".lib");
                 }
+                args.AddRange(plan.Paths.Select(path => "/libpath:" + path));
+                args.AddRange(plan.Inputs);
                 await Tool(linker, args.ToArray());
             }
-            else await Tool(linker, ["app.o", "-o", "app.exe", .. backend.Libraries.Select(g => "-l:" + g.Key)]);
+            else await Tool(linker, ["app.o", "-o", "app.exe", ..plan.Inputs,
+                ..plan.Paths.Distinct().Select(path=>"-L"+path),
+                ..(plan.Copies.Count>0 ? new[]{"-Wl,-rpath,$ORIGIN"} : Array.Empty<string>()),
+                ..backend.Libraries.Select(g=>g.Key).Concat(plan.Libraries).Distinct().Select(name=>"-l:"+name)]);
             File.Copy(Path.Combine(dir, "app.exe"), output, true);
         }
         finally { Directory.Delete(dir, true); }

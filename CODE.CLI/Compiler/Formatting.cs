@@ -84,9 +84,16 @@ sealed partial class LLVM
             ReturnLiteralIf(Temp($"fcmp oeq {argument}, 0x7FF0000000000000"), "Infinity");
             ReturnLiteralIf(Temp($"fcmp oeq {argument}, 0xFFF0000000000000"), "-Infinity");
         }
+        if (((CodeType)kind).Size() < 4)
+        {
+            var widened = Temp($"{(kind.Unsigned() ? "zext" : "sext")} {argument} to i32");
+            argument = "i32 " + widened;
+        }
         var pattern = kind switch
         {
-            Kind.Long => target.Windows ? "%I64d" : "%lld",
+            Kind.Ulong or Kind.Nuint => target.Windows ? "%I64u" : "%llu",
+            Kind.Uint => "%u",
+            Kind.Long or Kind.Nint => target.Windows ? "%I64d" : "%lld",
             Kind.Float => "%.7g",
             Kind.Double => "%.15g",
             _ => "%d"

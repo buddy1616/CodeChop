@@ -54,7 +54,8 @@ public sealed partial class Compilation
             if (t.Tag != Kind.Object) throw Problem(at, "Boolean constraints require class types");
             return new Formula.Not(Formula.Of(t)).AsType();
         }
-        var type = atom.callback() is { } callback ? CallbackType(callback, scope, at) : atom.spec() is { } nested ? ResolveType(nested, scope, at) : NamedType(atom.path(), atom.typeArgs(), scope, at);
+        var type = atom.nativeConvention() is { } convention ? NativeFunction(atom.callback(), convention.GetText()[6..], scope, at) : atom.callback() is { } callback ? CallbackType(callback, scope, at) : atom.spec() is { } nested ? ResolveType(nested, scope, at) : NamedType(atom.path(), atom.typeArgs(), scope, at);
+        foreach (var star in atom._stars) type = Pointer(type, at);
         foreach (var dimension in atom.dimensions()) type = ArrayOf(type, at);
         return type;
     }
@@ -66,7 +67,7 @@ public sealed partial class Compilation
         var name = ExpandName(scope, raw, at, out var alias);
         if (args == null && alias?.Type is { } t) return t;
         if (args == null && types.TryGetValue(name, out var kind)) return kind;
-        var found = LookupNames(scope, name, at, k => templates.ContainsKey(k) || genericAliases.ContainsKey(k) || classes.ContainsKey(k) || enums.ContainsKey(k));
+        var found = LookupNames(scope, name, at, k => templates.ContainsKey(k) || genericAliases.ContainsKey(k) || classes.ContainsKey(k) || enums.ContainsKey(k) || records.ContainsKey(k));
         if (name != raw && policies.ContainsKey(name)) found = [name];
         if (found.Length != 1) throw Problem(at, (found.Length == 0 ? "Unknown type " : "Ambiguous type ") + name);
         var key = found[0];
@@ -74,6 +75,7 @@ public sealed partial class Compilation
         if (!templates.ContainsKey(key) && !genericAliases.ContainsKey(key))
         {
             if (args != null) throw Problem(at, "Not a generic type " + key);
+            if (records.TryGetValue(key, out var record)) return record.Type;
             if (enums.TryGetValue(key, out var enumeration)) return enumeration.Type;
             if (classes.TryGetValue(key, out var cls)) return cls.Type;
             throw Problem(at, "Expected type " + key);
@@ -134,7 +136,9 @@ public sealed partial class Compilation
         for (int i = 0; i < args.Length; i++)
         {
             if (list[i].spec() is { } spec) requirements.Add((args[i], ResolveType(spec, scope, at), at));
-            else if (list[i].ChildCount > 1 && args[i].Enum == null)
+            else if (list[i].category?.Text == "native" && args[i].Signature == null)
+                throw Problem(at, "Expected native function signature for " + list[i].ID().GetText());
+            else if (list[i].category?.Text == "enum" && args[i].Enum == null)
                 throw Problem(at, "Expected enumeration type for " + list[i].ID().GetText());
         }
     }

@@ -46,3 +46,22 @@ namespace Exceptions {
         InvalidOperationException(string message) : Exception(message) {}
     }
 }
+
+namespace Exceptions {
+    class NativeLibraryNotFoundException : Exception {
+        NativeLibraryNotFoundException() {}
+        NativeLibraryNotFoundException(string message) : Exception(message) {}
+    }
+    class NativeSymbolNotFoundException : Exception {
+        NativeSymbolNotFoundException() {}
+        NativeSymbolNotFoundException(string message) : Exception(message) {}
+    }
+    class InvalidNativeOperationException : Exception {
+        InvalidNativeOperationException() {}
+        InvalidNativeOperationException(string message) : Exception(message) {}
+    }
+    class NativeAllocationException : Exception {
+        NativeAllocationException() {}
+        NativeAllocationException(string message) : Exception(message) {}
+    }
+}

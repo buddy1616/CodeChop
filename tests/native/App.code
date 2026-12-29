@@ -1,0 +1,110 @@
+void verify(bool ok, string detail) {
+    if (!ok) { throw new Exception(detail); }
+}
+class Counter {
+    int total = 8;
+    int step(int n) { total += n; return total; }
+}
+int plus(int x) { return x + 1; }
+int explode(int x) { throw new Exception("from callback"); }
+native cdecl (int)->int capture(int start) {
+    return nativeCallback<native cdecl (int)->int>((int n) => { start += n; return start; });
+}
+void callbacks() {
+    let fn = nativeCallback<native cdecl (int)->int>(plus);
+    Probe.remember(fn);
+    verify(Probe.invoke(2) == 3, "namespace callback");
+    Probe.remember(null);
+    releaseCallback(fn);
+    let counter = new Counter();
+    let bound = nativeCallback<native cdecl (int)->int>(counter.step);
+    counter = null;
+    Probe.remember(bound);
+    verify(Probe.invoke(1) == 9, "bound callback");
+    Probe.remember(null);
+    releaseCallback(bound);
+    let cb = capture(5);
+    Probe.remember(cb);
+    verify(Probe.invoke(1) == 6 && Probe.invoke(2) == 8, "retained closure");
+    Probe.remember(null);
+    releaseCallback(cb);
+    let bad = nativeCallback<native cdecl (int)->int>(explode);
+    Probe.remember(bad);
+    bool caught = false;
+    try { Probe.invoke(1); } catch (Exception e) { caught = e.message == "from callback"; }
+    finally { Probe.remember(null); releaseCallback(bad); }
+    verify(caught, "callback exception");
+}
+void dynamicTest(string path) {
+    int errors = 0;
+    try { NativeLibrary.open("missing_phase8_module"); }
+    catch (NativeLibraryNotFoundException err) { errors++; }
+    let library = NativeLibrary.open(path);
+    let function = library.getFunction<native cdecl (int)->int>("twice");
+    try {
+        let count = nativeCast<int*>(library.getData("exported_count"));
+        verify(*count == 73 && function(12) == 24, "dynamic symbols");
+        library.getData("missing_export");
+    } catch (NativeSymbolNotFoundException err) { errors++; }
+    finally { library.close(); }
+    try { function(0); } catch (InvalidNativeOperationException err) { errors++; }
+    verify(errors == 3, "loader errors");
+}
+void buffers() {
+    let text = "Aé中🚀";
+    let utf8 = NativeString.toUtf8(text);
+    let utf16 = NativeString.toUtf16(text);
+    try {
+        verify(NativeString.fromUtf8(utf8, text.length) == text && NativeString.fromUtf16(utf16, 5) == text, "Unicode");
+        verify(NativeString.fromUtf8(utf8) == text && NativeString.fromUtf16(utf16) == text, "terminated");
+        let memory = NativeMemory.allocateZeroed(16);
+        try {
+            verify(memory[2] == 0, "zero");
+            memory = NativeMemory.reallocate(memory, 32);
+            let basePointer = nativeCast<int*>(memory);
+            let next = basePointer + 2;
+            next--;
+            verify(next - basePointer == nint(1) && next > basePointer, "pointer arithmetic");
+            next[0] = 82;
+            verify(basePointer[1] == 82, "pointer index");
+            NativeMemory.fill(memory, 9, 32);
+            NativeMemory.copy(memory, utf8, 4);
+            NativeMemory.move(memory + 1, memory, 4);
+            verify(NativeMemory.compare(memory + 1, utf8, 4) == 0 && memory[8] == 9, "move");
+        } finally { NativeMemory.free(memory); }
+    } finally { NativeMemory.free(utf8); NativeMemory.free(utf16); }
+    try { NativeMemory.allocate(-1); } catch (NativeAllocationException err) { return; }
+    throw new Exception("invalid size");
+}
+let max = 18446744073709551615UL;
+verify(Probe.numbers(sbyte(-7), byte(255), short(-300), ushort(65535), 4294967295U, max, nint(-4), nuint(8)) == max, "integer ABI");
+verify(max / 2UL == 9223372036854775807UL && max + 1UL == 0UL && max > 1UL, "unsigned");
+verify(max.toString() == "18446744073709551615" && sbyte(-1).toString() == "-1", "format");
+verify(*Second.countAddress() == 73, "static data");
+verify(Probe.add(1.25f, 2.5) == 3.75 && Second.twice(2) == 4, "scalar ABI");
+int value;
+int* pointer = null;
+Probe.output(&value, &pointer);
+verify(*pointer == 93 && pointer == &value, "output");
+*pointer = 100;
+verify(value == 100, "pointer write");
+verify(Probe.layout(sizeof(Block), alignof(Block), offsetof(Block, link), sizeof(Packed)) == 1, "layout");
+let point = new Point { x = 4, y = 6 };
+let translated = Probe.translate(point, 2);
+verify(point.x == 4 && translated.x == 6 && translated.y == 4, "by value");
+Probe.change(&point);
+verify(point.x == 81, "by pointer");
+Block block;
+block.origin = point;
+block.items[1] = 3;
+block.link = &point;
+let changed = Probe.edit(block);
+verify(changed.origin.x == 84 && changed.flag == 99 && changed.link.x == 81, "nested");
+let packed = Probe.invert(new Packed { value = 42 });
+verify(packed.value == -42, "packed");
+let mixed = Probe.adjust(new Mixed { a = 1.25, b = 4 });
+verify(mixed.a == 2.5 && mixed.b == 5, "mixed");
+callbacks();
+dynamicTest(Environment.getArguments()[0]);
+buffers();
+Terminal.sendLine("native-ok");

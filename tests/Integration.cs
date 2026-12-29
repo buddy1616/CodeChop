@@ -721,6 +721,18 @@ try
     }
 
     foreach (var (source, diagnostic) in new[] {
+        ("native struct Mixed { string text; } int x=0;", "Managed field"),
+        ("native struct Cycle { Cycle field; } int x=0;", "Recursive native layout"),
+        ("native(3) struct X { int i; } int x=0;", "packing"),
+        ("native struct X { int i[0]; } int x=0;", "array length"),
+        ("native struct X { int i; } let n=offsetof(X, a);", "Unknown native field"),
+        ("int x=1; short* p=&x;", "Expected Short*"),
+        ("int* bad(){ int n=1; let p=&n; return p; } bad();","borrowed"),
+        ("class C { int value; } let c=new C(); let p=&c.value;", "Address requires"),
+        ("int n=0; let p=&n; let f=()=>n;", "Cannot capture"),
+        ("let a=[1]; let p=&a[0];","Address requires"),
+        ("native cdecl (string)->int callback=null;", "scalar ABI"),
+        ("int f(int x){return x;} let cb=nativeCallback<native cdecl (int)->double>(f);","Expected"),
         ("foreach (let n in [1]) {}", "Omit let"),
         ("int n = 1; foreach (n in [1]) {}", "Duplicate iteration variable"),
         ("void f(int x) { foreach (int x in [1]) {} } f(1);", "Duplicate iteration variable"),

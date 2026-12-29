@@ -176,3 +176,14 @@ namespace Environment {
         } finally { Buffers.release(key); }
     }
 }
+
+namespace Loader {
+    private extern "kernel32.dll" win64 "LoadLibraryW" ptr loadRaw(ptr path);
+    extern "kernel32.dll" win64 "GetProcAddress" ptr lookup(ptr handle, string name);
+    private extern "kernel32.dll" win64 "FreeLibrary" int closeRaw(ptr handle);
+    ptr load(string path) {
+        let data = Platform.wide(path);
+        try { return loadRaw(data); } finally { Buffers.release(data); }
+    }
+    bool unload(ptr handle) { return closeRaw(handle) != 0; }
+}

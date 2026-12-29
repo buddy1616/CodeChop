@@ -43,8 +43,17 @@ public sealed partial class Compilation
         Value Expected(ExprContext e, CodeType type)
         {
             if (e is ArrayLiteralContext items && type.Array != null) return ArrayItems(items, type.Array);
-            if (type == Kind.Char && e is LiteralContext && byte.TryParse(e.GetText(), out byte value))
-                return new Constant(Kind.Char, value.ToString());
+            if (type.Tag is Kind.Char or Kind.Byte or Kind.Sbyte or Kind.Short or Kind.Ushort or Kind.Uint or Kind.Ulong or Kind.Nint or Kind.Nuint &&
+                e is LiteralContext or UnaryContext)
+            {
+                var literal = e.GetText();
+                int bits = type.Size() * 8;
+                if (type.Tag.Unsigned() && ulong.TryParse(literal, out var raw) && (bits == 64 || raw < (1UL << bits)))
+                    return new Constant(type, raw.ToString());
+                if (!type.Tag.Unsigned() && long.TryParse(literal, out var signed) &&
+                    (bits == 64 || signed >= -(1L << (bits - 1)) && signed < (1L << (bits - 1))))
+                    return new Constant(type, signed.ToString());
+            }
             if (type.Class?.Callable is { } callback)
                 return Require(e, BindExpression(e, callback) with { Site = At(e) }, type);
             return Require(e, Expr(e), type);
@@ -52,6 +61,7 @@ public sealed partial class Compilation
         Value ArrayItems(ArrayLiteralContext node, ArrayDef? expected = null)
         {
             var items = node.expr().Select(e => expected == null ? Expr(e) : Expected(e, expected.Element)).ToArray();
+            if (items.Any(Borrowed)) throw Fail(node, "Cannot store a borrowed address in an array");
             if (expected == null)
             {
                 var candidates = items.Select(v => v.Type).Distinct().Where(t => t != Kind.Void && items.All(v => Rank(v, t) >= 0)).ToArray();

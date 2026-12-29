@@ -57,6 +57,7 @@ public sealed partial class Compilation
         {
             if (locals.TryGetValue(name, out var slot))
             {
+                if (slot.AddressTaken || slot.BorrowsFrame) throw Problem(fn.At, "Cannot capture address-taken storage");
                 if (slot.Box == null)
                 {
                     var box = index.Synthetic("cell", fn.At);
@@ -102,7 +103,7 @@ public sealed partial class Compilation
             {
                 var value = child.Expr(expr);
                 method.Result = value.Type;
-                method.Body.Add(value.Type == Kind.Void ? new Evaluate(value) : new Return(value));
+                method.Body.Add(value.Type == Kind.Void ? new Evaluate(value) : new Return(child.Returnable(node, value)));
             }
             else if (!child.Block(node.block().statement(), method.Body) && method.Result != Kind.Void)
                 throw Fail(node, "Missing lambda return");
@@ -150,6 +151,9 @@ public sealed partial class Compilation
         }
         Value InvokeCallback(ParserRuleContext node, Value reference, Value[] values)
         {
+            if (reference.Type.Class?.Root.Methods("nativeTarget").Any() == true)
+                reference = Method(node, reference, "nativeTarget");
+            if (reference.Type.Signature != null) return NativeInvoke(node, reference, values);
             var target = reference.Type.Class?.Callable ?? throw Fail(node, "Expected function reference");
             if (values.Length != target.Parameters.Length) throw Fail(node, "Wrong callback argument count");
             fn.VirtualCalls.Add(target);
