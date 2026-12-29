@@ -63,10 +63,11 @@ static class Native
             "Install LLVM with Clang and LLD, then set CODE_LLVM_BIN to its bin directory or add it to PATH.");
     }
 
-    public static async Task Build(Compilation c, string output, bool windows, bool optimize, bool emitIr, LinkPlan plan)
+    public static async Task Build(Compilation c, string output, NativeTarget target, bool optimize, bool emitIr, LinkPlan plan)
     {
         var compiler = FindLlvmTool("llc", "clang");
-        var linker = windows ? FindLlvmTool("lld-link") : "cc";
+        bool windows = target.Windows;
+        var linker = target.Microsoft ? FindLlvmTool("lld-link") : "cc";
         string dir = Directory.CreateTempSubdirectory("codec-").FullName;
         async Task Tool(string tool, params string[] args)
         {
@@ -75,7 +76,6 @@ static class Native
         }
         try
         {
-            var target = windows ? NativeTarget.WindowsX64 : NativeTarget.LinuxX64;
             var backend = new LLVM(target);
             var ir = backend.Emit(c);
             File.WriteAllText(Path.Combine(dir, "app.ll"), ir);
@@ -91,6 +91,29 @@ static class Native
             {
                 await Tool(compiler, "-mtriple=" + target.Triple, "-filetype=obj", "-relocation-model=pic",
                     level, "app.ll", "-o", "app.o");
+            }
+            if (!target.Hosted)
+            {
+                var artifact = "app.o";
+                if (target.Firmware)
+                {
+                    artifact = "app.efi";
+                    await Tool(linker, ["/machine:x64", "/subsystem:efi_application", "/entry:"+c.FirmwareEntry,
+                        "/nodefaultlib", "/fixed:no", "/dynamicbase", "/include:code.anchor", "/out:"+artifact,
+                        "app.o", ..plan.Inputs]);
+                    ImageValidation.Efi(Path.Combine(dir, artifact));
+                }
+                else
+                {
+                    if (plan.Inputs.Count != 0)
+                    {
+                        artifact = "combined.o";
+                        await Tool(FindLlvmTool("ld.lld"), ["-r", "-o", artifact, "app.o", .. plan.Inputs]);
+                    }
+                    ImageValidation.Elf(Path.Combine(dir, artifact));
+                }
+                File.Copy(Path.Combine(dir, artifact), output, true);
+                return;
             }
             if (windows)
             {

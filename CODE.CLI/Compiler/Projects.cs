@@ -3,7 +3,8 @@ using System.Text.Json.Serialization;
 
 namespace CODE.Compiler;
 
-public record BuildOptions(bool EmitIr = false, bool NoStdlib = false, string? Stdlib = null)
+public record BuildOptions(bool EmitIr = false, bool NoStdlib = false, string? Stdlib = null,
+    string? Target = null, string? BootDirectory = null, string? Output = null)
 {
     public IEnumerable<string> LibraryFiles()
     {
@@ -21,7 +22,8 @@ public record BuildOptions(bool EmitIr = false, bool NoStdlib = false, string? S
 public record Solution(string[] Projects, string StartupProject);
 public record Project(string OutputName, string EntryPoint = "Standard", string? Target = null,
     string[]? Exclude = null, string[]? AdditionalSources = null, bool Optimize = false,
-    string OutputType = "Exe", string DefaultNamespace = "main", LibraryReference[]? References = null)
+    string OutputType = "Exe", string DefaultNamespace = "main", LibraryReference[]? References = null,
+    string? BootDirectory = null, string[]? Exports = null)
 {
     public const string Hello = "Terminal.sendLine(\"Hello, World!\");";
     public const string Template = "class Program {\n    void main() {\n        " + Hello + "\n    }\n}\n";
@@ -65,6 +67,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
 
     public static async Task<string> Build(string file, string action = "build", BuildOptions? options = null)
     {
+        options ??= new();
         file = Path.GetFullPath(file);
         var dir = Path.GetDirectoryName(file)!;
         if (file.EndsWith(".codesln"))
@@ -75,35 +78,48 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
             foreach (var item in solution.Projects)
             {
                 if (!item.EndsWith(".codeproj")) throw new InvalidDataException(item);
-                var result = await Build(Path.GetFullPath(item, dir), action, options);
+                bool selected = item == solution.StartupProject;
+                var result = await Build(Path.GetFullPath(item, dir), !selected && action == "run" ? "build" : action,
+                    selected ? options : options with { Output = null, BootDirectory = null });
                 if (item == solution.StartupProject) startup = result;
             }
             return startup;
         }
         if (!file.EndsWith(".codeproj")) throw new InvalidDataException("Expected a CODE project or solution");
         var p = Read<Project>(file);
-        if (p.OutputType != "Exe" || string.IsNullOrWhiteSpace(p.OutputName) ||
+        var target = NativeTarget.Select(options.Target ?? p.Target, action == "run");
+        if ((p.OutputType != "Exe" && !(target == NativeTarget.Bare && p.OutputType == "Object")) || string.IsNullOrWhiteSpace(p.OutputName) ||
             p.OutputName is "." or ".." || p.OutputName != Path.GetFileName(p.OutputName))
-            throw new InvalidDataException("Expected Exe and a simple output name");
-        bool win = p.Target switch
+            throw new InvalidDataException("Expected a supported output type and a simple output name");
+        var output = options.Output ?? Path.Combine(dir, "bin", target.Name, WithExtension(p.OutputName, target));
+        if (options.Output != null)
         {
-            null => OperatingSystem.IsWindows(),
-            "win-x64" => true,
-            "linux-x64" => false,
-            _ => throw new InvalidDataException("Unknown target")
-        };
-        var output = Path.Combine(dir, "bin", win ? "win-x64" : "linux-x64", p.OutputName + (win ? ".exe" : ""));
-        if (action is "clean" or "rebuild" && File.Exists(output)) File.Delete(output);
+            if (action == "clean") throw new ArgumentException("clean does not accept -o");
+            ValidateOutput(output, target);
+        }
+        if (options.BootDirectory == null && target.Firmware && p.BootDirectory != null)
+            options = options with { BootDirectory = Path.GetFullPath(p.BootDirectory, dir) };
+        if (action == "clean" && File.Exists(output)) File.Delete(output);
         if (action == "clean") return output;
-        return await Compile(p.Sources(dir), output, win, p.Optimize, p.EntryPoint, file, options ?? new(), p.DefaultNamespace, p.References);
+        return await Compile(p.Sources(dir), output, target, p.Optimize, p.EntryPoint, file, options, p.DefaultNamespace, p.References, p.Exports);
     }
 
     public static Task<string> BuildSources(IReadOnlyList<string> files, string? destination = null, BuildOptions? options = null)
     {
         if (files.Count == 0) throw new ArgumentException("Specify at least one .code file.");
-        bool win = OperatingSystem.IsWindows();
+        options ??= new();
+        var target = NativeTarget.Select(options.Target);
         var first = Path.GetFullPath(files[0]);
-        var output = Path.GetFullPath(destination ?? Path.ChangeExtension(first, win ? ".exe" : null));
+        var output = Path.GetFullPath(destination ?? Path.ChangeExtension(first, target.Extension.Length == 0 ? null : target.Extension));
+        ValidateOutput(output, target);
+        return Compile(files, output, target, false, null, first, options);
+    }
+
+    static string WithExtension(string name, NativeTarget target) =>
+        !target.Hosted && name.EndsWith(target.Extension, StringComparison.OrdinalIgnoreCase) ? name : name + target.Extension;
+
+    static void ValidateOutput(string output, NativeTarget target)
+    {
         if (Path.GetExtension(output).ToLowerInvariant() is ".code" or ".codeproj" or ".codesln")
             throw new ArgumentException("Output cannot overwrite CODE source or configuration files.");
         if (File.Exists(output))
@@ -111,28 +127,45 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
             using var existing = File.OpenRead(output);
             using var reader = new BinaryReader(existing);
             var header = reader.ReadBytes(4);
-            if (win ? !header.AsSpan().StartsWith("MZ"u8) : !header.AsSpan().SequenceEqual("\u007fELF"u8))
+            if (target.Microsoft ? !header.AsSpan().StartsWith("MZ"u8) : !header.AsSpan().SequenceEqual("\u007fELF"u8))
                 throw new IOException($"Refusing to overwrite {output}. Choose another output with -o.");
         }
-        return Compile(files, output, win, false, null, first, options ?? new());
+
     }
 
-    static async Task<string> Compile(IEnumerable<string> files, string output, bool win, bool optimize,
-        string? mode, string context, BuildOptions options, string defaultNamespace = "main", LibraryReference[]? references = null)
+    static async Task<string> Compile(IEnumerable<string> files, string output, NativeTarget target, bool optimize,
+        string? mode, string context, BuildOptions options, string defaultNamespace = "main", LibraryReference[]? references = null, string[]? exports = null)
     {
         // A published compiler may itself be under the project directory.
         // Exclude both variants from recursive application discovery.
+        if (options.BootDirectory != null && !target.Firmware) throw new ArgumentException("--boot-dir requires uefi-x64");
         var allLibrary = options.LibraryFiles().ToArray();
-        var plan = new LinkPlan(Path.GetDirectoryName(context)!, win, references);
+        var plan = new LinkPlan(Path.GetDirectoryName(context)!, target, references);
         var app = files.Where(plan.ApplicationFile).Concat(plan.Sources).Except(allLibrary, OperatingSystem.IsWindows()
             ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
-        var library = allLibrary.Where(file => !file.EndsWith(win ? ".linux.code" : ".windows.code",
-            StringComparison.OrdinalIgnoreCase));
+        var library = allLibrary.Where(file => target.Hosted
+            ? !file.EndsWith(".uefi.code", StringComparison.OrdinalIgnoreCase) &&
+              !file.EndsWith(target.Windows ? ".linux.code" : ".windows.code", StringComparison.OrdinalIgnoreCase)
+            : target.Firmware && file.EndsWith(".uefi.code", StringComparison.OrdinalIgnoreCase));
         static (string, string) ReadSource(string path) => (path, File.ReadAllText(path));
-        var c = new Compilation(app.Select(ReadSource), mode, context, library.Select(ReadSource), defaultNamespace);
-        if (c.Errors.Count > 0) throw new InvalidDataException(string.Join(Environment.NewLine, c.Errors));
-        await Native.Build(c, output, win, optimize, options.EmitIr, plan);
+        var c = new Compilation(app.Select(ReadSource), mode, context, library.Select(ReadSource), defaultNamespace, target.Name, exports);
+        if (c.Errors.Count > 0)
+        {
+            var prefix = target.Hosted ? "" : target.Name + " excludes the hosted runtime and standard library." + Environment.NewLine;
+            throw new InvalidDataException(prefix + string.Join(Environment.NewLine, c.Errors));
+        }
+        await Native.Build(c, output, target, optimize, options.EmitIr, plan);
         plan.Deploy(output);
+        if (options.BootDirectory != null)
+        {
+            var staged = Path.GetFullPath(Path.Combine(options.BootDirectory, "EFI", "BOOT", "BOOTX64.EFI"));
+            Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
+            if (!string.Equals(output, staged, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            {
+                ValidateOutput(staged, target);
+                File.Copy(output, staged, true);
+            }
+        }
         return output;
     }
 }

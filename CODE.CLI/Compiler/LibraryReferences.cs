@@ -12,15 +12,15 @@ sealed class LinkPlan
 
     internal readonly List<string> Paths = [], Inputs = [], Sources = [], Copies = [], Libraries = [];
 
-    internal LinkPlan(string directory, bool windows, LibraryReference[]? references)
+    internal LinkPlan(string directory, NativeTarget target, LibraryReference[]? references)
     {
+        bool windows = target.Windows;
         string Full(string file) => Path.GetFullPath(file, directory);
         foreach (var group in references ?? [])
         {
-            if (group.Target is not (null or "win-x64" or "linux-x64"))
-                throw new InvalidDataException("Invalid library target " + group.Target);
+            if (group.Target != null) NativeTarget.Select(group.Target);
             referenceRoots.AddRange((group.Sources ?? []).Select(Full));
-            if (group.Target != null && windows != (group.Target == "win-x64")) continue;
+            if (group.Target != null && target.Name != group.Target) continue;
             foreach (var folder in group.SearchPaths ?? [])
             {
                 var path = Full(folder);
@@ -38,6 +38,8 @@ sealed class LinkPlan
             Libraries.AddRange(group.Libraries ?? []);
             Copies.AddRange(group.Deploy ?? []);
         }
+        if (!target.Hosted && (Copies.Count != 0 || Libraries.Count != 0))
+            throw new InvalidDataException("Hosted libraries and deployment are unavailable on " + target.Name);
         string Resolve(string file)
         {
             var path = new[] { Full(file) }.Concat(Paths.Select(p => Path.Combine(p, file))).FirstOrDefault(File.Exists);

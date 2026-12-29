@@ -42,6 +42,7 @@ public sealed partial class Compilation
         }
         Value Expected(ExprContext e, CodeType type)
         {
+            if (StaticAddress(e, type) is { } address) return address;
             if (e is ArrayLiteralContext items && type.Array != null) return ArrayItems(items, type.Array);
             if (type.Tag is Kind.Char or Kind.Byte or Kind.Sbyte or Kind.Short or Kind.Ushort or Kind.Uint or Kind.Ulong or Kind.Nint or Kind.Nuint &&
                 e is LiteralContext or UnaryContext)

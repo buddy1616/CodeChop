@@ -1,0 +1,33 @@
+// UEFI 2.10 tables 4.1, 4.2, 4.4, 7.2 and simple text protocols (chapter 12).
+nuint checkFirmware(Pointer handle, Pointer table) {
+    if (sizeof(EFI_TABLE_HEADER) != 24 || sizeof(EFI_SYSTEM_TABLE) != 120 ||
+        alignof(EFI_SYSTEM_TABLE) != 8 || sizeof(EFI_STATUS) != 8 || sizeof(EFI_HANDLE) != 8 ||
+        offsetof(EFI_SYSTEM_TABLE, ConIn) != 48 || offsetof(EFI_SYSTEM_TABLE, ConOut) != 64 ||
+        offsetof(EFI_SYSTEM_TABLE, BootServices) != 96) { return 1; }
+    if (sizeof(EFI_INPUT_KEY) != 4 || sizeof(EFI_SIMPLE_TEXT_INPUT_PROTOCOL) != 24 ||
+        offsetof(EFI_SIMPLE_TEXT_INPUT_PROTOCOL, WaitForKey) != 16 ||
+        sizeof(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL) != 80 ||
+        offsetof(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL, OutputString) != 8 ||
+        offsetof(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL, ClearScreen) != 48) { return 2; }
+    if (sizeof(EFI_MEMORY_DESCRIPTOR) != 40 || alignof(EFI_MEMORY_DESCRIPTOR) != 8 ||
+        offsetof(EFI_MEMORY_DESCRIPTOR, PhysicalStart) != 8 ||
+        offsetof(EFI_MEMORY_DESCRIPTOR, Attribute) != 32 || sizeof(EFI_BOOT_SERVICES) != 376 ||
+        offsetof(EFI_BOOT_SERVICES, AllocatePages) != 40 || offsetof(EFI_BOOT_SERVICES, FreePages) != 48 ||
+        offsetof(EFI_BOOT_SERVICES, GetMemoryMap) != 56 || offsetof(EFI_BOOT_SERVICES, AllocatePool) != 64 ||
+        offsetof(EFI_BOOT_SERVICES, FreePool) != 72 || offsetof(EFI_BOOT_SERVICES, WaitForEvent) != 96 ||
+        offsetof(EFI_BOOT_SERVICES, Stall) != 248) { return 3; }
+    Pointer pool;
+    ulong address;
+    if (Firmware.allocatePool(table, (uint)2, (nuint)64, @pool) != (nuint)0 ||
+        Firmware.freePool(table, pool) != (nuint)0) { return 4; }
+    if (Firmware.allocatePages(table, (uint)0, (uint)2, (nuint)1, @address) != (nuint)0 ||
+        Firmware.freePages(table, address, (nuint)1) != (nuint)0) { return 5; }
+    nuint bytes;
+    nuint key;
+    nuint stride;
+    uint version;
+    if (Firmware.getMemoryMap(table, @bytes, null, @key, @stride, @version) != (nuint)5 ||
+        bytes != (nuint)48 || version != (uint)1) { return 6; }
+    if (Firmware.stall(table, (nuint)100) != (nuint)0) { return 7; }
+    return Firmware.send(table, "é中🚀");
+}

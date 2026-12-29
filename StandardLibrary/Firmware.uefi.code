@@ -1,0 +1,182 @@
+// UEFI 2.10 sections 4, 7 and 12. Unbound services keep their ABI slots.
+namespace Firmware {
+    def EFI_HANDLE as Pointer;
+    def EFI_STATUS as nuint;
+    native struct EFI_TABLE_HEADER {
+        ulong Signature;
+        uint Revision;
+        uint HeaderSize;
+        uint CRC32;
+        uint Reserved;
+    }
+    native struct EFI_INPUT_KEY {
+        ushort ScanCode;
+        ushort UnicodeChar;
+    }
+    native struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL {
+        Pointer Reset;
+        native win64 (Pointer, Pointer<EFI_INPUT_KEY>) -> EFI_STATUS ReadKeyStroke;
+        Pointer WaitForKey;
+    }
+    native struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
+        Pointer Reset;
+        native win64 (Pointer, Pointer<ushort>) -> EFI_STATUS OutputString;
+        Pointer TestString;
+        Pointer QueryMode;
+        Pointer SetMode;
+        Pointer SetAttribute;
+        native win64 (Pointer) -> EFI_STATUS ClearScreen;
+        Pointer SetCursorPosition;
+        Pointer EnableCursor;
+        Pointer Mode;
+    }
+    native struct EFI_MEMORY_DESCRIPTOR {
+        uint Type;
+        ulong PhysicalStart;
+        ulong VirtualStart;
+        ulong NumberOfPages;
+        ulong Attribute;
+    }
+    native struct EFI_BOOT_SERVICES {
+        EFI_TABLE_HEADER Hdr;
+        Pointer RaiseTPL;
+        Pointer RestoreTPL;
+        native win64 (uint, uint, nuint, Pointer<ulong>) -> EFI_STATUS AllocatePages;
+        native win64 (ulong, nuint) -> EFI_STATUS FreePages;
+        native win64 (Pointer<nuint>, Pointer<EFI_MEMORY_DESCRIPTOR>, Pointer<nuint>, Pointer<nuint>, Pointer<uint>) -> EFI_STATUS GetMemoryMap;
+        native win64 (uint, nuint, Pointer<Pointer>) -> EFI_STATUS AllocatePool;
+        native win64 (Pointer) -> EFI_STATUS FreePool;
+        Pointer CreateEvent;
+        Pointer SetTimer;
+        native win64 (nuint, Pointer<Pointer>, Pointer<nuint>) -> EFI_STATUS WaitForEvent;
+        Pointer SignalEvent;
+        Pointer CloseEvent;
+        Pointer CheckEvent;
+        Pointer InstallProtocolInterface;
+        Pointer ReinstallProtocolInterface;
+        Pointer UninstallProtocolInterface;
+        Pointer HandleProtocol;
+        Pointer Reserved;
+        Pointer RegisterProtocolNotify;
+        Pointer LocateHandle;
+        Pointer LocateDevicePath;
+        Pointer InstallConfigurationTable;
+        Pointer LoadImage;
+        Pointer StartImage;
+        Pointer Exit;
+        Pointer UnloadImage;
+        Pointer ExitBootServices;
+        Pointer GetNextMonotonicCount;
+        native win64 (nuint) -> EFI_STATUS Stall;
+        Pointer SetWatchdogTimer;
+        Pointer ConnectController;
+        Pointer DisconnectController;
+        Pointer OpenProtocol;
+        Pointer CloseProtocol;
+        Pointer OpenProtocolInformation;
+        Pointer ProtocolsPerHandle;
+        Pointer LocateHandleBuffer;
+        Pointer LocateProtocol;
+        Pointer InstallMultipleProtocolInterfaces;
+        Pointer UninstallMultipleProtocolInterfaces;
+        Pointer CalculateCrc32;
+        Pointer CopyMem;
+        Pointer SetMem;
+        Pointer CreateEventEx;
+    }
+    native struct EFI_SYSTEM_TABLE {
+        EFI_TABLE_HEADER Hdr;
+        Pointer<ushort> FirmwareVendor;
+        uint FirmwareRevision;
+        EFI_HANDLE ConsoleInHandle;
+        Pointer<EFI_SIMPLE_TEXT_INPUT_PROTOCOL> ConIn;
+        EFI_HANDLE ConsoleOutHandle;
+        Pointer<EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL> ConOut;
+        EFI_HANDLE StandardErrorHandle;
+        Pointer<EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL> StdErr;
+        Pointer RuntimeServices;
+        Pointer<EFI_BOOT_SERVICES> BootServices;
+        nuint NumberOfTableEntries;
+        Pointer ConfigurationTable;
+    }
+
+    private Pointer<EFI_BOOT_SERVICES> services(Pointer systemTable) {
+        return ((Pointer<EFI_SYSTEM_TABLE>)systemTable).value.BootServices;
+    }
+    EFI_STATUS allocatePool(Pointer table, uint kind, nuint bytes, Pointer<Pointer> result) {
+        return services(table).value.AllocatePool(kind, bytes, result);
+    }
+    EFI_STATUS freePool(Pointer table, Pointer buffer) {
+        return services(table).value.FreePool(buffer);
+    }
+    EFI_STATUS allocatePages(Pointer table, uint policy, uint kind, nuint pages, Pointer<ulong> address) {
+        return services(table).value.AllocatePages(policy, kind, pages, address);
+    }
+    EFI_STATUS freePages(Pointer table, ulong address, nuint pages) {
+        return services(table).value.FreePages(address, pages);
+    }
+    EFI_STATUS getMemoryMap(Pointer table, Pointer<nuint> size, Pointer<EFI_MEMORY_DESCRIPTOR> buffer,
+                            Pointer<nuint> key, Pointer<nuint> stride, Pointer<uint> version) {
+        return services(table).value.GetMemoryMap(size, buffer, key, stride, version);
+    }
+    EFI_STATUS stall(Pointer systemTable, nuint microseconds) {
+        return services(systemTable).value.Stall(microseconds);
+    }
+    EFI_STATUS clearScreen(Pointer systemTable) {
+        let output = ((Pointer<EFI_SYSTEM_TABLE>)systemTable).value.ConOut;
+        return output.value.ClearScreen((Pointer)output);
+    }
+    EFI_STATUS waitForKey(Pointer systemTable) {
+        let input = ((Pointer<EFI_SYSTEM_TABLE>)systemTable).value.ConIn;
+        Pointer event = input.value.WaitForKey;
+        nuint index;
+        EFI_INPUT_KEY key;
+        EFI_STATUS status = services(systemTable).value.WaitForEvent((nuint)1, @event, @index);
+        if (status != (nuint)0) { return status; }
+        return input.value.ReadKeyStroke((Pointer)input, @key);
+    }
+
+    native struct TextBuffer { ushort units[64]; }
+    // UTF-8 literals are valid by construction. Leave space for a surrogate
+    // pair and a terminator so a protocol call never splits a character.
+    EFI_STATUS send(Pointer systemTable, string text) {
+        let output = ((Pointer<EFI_SYSTEM_TABLE>)systemTable).value.ConOut;
+        TextBuffer buffer;
+        int i = 0;
+        while (text[i] != 0) {
+            int n = 0;
+            while (n < 62 && text[i] != 0) {
+                int scalar = text[i];
+                i++;
+                int extra = 0;
+                if (scalar >= 240) { extra = 3; scalar %= 8; }
+                else {
+                    if (scalar >= 224) { extra = 2; scalar %= 16; }
+                    else { if (scalar >= 192) { extra = 1; scalar %= 32; } }
+                }
+                while (extra > 0) {
+                    scalar = scalar * 64 + text[i] % 64;
+                    i++;
+                    extra--;
+                }
+                if (scalar >= 65536) {
+                    scalar -= 65536;
+                    buffer.units[n] = (ushort)(55296 + scalar / 1024);
+                    n++;
+                    scalar = 56320 + scalar % 1024;
+                }
+                buffer.units[n] = (ushort)scalar;
+                n++;
+            }
+            buffer.units[n] = (ushort)0;
+            let status = output.value.OutputString((Pointer)output, @buffer.units[0]);
+            if (status != (nuint)0) { return status; }
+        }
+        return 0;
+    }
+    EFI_STATUS sendLine(Pointer systemTable, string text) {
+        let status = send(systemTable, text);
+        if (status != (nuint)0) { return status; }
+        return send(systemTable, "\r\n");
+    }
+}

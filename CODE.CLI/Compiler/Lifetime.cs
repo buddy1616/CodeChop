@@ -32,7 +32,7 @@ sealed partial class LLVM
 
     void Retain(CodeType type, string value)
     {
-        if (!type.Counted) return;
+        if (!type.Counted || !target.Hosted && type == Kind.String) return;
         if (type.Tag == Kind.Object) value = Owner(value);
         retainUsed = true;
         Line($"call void @code.retain(ptr {value})");
@@ -40,7 +40,7 @@ sealed partial class LLVM
 
     void Release(CodeType type, string value)
     {
-        if (!type.Counted) return;
+        if (!type.Counted || !target.Hosted && type == Kind.String) return;
         if (type.Tag == Kind.Object) value = Owner(value);
         destructors.Add(type.Tag);
         Line($"call void {Drop(type.Tag)}(ptr {value})");

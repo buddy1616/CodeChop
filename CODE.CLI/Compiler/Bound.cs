@@ -51,6 +51,7 @@ public sealed class Function(string name, Location at, CodeType result, Paramete
     public Parameter[] Parameters { get; } = parameters;
     public Import? Import { get; } = import;
     public ClassDef? Owner { get; } = owner;
+    internal string? Symbol;
     public bool HandlesExceptions;
     public bool Contract { get; init; }
     public int Slot { get; set; }
