@@ -1,0 +1,9 @@
+nuint efiMain(Pointer imageHandle, Pointer systemTable) {
+    Firmware.clearScreen(systemTable);
+    Firmware.sendLine(systemTable, "Hello, World!");
+    Firmware.sendLine(systemTable, "Powered by CODE.");
+    Firmware.sendLine(systemTable, "");
+    Firmware.sendLine(systemTable, "Press any key to exit.");
+    Firmware.waitForKey(systemTable);
+    return 0;
+}

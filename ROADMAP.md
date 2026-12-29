@@ -6,7 +6,8 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 | --- | --- |
 | 8 | Native interoperability and external libraries |
 | 8.1 | Native pointers, reference parameters and explicit casts |
-| 9 | Native multithreading and concurrency (current) |
+| 9 | Native multithreading and concurrency |
+| 9.1 | Freestanding ELF objects and x64 UEFI applications (current) |
 | 10 | Compiled CODE libraries, metadata and package management |
 | 11 | Automatic native binding generation from C headers and Win32 metadata |
 | 12 | Optional .NET runtime hosting and managed assembly interoperability |
@@ -16,7 +17,14 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 
 ## Future platform work
 
-The [host boundary](SPEC.md#freestanding-boundary) separates CPU atomics from the hosted thread, synchronization and TLS adapters. A separate freestanding target requires its own ABI, startup, allocation, diagnostics and platform services. UEFI and a standalone operating system remain long-term objectives. Phase 10 remains compiled CODE libraries.
+[Standalone targets](SPEC.md#standalone-targets) establish the first ChopOS building blocks. Phase 10 remains compiled CODE libraries. The following systems capabilities need separate design and validation.
+
+- Define volatile loads and stores for memory-mapped devices, including width, alignment, ordering and I/O barriers. Atomic operations alone cannot describe device access.
+- Design native CPU instruction bindings and a constrained inline assembly interface for port I/O, control registers, model-specific registers and CPU features. Specify clobbers and privilege requirements before integrating BDSM.
+- Extend linking with custom section placement, linker scripts, address models, relocation rules, stack initialization, CPU entry stubs and a startup contract independent of the hosted runtime.
+- Establish a valid final memory map, boot-service handoff, physical allocator, virtual address space, page tables and fault handling.
+- Define interrupt entry and return ABIs, descriptor tables, saved CPU state, interrupt controllers and timer support.
+- Bring up additional processors, per-CPU data, TLS, context switching and a scheduler. Supply the existing thread and synchronization adapters with kernel implementations.
 
 ## Follow-up work
 

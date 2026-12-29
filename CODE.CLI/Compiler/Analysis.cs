@@ -38,9 +38,10 @@ public sealed partial class Compilation
     void Error(ParserRuleContext node, string message) => Errors.Add(new(At(node), message));
 
     public Compilation(IEnumerable<(string Path, string Text)> sources, string? mode, string project,
-        IEnumerable<(string Path, string Text)>? standard = null, string defaultNamespace = "main")
+        IEnumerable<(string Path, string Text)>? standard = null, string defaultNamespace = "main", string? targetName = null, string[]? exports = null)
     {
 
+        target = NativeTarget.Select(targetName);
         types.Add("Pointer", Kind.Ptr);
         defaultSpace = defaultNamespace;
         if (string.IsNullOrEmpty(defaultSpace) || !Regex.IsMatch(defaultSpace, @"^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*$") || defaultSpace.Split('.')[0] == "struct")
@@ -82,6 +83,12 @@ public sealed partial class Compilation
             var unit = parser.unit();
             foreach (var token in tokens.GetTokens().Where(t => t.Type == CodeLexer.DATA_BLOCK)) ReadData(token);
             if (Errors.Count != before) return;
+            if (!target.Hosted)
+            {
+                CheckProfile(unit);
+                if (unit.statement().Length > 0) Error(unit.statement(0), "Top-level statements require a hosted target");
+                if (Errors.Count != before) return;
+            }
             foreach (var d in unit.decl()) Declare(d, "", lib);
             if (unit.statement().Length == 0) return;
             if (lib || mode == "Standard")
@@ -123,7 +130,8 @@ public sealed partial class Compilation
 
         Entry = new(defaultSpace + ".#entry", start, Kind.Void, [], null, null);
         mode ??= top.Length > 0 ? "Freeball" : "Standard";
-        if (mode == "Standard")
+        if (!target.Hosted) NativeRoots(mode, exports, start);
+        else if (mode == "Standard")
         {
             var program = classes.GetValueOrDefault(defaultSpace + ".Program");
             var mains = program?.Root.Methods("main").Where(m => m.Method.Parameters.Length == 0 &&

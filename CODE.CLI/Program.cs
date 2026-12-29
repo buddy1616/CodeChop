@@ -1,10 +1,17 @@
 using CODE.Compiler;
 
 const string usage = """
-    codec [build|run] file.code [more.code ...] [-o output]
+    codec [build|rebuild|run] file.code [more.code ...] [-o output]
     codec build|rebuild|clean|run file.codeproj|file.codesln
     Append -- args... to run to pass program arguments.
     Build options: --emit-ir  --stdlib DIR | --no-stdlib
+    --target win-x64 | linux-x64 | uefi-x64 | freestanding-x64
+      Overrides project target, then defaults to the host. Only host executables can run.
+      win-x64: PE .exe    linux-x64: ELF executable
+      uefi-x64: PE32+ .efi, native efiMain, optional --boot-dir DIR
+      freestanding-x64: ELF64 relocatable .o, no entry required
+      Firmware and freestanding builds exclude hosted and managed runtime features.
+    -o PATH sets the artifact path (startup project for solutions).
     codec new path/name.codeproj [--freeball]
     """;
 
@@ -33,10 +40,24 @@ try
     if (separator >= 0) args = args[..separator];
     var inputs = new List<string>();
     var options = new BuildOptions();
+    string? output = null;
     for (int i = 0; i < args.Length; i++)
     {
         switch (args[i])
         {
+            case "--target":
+                if (++i == args.Length || options.Target != null) throw new ArgumentException(usage);
+                options = options with { Target = NativeTarget.Select(args[i]).Name };
+                break;
+            case "--boot-dir":
+                if (++i == args.Length || options.BootDirectory != null || string.IsNullOrWhiteSpace(args[i])) throw new ArgumentException(usage);
+                options = options with { BootDirectory = Path.GetFullPath(args[i]) };
+                break;
+            case "-o":
+                if (output != null || ++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i] == "-o")
+                    throw new ArgumentException("Specify -o once with an output path.");
+                output = Path.GetFullPath(args[i]);
+                break;
             case "--emit-ir": options = options with { EmitIr = true }; break;
             case "--no-stdlib": options = options with { NoStdlib = true }; break;
             case "--stdlib":
@@ -48,23 +69,17 @@ try
     }
     if (options.NoStdlib && options.Stdlib != null) throw new ArgumentException(usage);
     args = inputs.ToArray();
+    options = options with { Output = output };
     string exe;
     if (args.Length == 1 && Path.GetExtension(args[0]) is ".codeproj" or ".codesln")
         exe = await Project.Build(args[0], action, options);
     else
     {
-        if (args.Length == 0 || action is "clean" or "rebuild") throw new ArgumentException(usage);
-        string? output = null;
+        if (args.Length == 0 || action == "clean") throw new ArgumentException(usage);
+        NativeTarget.Select(options.Target, action == "run");
         var files = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
-            if (args[i] == "-o")
-            {
-                if (output != null || ++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i] == "-o")
-                    throw new ArgumentException("Specify -o once with an output path.");
-                output = args[i];
-                continue;
-            }
             if (!args[i].EndsWith(".code", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException($"Expected a .code file, got '{args[i]}'.\n{usage}");
             var path = Path.GetFullPath(args[i]);

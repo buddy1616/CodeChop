@@ -1,4 +1,4 @@
-# CODE language specification · Phase 9
+# CODE language specification · Phase 9.1
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -159,7 +159,7 @@ Each reachable implementation is emitted once. Per-path table entries supply a f
 | short, ushort | i16 | Signed and unsigned 16-bit integers |
 | uint | i32 | Unsigned 32-bit integer |
 | ulong | i64 | Unsigned 64-bit integer |
-| nint, nuint | i64 | Signed and unsigned pointer-width integers on both x64 targets |
+| nint, nuint | i64 | Signed and unsigned pointer-width integers on all x64 targets |
 | Pointer<T> | ptr | Unmanaged typed address, 64 bits |
 | native cdecl (T) -> U | ptr | Native function address, 64 bits |
 | int | i32 | Signed 32-bit integer |
@@ -309,9 +309,9 @@ A .codeproj can also stand alone.
 
 `defaultNamespace` accepts a dotted identifier path and applies to unqualified declarations and entry lookup in both modes. Explicit file-level namespaces remain at the root. The reserved `struct` namespace cannot be the project default.
 
-Paths resolve from the containing manifest. Project directories and additional directories are searched recursively for .code files. Exclusions are exact file paths. Omit target for the host default on Windows or Linux x64. Set linux-x64 for native Linux builds or win-x64 for Windows cross-compilation. Run requires a compatible host. Only Exe is implemented. Unknown JSON keys are rejected to avoid silently ignoring build settings.
+Paths resolve from the containing manifest. Project directories and additional directories are searched recursively for .code files. Exclusions are exact file paths. Omit target for the host default on Windows or Linux x64. Set linux-x64 for native Linux builds or win-x64 for Windows cross-compilation. Run requires a compatible host. The default outputType is Exe. The freestanding target also accepts Object. See [standalone targets](#standalone-targets). Unknown JSON keys are rejected to avoid silently ignoring build settings.
 
-## Native runtime diagnostics
+## Hosted runtime diagnostics
 
 A fatal failure flushes buffered output, writes a diagnostic to standard error and exits with status 1. The report includes the error type, a message, relevant values and the source filename with one-based line and column. The position refers to the start of the failing expression or statement. For calls into the standard library, the report also includes the application call site.
 
@@ -508,7 +508,7 @@ Lambda parameters require explicit types. Expression bodies return the expressio
 
 ## Phase 8 native interop
 
-CODE targets little-endian Windows x64 and Linux x86-64. Fixed-width integers have the sizes listed in [Types and execution](#types-and-execution). The default alignment is the width in bytes, including 8 for pointers and 1 for bool. A bool occupies one byte in memory and maps to C `_Bool`. Use int for a Win32 BOOL. C long is 32 bits on Windows and 64 bits on Linux. CODE long is always 64 bits. Signedness selects extension, division, remainder, comparison and formatting. Integer overflow wraps at the operation's width except for the existing checked division failures. A byte is numeric in Phase 8. Cast with `(char)value` for the previous character display.
+Hosted CODE targets little-endian Windows x64 and Linux x86-64. Fixed-width integers have the sizes listed in [Types and execution](#types-and-execution). The default alignment is the width in bytes, including 8 for pointers and 1 for bool. A bool occupies one byte in memory and maps to C `_Bool`. Use int for a Win32 BOOL. C long is 32 bits on Windows and 64 bits on Linux. CODE long is always 64 bits. Signedness selects extension, division, remainder, comparison and formatting. Integer overflow wraps at the operation's width except for the existing checked division failures. A byte is numeric in Phase 8. Cast with `(char)value` for the previous character display.
 
 ### Addresses and layouts
 
@@ -594,7 +594,7 @@ A throwing callback returns zero or void to the native caller. Further callback 
 }
 ```
 
-Reference paths resolve from the manifest. Omit target to apply a group on both targets. Sources accept CODE files or directories, using normal declaration discovery. Search paths resolve native dependencies. Libraries list actual dependency filenames. Linux passes library names to the linker. Windows generates import libraries for reachable extern declarations. Use `linkInputs` for additional explicit object or archive paths. Only files named in `deploy` are copied beside the executable. Linux deployment adds an executable-relative loader search path. Declare only application-owned libraries for deployment. No packages are downloaded.
+Reference paths resolve from the manifest. Omit target to apply a group on all targets. Sources accept CODE files or directories, using normal declaration discovery. Search paths resolve native dependencies. Libraries list actual dependency filenames. Linux passes library names to the linker. Windows generates import libraries for reachable extern declarations. Use `linkInputs` for additional explicit object or archive paths. Only files named in `deploy` are copied beside the executable. Linux deployment adds an executable-relative loader search path. Declare only application-owned libraries for deployment. No packages are downloaded.
 
 Binding and layout errors use compiler diagnostics. Explicit dependencies are checked for existence, and DLL and shared-object headers for target architecture. Remaining linker errors include the tool's diagnostic. Static loader failures may precede CODE startup. Runtime library, export, operation and allocation failures use the [native library exceptions](StandardLibrary/README.md#native-interop).
 
@@ -652,4 +652,43 @@ A Thread captures exceptions before returning through the native ABI. Joining cl
 
 Raw atomics on aligned locals lower directly without imports or runtime initialization. Dynamic safety checks can still require diagnostic support. The standard library's managed wrappers require allocation. Only the trusted ThreadHost library adapter may borrow ref int wait words for the duration of a native wait or wake. User native declarations continue to require explicit pointers.
 
-A standalone x86-64 UEFI target needs a tested PE/COFF EFI application subsystem, firmware calling convention and entry signature, relocation handling, stack and compiler helper support, a firmware allocator and console, and a link mode that excludes hosted imports. A kernel additionally needs memory-map handling, transition out of boot services, page tables, interrupts, CPU initialization, a scheduler, synchronization, thread-local storage and device services. Neither target is currently implemented. The hosted compiler still uses .NET and generated executables use native code.
+## Standalone targets
+
+The target descriptor selects the x86-64 architecture, ABI, runtime profile, image format and libraries separately. Explicit `--target` wins over project `target`, which defaults to the compiler host. This applies to single files, source lists, project builds, rebuilds and each project in a solution. For solutions, `-o` and `--boot-dir` select the startup project's destination. `run` rejects non-host targets before launching. Without an explicit output path the CLI replaces the first input extension. Projects write to `bin/<target>/<outputName>` with the target extension.
+
+| Target | ABI and triple | Artifact |
+| --- | --- | --- |
+| win-x64 | Microsoft x64, `x86_64-pc-windows-msvc` | Hosted PE .exe |
+| linux-x64 | System V, `x86_64-pc-linux-gnu` | Hosted ELF executable |
+| uefi-x64 | Microsoft x64, `x86_64-unknown-windows-msvc` | PE32+ .efi, subsystem 10 |
+| freestanding-x64 | System V, `x86_64-unknown-none-elf` | ELF64 ET_REL .o, machine 62 |
+
+The Windows-compatible LLVM triple supplies COFF and the firmware ABI. It does not select Windows services. Firmware functions use `native win64` for EFIAPI. LLVM supplies 16-byte stack alignment and outgoing argument space. Both standalone profiles disable the red zone and omit the hosted main, process arguments, TLS setup, managed ownership helpers and exception machinery. Invalid checked operations such as division by zero, null dereference and unaligned atomic access trap directly. Other invalid raw memory accesses remain unsafe.
+
+### Profile and memory
+
+Use functions, native scalars, enums, native records and inline arrays, local values, branches, loops, ref parameters, address-of, pointer arithmetic and indexing, explicit numeric and address casts, static data and [atomic instructions](#atomic-instructions). An exactly typed native function pointer may be initialized from a matching named function. A protocol function pointer in a record may be invoked directly. Pass aggregates by pointer at external ABI boundaries.
+
+Static strings and raw DATA text are pointers to immutable NUL-terminated UTF-8 in the image, with no count prefix. They remain live while the image is loaded. Indexing reads bytes without bounds checks. Local native records and inline storage have automatic lifetime. The caller owns any memory provided through a native pointer. Never retain the address of a dead stack frame.
+
+Hosted extern imports, managed classes and ordinary structs, managed arrays and collections, managed callbacks and closures, exceptions, formatted or dynamically allocated strings, hosted I/O, threading, process and DLL APIs are unavailable. These checks cover declarations and bodies even when ordinary functions are unreachable. Use literal constants, native structs, firmware services or explicitly supplied function pointers instead. There is no automatic heap. The compiler rejects unavailable runtime dependencies. Large stack frames or aggregate copies can require unsupported stack probes or memory helpers. Use smaller records or caller-supplied buffers if a dependency is diagnosed.
+
+### Entry and linking
+
+UEFI defaults to `nuint efiMain(Pointer imageHandle, Pointer systemTable)`. A project may set `entryPoint` to a different unique function of exactly that signature, including a qualified name. The return value is EFI_STATUS. The hosted mode names Standard and Freeball are ignored on standalone profiles. No top-level statements are accepted. The compiler links with LLD using the EFI subsystem and no default libraries. A retained entry address provides a base relocation. Validation checks AMD64, PE32+, an executable entry section, base relocations and absence of normal, delayed, TLS, CLR and import address directories. `bootDirectory` is project-relative. `--boot-dir` resolves from the working directory and overrides it. Only UEFI stages `EFI/BOOT/BOOTX64.EFI`.
+
+Freestanding modules require no entry. By default each non-private, unambiguous application function becomes an external symbol. An explicit `exports` array selects functions, literal def constants and raw DATA by name. Names resolve in the default namespace unless qualified. The emitted symbol uses the short name, which must be unique. Static text exports are byte arrays including the terminator. A custom entry is also retained. Internal dependencies follow normal reachability. EFI retention does not imply a Windows DLL export table.
+
+```json
+{
+  "target": "freestanding-x64",
+  "outputName": "KernelPart",
+  "outputType": "Object",
+  "exports": ["update", "Bias", "label"],
+  "references": [
+    { "target": "freestanding-x64", "sources": ["../native/shared.code"], "linkInputs": ["../native/support.o"] }
+  ]
+}
+```
+
+Use project reference groups to supply target-specific CODE sources and explicit native inputs. UEFI passes native objects to lld-link. Freestanding output uses ld.lld -r when additional objects are supplied. The default single ELF object needs no linker. No implicit CRT or OS libraries are added. Dynamic library references, deployment groups, ELF dynamic or TLS sections and unresolved dependencies are rejected. Final placement, sections, stack setup and startup code belong to a downstream linker and the future kernel. See [remaining systems work](ROADMAP.md#future-platform-work).

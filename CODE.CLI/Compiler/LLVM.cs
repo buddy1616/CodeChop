@@ -32,12 +32,14 @@ sealed partial class LLVM(NativeTarget target)
 
     static string Name(Function f)
     {
+        if (f.Symbol != null) return f.Symbol;
         string suffix = (f.Owner == null ? f.Slot > 0 : f.Owner.Methods.Any(m => m.Name == f.Name && m.Slot < f.Slot)) ? "$" + f.Slot : "";
         if (AggregateImport(f) || f.Import?.Convention == "&") return "code.abi." + f.Name.Replace("#", "$") + suffix;
         return f.Import?.Export ?? ("code." + f.Name.Replace("#", "$") + suffix);
     }
     void Register(string library, string name, string signature)
     {
+        if (!target.Hosted) throw new InvalidDataException($"Hosted dependency {name} unavailable on {target.Name}");
         if (name == "main" || target.Windows && name == "_fltused") throw new InvalidDataException("External export conflicts with native runtime");
         if (imports.TryAdd(name, (library, signature))) module.AppendLine(signature.StartsWith('@') ? signature : "declare " + signature);
         else if (imports[name] != (library, signature)) throw new InvalidDataException($"Conflicting native declarations for {name}");
@@ -50,7 +52,18 @@ sealed partial class LLVM(NativeTarget target)
     public string Emit(Compilation compilation)
     {
         // MSVC x64 objects reference this marker when they use floating point.
-        if (target.Windows) module.AppendLine("@_fltused = global i32 0");
+        if (!target.Hosted)
+        {
+            module.AppendLine($"target datalayout = \"{target.Layout}\"");
+            module.AppendLine($"target triple = \"{target.Triple}\"");
+            module.AppendLine("declare void @llvm.trap()");
+            foreach (var (name, value) in compilation.StaticExports)
+            {
+                var data = value.Type == Kind.String ? Utf8Constant(value.Data) : $"{TypeOf(value.Type)} {value.Data}";
+                module.AppendLine($"@{name} = constant {data}");
+            }
+        }
+        if (target.Microsoft) module.AppendLine("@_fltused = global i32 0");
         program = compilation;
         var reachable = compilation.Reachable();
         allocated.UnionWith(reachable.SelectMany(f => f.Allocations));
@@ -58,6 +71,7 @@ sealed partial class LLVM(NativeTarget target)
         usedSlots.UnionWith(compilation.UsedSlots);
         foreach (var f in reachable)
         {
+            if (!target.Hosted && f == compilation.Entry) continue;
             current = f;
             site = f.At;
             inLibrary = compilation.IsLibrary(f);
@@ -99,7 +113,9 @@ sealed partial class LLVM(NativeTarget target)
             var inputs = f.Parameters.Select(p => p.Type).ToList();
             if (f.Owner != null) inputs.Insert(0, f.Owner.Type);
             var args = inputs.Select((t, i) => $"{TypeOf(t)} %p{i}");
-            code.AppendLine($"define internal {result} @{Name(f)}({string.Join(", ", args)}) {{");
+            var linkage = f.Symbol == null ? "internal " : "";
+            var attributes = target.Hosted ? "" : " noredzone nounwind";
+            code.AppendLine($"define {linkage}{result} @{Name(f)}({string.Join(", ", args)}){attributes} {{");
             foreach (var slot in f.Slots) Line($"%s{slot.Id} = alloca {TypeOf(slot.Storage)}, align 8");
             for (int i = 0; i < inputs.Count; i++)
             {
@@ -113,6 +129,13 @@ sealed partial class LLVM(NativeTarget target)
             }
             live.Clear();
             code.AppendLine("}");
+        }
+        if (!target.Hosted)
+        {
+            // A retained absolute pointer gives even position-independent EFI code
+            // a real DIR64 relocation for firmware loaders moving the image.
+            if (target.Firmware) module.AppendLine($"@code.anchor = constant ptr @{compilation.FirmwareEntry}");
+            return module.Append(code).ToString();
         }
         if (target.Windows) code.AppendLine("define i32 @main() {");
         else
@@ -352,13 +375,24 @@ sealed partial class LLVM(NativeTarget target)
     }
 
     readonly Dictionary<string, string> literals = [];
+    static string Utf8Constant(string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text + "\0");
+        var data = string.Concat(bytes.Select(b => $"\\{b:X2}"));
+        return $"[{bytes.Length} x i8] c\"{data}\"";
+    }
+
     string Literal(string text)
     {
         if (literals.TryGetValue(text, out var existing)) return existing;
-        var bytes = Encoding.UTF8.GetBytes(text + "\0");
-        var data = string.Concat(bytes.Select(b => $"\\{b:X2}"));
         string name = "@str." + serial++;
-        module.AppendLine($"{name} = private constant {{i64, [{bytes.Length} x i8]}} {{i64 -1, [{bytes.Length} x i8] c\"{data}\"}}");
+        var data = Utf8Constant(text);
+        if (!target.Hosted)
+        {
+            module.AppendLine($"{name} = private constant {data}");
+            return literals[text] = name;
+        }
+        module.AppendLine($"{name} = private constant {{i64, [{Encoding.UTF8.GetByteCount(text) + 1} x i8]}} {{i64 -1, {data}}}");
         return literals[text] = $"getelementptr (i8, ptr {name}, i64 8)";
     }
 
@@ -376,7 +410,7 @@ sealed partial class LLVM(NativeTarget target)
         arguments.AddRange(f.Parameters.Select((p, i) => (native ? AbiParameter(p.Type) : TypeOf(p.Type)) + " " + values[i]));
         string call = $"call {(native ? AbiResult(f.Result) : TypeOf(f.Result))} {callee}({string.Join(", ", arguments)})";
         string? caller = null;
-        if (!inLibrary && f.Import == null && program.IsLibrary(f))
+        if (target.Hosted && !inLibrary && f.Import == null && program.IsLibrary(f))
         {
             tracksCaller = true;
             caller = Temp($"load ptr, ptr {Temp("call ptr @code.caller()")}");
@@ -459,6 +493,7 @@ sealed partial class LLVM(NativeTarget target)
             case Update u: return Write(u.Target, u.Source, true, u.Postfix);
             case Previous: return previous.Peek();
             case Refine r: return EmitValue(r.Source);
+            case NativeAddress function: return "@" + Name(function.Target);
             case AtomicOp atom: return EmitAtomic(atom);
             case StartWorker worker:
                 workers = true;

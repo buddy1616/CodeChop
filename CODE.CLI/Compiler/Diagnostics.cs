@@ -20,6 +20,12 @@ sealed partial class LLVM
     // One terminal edge for both language checks and source-level failures.
     void Report(Location at, string error, string message, params (string Label, string Number)[] details)
     {
+        if (!target.Hosted)
+        {
+            Line("call void @llvm.trap()");
+            Line("unreachable");
+            return;
+        }
         if (faults.TryGetValue(error, out var cls))
         {
             var obj = Allocate(cls);

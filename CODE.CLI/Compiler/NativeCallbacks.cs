@@ -9,7 +9,7 @@ sealed partial class LLVM
 
     void CheckConvention(NativeSignature signature)
     {
-        if (!target.Windows && signature.Convention != "cdecl")
+        if (!target.Microsoft && signature.Convention != "cdecl")
             throw new InvalidDataException(signature.Convention + " requires a Windows target");
     }
 

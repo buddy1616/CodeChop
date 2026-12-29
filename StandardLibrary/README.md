@@ -192,3 +192,24 @@ Workers can submit nested work while admission is open. Calling pool.wait or shu
 - `BlockingQueue<T>` supports `enqueue(item)`, blocking `dequeue()`, `tryDequeue(ref result, ms)` and `close()`. Closing wakes waiters and rejects further writes. Queued elements remain readable. An empty closed queue throws on dequeue and returns false on tryDequeue.
 
 Each method synchronizes its own operation. Counts are snapshots. Values returned by reference remain shared. Protect compound operations and mutable elements separately. Ordinary List, Stack, Queue and Dictionary instances require external synchronization when shared with writers.
+
+## UEFI firmware
+
+[The Firmware namespace](Firmware.uefi.code) loads automatically for `uefi-x64`. Pass the original system table pointer supplied to `efiMain` as the first argument of each call. All wrappers return `EFI_STATUS` (native unsigned integer). Zero means success, the high bit indicates an error, and other nonzero values are warnings. Check status before using outputs.
+
+| Call | Behavior |
+| --- | --- |
+| `Firmware.send(systemTable, text)` | Converts a static UTF-8 string to NUL-terminated UTF-16 on the stack, including surrogate pairs, and calls OutputString in chunks. Glyph support depends on firmware. |
+| `Firmware.sendLine(systemTable, text)` | Writes text followed by CR and LF. |
+| `Firmware.clearScreen(systemTable)` | Clears ConOut. |
+| `Firmware.waitForKey(systemTable)` | Waits on the ConIn event and consumes a keystroke. |
+| `Firmware.stall(systemTable, microseconds)` | Delays for a native unsigned microsecond count. |
+| `Firmware.allocatePool(table, kind, bytes, result)` | Takes a uint memory type, nuint byte count and Pointer&lt;Pointer&gt; output. |
+| `Firmware.freePool(table, buffer)` | Releases the original pool pointer. |
+| `Firmware.allocatePages(table, policy, kind, pages, address)` | Takes uint allocation policy and memory type, nuint count of 4 KiB pages and Pointer&lt;ulong&gt; physical address in/out. |
+| `Firmware.freePages(table, address, pages)` | Takes the physical address by value and original page count. |
+| `Firmware.getMemoryMap(table, size, buffer, key, stride, version)` | Takes pointers to nuint byte count in/out, EFI_MEMORY_DESCRIPTOR storage, nuint map key, nuint descriptor size and uint version. |
+
+The caller owns successful allocations. Pair each with its matching release before returning to firmware. For the map, query with size zero and a null buffer, expect EFI_BUFFER_TOO_SMALL, allocate extra space for growth and retry if needed. Walk by the returned stride. Allocations and frees can invalidate the map key.
+
+These helpers require live boot services and valid console protocols. After successful ExitBootServices, stop using **all** of these wrappers, including console, event, delay, memory map and allocation calls. The [demo](../examples/Firmware/Hello.code) returns to firmware without exiting boot services.

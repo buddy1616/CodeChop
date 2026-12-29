@@ -443,6 +443,8 @@ public sealed partial class Compilation
                 Value? reference = null;
                 if (receiver == null && !name.Contains('.') && (locals.ContainsKey(name) || outer != null || fn.Owner?.Root.Fields(name).Any() == true))
                     reference = Find(node, name);
+                if (receiver?.Type.Record?.Fields.TryGetValue(name, out var field) == true && field.Type.Signature != null)
+                    reference = new NativeMember(receiver, field);
                 if (receiver?.Type.Class?.Root.Fields(name).Any() == true) reference = FieldOf(node, receiver, name);
                 if (reference?.Type.Signature != null || reference?.Type.Class?.Root.Methods("nativeTarget").Any() == true ||
                     reference?.Type.Class?.Callable != null) return InvokeCallback(node, reference, args.expr().Select(Expr).ToArray());
@@ -529,7 +531,7 @@ public sealed partial class Compilation
             return new Update(target, new Operation(target.Type.Tag, op[..1], new Previous(target.Type),
                 new Constant(target.Type, target.Type.Tag is Kind.Float or Kind.Double ? "1.0" : "1")), post);
         }
-        Value Literal(LiteralValueContext l)
+        internal Constant Literal(LiteralValueContext l)
         {
             var text = l.GetText();
             if (text == "null") return new Constant(Kind.Ptr, text);
@@ -676,6 +678,8 @@ public sealed partial class Compilation
 
         Value Binary(ParserRuleContext node, string op, Value a, Value b)
         {
+            if (!index.target.Hosted && (a.Type == Kind.String || b.Type == Kind.String))
+                throw Fail(node, "Dynamic string operations are unavailable on " + index.target.Name);
             if (op is "&&" or "||")
                 return new Operation(Kind.Bool, op, Require(node, a, Kind.Bool), Require(node, b, Kind.Bool));
             if (a.Type.Tag == Kind.Object && b.Type.Tag == Kind.Object && op is "==" or "!=")

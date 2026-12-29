@@ -12,6 +12,8 @@ public sealed partial class Compilation
             var at = At(node);
             if (target == Kind.Void || source == Kind.Void) throw Fail(node, "Cannot cast void");
             if (source == target) return value;
+            if (!index.target.Hosted && (source == Kind.String || target == Kind.String))
+                throw Fail(node, "String parsing and formatting require a hosted runtime");
             if (target == Kind.String && Formattable(source)) return Format(value);
             if (source == Kind.String && Formattable(target))
             {

@@ -4,7 +4,7 @@ sealed partial class LLVM
 {
     // SysV requires callers to extend narrow fixed parameters and callees
     // to extend their result. Win64 ignores the unused register bits.
-    string Extension(CodeType type) => target.Windows ? "" : type.Tag switch
+    string Extension(CodeType type) => target.Microsoft ? "" : type.Tag switch
     {
         Kind.Bool or Kind.Byte or Kind.Char or Kind.Ushort => "zeroext ",
         Kind.Sbyte or Kind.Short => "signext ",
@@ -18,7 +18,7 @@ sealed partial class LLVM
     string[] RegisterParts(CodeType type)
     {
         int size = type.Size();
-        if (target.Windows) return size is 1 or 2 or 4 or 8 ? ["i" + size * 8] : [];
+        if (target.Microsoft) return size is 1 or 2 or 4 or 8 ? ["i" + size * 8] : [];
         if (size > 16) return [];
         var integer = new bool[(size + 7) / 8];
         bool Visit(CodeType item, int offset)
@@ -89,9 +89,9 @@ sealed partial class LLVM
             var pieces = RegisterParts(type);
             int ints = pieces.Count(p => p.StartsWith('i'));
             int floats = pieces.Length - ints;
-            if (pieces.Length == 0 || !target.Windows && (gp + ints > 6 || sse + floats > 8))
+            if (pieces.Length == 0 || !target.Microsoft && (gp + ints > 6 || sse + floats > 8))
             {
-                Argument(target.Windows ? "ptr" : $"ptr byval({ir}) align 8", local);
+                Argument(target.Microsoft ? "ptr" : $"ptr byval({ir}) align 8", local);
                 continue;
             }
             gp += ints; sse += floats;

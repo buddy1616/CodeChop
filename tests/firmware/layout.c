@@ -1,0 +1,32 @@
+// Optional independent reference for the constants in Protocols.code.
+// Compile only. No GNU-EFI objects or headers enter the CODE image.
+#include <stddef.h>
+#include <efi.h>
+#define SIZE(t,n) _Static_assert(sizeof(t) == n, #t)
+#define OFFSET(t,f,n) _Static_assert(offsetof(t,f) == n, #t "." #f)
+SIZE(EFI_TABLE_HEADER,24);
+SIZE(EFI_STATUS,8);
+SIZE(EFI_HANDLE,8);
+SIZE(EFI_SYSTEM_TABLE,120);
+OFFSET(EFI_SYSTEM_TABLE,ConIn,48);
+OFFSET(EFI_SYSTEM_TABLE,ConOut,64);
+OFFSET(EFI_SYSTEM_TABLE,BootServices,96);
+SIZE(EFI_INPUT_KEY,4);
+SIZE(EFI_SIMPLE_TEXT_IN_PROTOCOL,24);
+OFFSET(EFI_SIMPLE_TEXT_IN_PROTOCOL,ReadKeyStroke,8);
+OFFSET(EFI_SIMPLE_TEXT_IN_PROTOCOL,WaitForKey,16);
+SIZE(EFI_SIMPLE_TEXT_OUT_PROTOCOL,80);
+OFFSET(EFI_SIMPLE_TEXT_OUT_PROTOCOL,OutputString,8);
+OFFSET(EFI_SIMPLE_TEXT_OUT_PROTOCOL,ClearScreen,48);
+SIZE(EFI_MEMORY_DESCRIPTOR,40);
+OFFSET(EFI_MEMORY_DESCRIPTOR,PhysicalStart,8);
+OFFSET(EFI_MEMORY_DESCRIPTOR,Attribute,32);
+SIZE(EFI_BOOT_SERVICES,376);
+OFFSET(EFI_BOOT_SERVICES,AllocatePages,40);
+OFFSET(EFI_BOOT_SERVICES,FreePages,48);
+OFFSET(EFI_BOOT_SERVICES,GetMemoryMap,56);
+OFFSET(EFI_BOOT_SERVICES,AllocatePool,64);
+OFFSET(EFI_BOOT_SERVICES,FreePool,72);
+OFFSET(EFI_BOOT_SERVICES,WaitForEvent,96);
+OFFSET(EFI_BOOT_SERVICES,Stall,248);
+_Static_assert(_Alignof(EFI_SYSTEM_TABLE)==8 && _Alignof(EFI_MEMORY_DESCRIPTOR)==8, "alignment");

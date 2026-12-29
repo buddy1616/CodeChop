@@ -137,6 +137,7 @@ public sealed partial class Compilation
                 if (choices.Length != 1) throw Fail(node, "Ambiguous function reference " + name);
                 target = choices[0];
             }
+            if (!index.target.Hosted) throw Fail(node, "Managed function references require a hosted runtime");
             var cls = index.Synthetic("reference", At(node));
             var method = new Function(cls.Name + ".$call", At(node), target.Result, target.Parameters, null, cls);
             var child = new Binder(index, method);

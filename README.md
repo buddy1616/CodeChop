@@ -38,6 +38,33 @@ Deploy the entire fresh publish folder. Self-contained publishing includes the .
 
 The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and LLVM.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
 
+## Phase 9.1 firmware and freestanding targets
+
+The [Hello example](examples/Firmware/Hello.code) boots directly in x64 UEFI firmware. CODE builds the application and its [firmware library](StandardLibrary/Firmware.uefi.code) through LLVM and LLD. The image has no OS, CRT or .NET imports.
+
+```sh
+codec build examples/Firmware/Hello.codeproj
+codec examples/Firmware/Hello.code --target uefi-x64 -o BOOTX64.EFI --boot-dir media
+codec tests/firmware/Module.code --target freestanding-x64 -o module.o
+```
+
+| Target | Product | Entry |
+| --- | --- | --- |
+| `win-x64` | Windows PE executable | Standard or Freeball |
+| `linux-x64` | Linux ELF executable | Standard or Freeball |
+| `uefi-x64` | PE32+ EFI application | `nuint efiMain(Pointer imageHandle, Pointer systemTable)` by default |
+| `freestanding-x64` | ELF64 relocatable object | Optional, for custom linking |
+
+The CLI target overrides the project target. With neither set, codec uses the host. Use `codec run` only for a matching hosted executable. Firmware requires `lld-link`. A plain object needs only llc or Clang. See the [restricted language profile](SPEC.md#standalone-targets) and [firmware API](StandardLibrary/README.md#uefi-firmware).
+
+The project builds `examples/Firmware/bin/uefi-x64/Hello.efi` and stages the same bytes at `examples/Firmware/bin/media/EFI/BOOT/BOOTX64.EFI`. To try it manually, copy the staged EFI directory onto an **existing FAT32 removable drive** at the volume root. Use a dedicated test drive and preserve any existing boot files. Select the drive in the one-time x64 UEFI boot menu. The sample is unsigned. Secure Boot may reject it unless signed with a trusted key. Building or staging never formats a disk or changes firmware settings.
+
+### Boot verification
+
+On Linux x64 run `bash scripts/test-firmware.sh` with GNU binutils, LLVM tools, a C compiler and the .NET SDK. Its test harness exercises the linked machine code with simulated protocol tables. For a real firmware boot in a VM run `python3 scripts/test-uefi.py` with QEMU on PATH and the 4 MiB OVMF code and variables files in `/usr/share/OVMF` or `OVMF_DIR`. The script boots a read-only virtual FAT USB device with no guest OS, captures the serial output and screen, sends Space and checks the return to the OVMF menu. It uses a temporary copy of the variables file. See the [verification record](docs/firmware.md).
+
+![OVMF framebuffer displaying Hello, World! and the key prompt](docs/uefi-hello.png)
+
 ## Phase 9 native concurrency
 
 ```code
@@ -56,7 +83,7 @@ try {
 
 Workers use native Windows or Linux threads. Join every started thread and shut down every pool. A failed worker throws into the caller at `join()` or `getResult()`. Atomic reference counts keep shared allocations alive. Protect mutable fields, captured variables and ordinary collections with synchronization.
 
-See the [threading API](StandardLibrary/README.md#threading), [memory model](SPEC.md#concurrency) and [host dependencies](SPEC.md#freestanding-boundary). Run `codec run tests/Phase9.code` for a stress test or `dotnet run --file tests/Integration.cs` for the compiler suite. On Linux, `bash scripts/test-lifetime.sh` instruments worker lifetimes and `SANITIZE=1 bash scripts/test-interop.sh` tests foreign callbacks. CODE currently targets hosted x64 executables.
+See the [threading API](StandardLibrary/README.md#threading), [memory model](SPEC.md#concurrency) and [host dependencies](SPEC.md#freestanding-boundary). Run `codec run tests/Phase9.code` for a stress test or `dotnet run --file tests/Integration.cs` for the compiler suite. On Linux, `bash scripts/test-lifetime.sh` instruments worker lifetimes and `SANITIZE=1 bash scripts/test-interop.sh` tests foreign callbacks.
 
 ## Phase 8.1 pointers, references and casts
 

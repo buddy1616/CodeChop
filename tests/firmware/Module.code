@@ -1,0 +1,16 @@
+native struct Frame { int words[4]; }
+enum Mode { Add = 3 }
+def Bias as 2;
+private int scale(int n) { return n * Bias; }
+int update(ref int n) {
+    Frame frame;
+    Pointer<int> data = @frame.words[0];
+    for (int i = 0; i < 4; i++) { data[i] = i; }
+    native cdecl (int) -> int twice = scale;
+    let previous = atomicCompareExchange(ref n, 5, 7, 4);
+    atomicFence();
+    if (previous != 5) { return -1; }
+    return twice(atomicAdd(ref n, (int)Mode.Add)) + (data + 3).value;
+}
+int other() { return 8; }
+def label as "CODE";

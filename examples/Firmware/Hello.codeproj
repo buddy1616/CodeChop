@@ -1,0 +1,6 @@
+{
+  "target": "uefi-x64",
+  "outputName": "Hello",
+  "entryPoint": "efiMain",
+  "bootDirectory": "bin/media"
+}
