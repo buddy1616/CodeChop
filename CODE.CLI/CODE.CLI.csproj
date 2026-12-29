@@ -7,6 +7,8 @@
     <AssemblyName>codec</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Deployment/Storage.ps1" LogicalName="Storage.ps1" />
+    <InternalsVisibleTo Include="UsbTests" />
     <Content Include="../StandardLibrary/**/*.code" Link="StandardLibrary/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Antlr4.Runtime.Standard" Version="4.13.1" />
   </ItemGroup>

@@ -35,7 +35,7 @@ public static class Processes
 
 static class Native
 {
-    static string FindLlvmTool(params string[] names)
+    internal static string FindLlvmTool(params string[] names)
     {
         var paths = new List<string>();
         if (Environment.GetEnvironmentVariable("CODE_LLVM_BIN") is { Length: > 0 } bin)

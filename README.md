@@ -38,6 +38,29 @@ Deploy the entire fresh publish folder. Self-contained publishing includes the .
 
 The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and LLVM.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
 
+## Phase 9.2 bootable USB deployment
+
+**Back up the selected partition first.** On Windows x64, use a dedicated USB drive with a drive letter. Run the command in an interactive administrator console with Windows PowerShell, Storage, CIM and PnpDevice available. Only build trusted projects with trusted tools. The compiler never requests elevation or changes Windows boot configuration.
+
+For the first deployment, replace F with your USB letter. This command **erases the selected partition** after confirmation.
+
+```bat
+codec build examples\Firmware\Hello.codeproj -bootusb F: -bootlabel ChopOS
+```
+
+Check the model, physical disk, size, partition list and proposed changes. Type the displayed drive letter and press Enter to proceed. Any other answer cancels. The default label is CODEBOOT. Partitions from 512 MiB through 30 GiB are formatted FAT32 in place, including existing FAT32, NTFS and exFAT data partitions. Larger partitions are deleted and replaced at the same offset by a 30 GiB FAT32 partition. Remaining space is left unallocated. Other partitions are never selected for removal. A failure after erasure starts can leave the media incomplete.
+
+For subsequent builds on compatible FAT32 media, preserve unrelated files and the existing label with either command.
+
+```bat
+codec build examples\Firmware\Hello.codeproj -bootusb f -noformat
+codec examples\Firmware\Hello.code --target uefi-x64 -bootusb F:\ -noformat
+```
+
+The compiler checks the whole disk for protected partitions and build files before compilation. Device identity must match again after confirmation. The local EFI stays in the normal output directory. Wait for verification and flushing to complete, safely eject the USB, then choose its x64 UEFI entry in the one-time firmware boot menu. Unsigned images may be rejected by Secure Boot. CODE never changes firmware security settings.
+
+See [USB requirements and limits](SPEC.md#usb-deployment). The Windows provider has been exercised with mocks on Linux. The partitioned FAT32 boot test used QEMU and OVMF. Physical Windows storage operations and hardware boot remain unverified.
+
 ## Phase 9.1 firmware and freestanding targets
 
 The [Hello example](examples/Firmware/Hello.code) boots directly in x64 UEFI firmware. CODE builds the application and its [firmware library](StandardLibrary/Firmware.uefi.code) through LLVM and LLD. The image has no OS, CRT or .NET imports.
@@ -57,7 +80,7 @@ codec tests/firmware/Module.code --target freestanding-x64 -o module.o
 
 The CLI target overrides the project target. With neither set, codec uses the host. Use `codec run` only for a matching hosted executable. Firmware requires `lld-link`. A plain object needs only llc or Clang. See the [restricted language profile](SPEC.md#standalone-targets) and [firmware API](StandardLibrary/README.md#uefi-firmware).
 
-The project builds `examples/Firmware/bin/uefi-x64/Hello.efi` and stages the same bytes at `examples/Firmware/bin/media/EFI/BOOT/BOOTX64.EFI`. To try it manually, copy the staged EFI directory onto an **existing FAT32 removable drive** at the volume root. Use a dedicated test drive and preserve any existing boot files. Select the drive in the one-time x64 UEFI boot menu. The sample is unsigned. Secure Boot may reject it unless signed with a trusted key. Building or staging never formats a disk or changes firmware settings.
+The project builds `examples/Firmware/bin/uefi-x64/Hello.efi` and stages the same bytes at `examples/Firmware/bin/media/EFI/BOOT/BOOTX64.EFI`. To try it manually, copy the staged EFI directory onto an **existing FAT32 removable drive** at the volume root. Use a dedicated test drive and preserve any existing boot files. Select the drive in the one-time x64 UEFI boot menu. The sample is unsigned. Secure Boot may reject it unless signed with a trusted key. Without `-bootusb`, building and staging only write ordinary files.
 
 ### Boot verification
 

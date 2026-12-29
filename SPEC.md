@@ -692,3 +692,17 @@ Freestanding modules require no entry. By default each non-private, unambiguous 
 ```
 
 Use project reference groups to supply target-specific CODE sources and explicit native inputs. UEFI passes native objects to lld-link. Freestanding output uses ld.lld -r when additional objects are supplied. The default single ELF object needs no linker. No implicit CRT or OS libraries are added. Dynamic library references, deployment groups, ELF dynamic or TLS sections and unresolved dependencies are rejected. Final placement, sections, stack setup and startup code belong to a downstream linker and the future kernel. See [remaining systems work](ROADMAP.md#future-platform-work).
+
+## USB deployment
+
+`-bootusb F`, `-bootusb f:` and `-bootusb F:\` select the same volume. Use once with a source build or a single project build or rebuild targeting `uefi-x64`. Solutions and other commands are rejected. Only the Windows host implements physical deployment. The options are CLI-only and cannot be enabled by a project. The [workflow](README.md#phase-92-bootable-usb-deployment) requires an interactive administrator console for storage inventory and cache flushing.
+
+The Windows provider resolves the letter to a local partition, volume GUID and USB physical disk. It requires a unique disk identifier, serial, hardware identity and connection timestamp. It checks all partitions and rejects system, boot, recovery, paging, hidden, offline, unknown or ambiguous storage. Only GPT basic data and ordinary MBR FAT/data types are supported. Unpartitioned drives, special layouts, inaccessible volumes, read-only destinations and unsupported devices fail closed. Compiler, project, source, link input, staging, temporary and output drives are protected across the physical disk. Use local paths without links or mounted folders for these files.
+
+After preflight, normal compilation, linking and image validation must succeed. The CLI prints the device and planned changes, then requires the exact drive letter without punctuation, ignoring case. There is no unattended override. It repeats identity and protection checks before mutation. Never unplug the device while deployment is running.
+
+- The default erases the selected partition and formats FAT32 with label CODEBOOT. The supported formatting range is 512 MiB to 30 GiB. For larger partitions the confirmation covers deletion of that partition and recreation of a 30 GiB partition at its original offset. No whole-disk reset, fallback filesystem or legacy boot code is used.
+- `-noformat` requires FAT32 on GPT basic data or an MBR FAT32 partition (0x0B or 0x0C). It never changes partition layout or filesystem. Only the boot file and any missing parent directories are installed.
+- `-bootlabel NAME` explicitly sets the volume label in either mode. CODE accepts 1–11 ASCII letters, digits, underscores, hyphens and internal spaces, excluding a leading hyphen. Labels are uppercased. Without this option an update preserves the label.
+
+The compiler uses the volume GUID path to stage the image alongside `EFI\BOOT\BOOTX64.EFI`. It verifies SHA-256 and the native EFI headers before replacement and again at the destination, then flushes the Windows volume cache. Allow free space for the complete new file beside the old one. Failures return nonzero. There is no rollback of partition or label changes. No deployment dependencies enter the EFI application. Boot preparation does not sign the image or change firmware settings.
