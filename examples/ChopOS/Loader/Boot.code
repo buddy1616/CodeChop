@@ -1,0 +1,80 @@
+// One loader-data allocation owns the protocol page, 64 KiB stack and 1 MiB page state.
+private nuint launch(Pointer handle, Pointer table, Pointer<Kernel.BootInfo> boot) {
+    Pointer data;
+    ulong length;
+    let status = Firmware.readKernel(handle, table, boot, @data, @length);
+    if (status != 0) {
+        Firmware.sendLine(table, "Cannot read ChopOS kernel.elf from the boot volume.");
+        return status;
+    }
+    status = Firmware.loadKernel(table, data, (nuint)length, boot);
+    Firmware.freePool(table, data);
+    if (status != 0) {
+        if (status == 9223372036854775809UL) {
+            Firmware.sendLine(table, "Invalid ELF kernel.");
+        } else {
+            Firmware.sendLine(table, "Kernel fixed load range unavailable.");
+        }
+        return status;
+    }
+    Firmware.sendLine(table, "ChopOS kernel loaded.");
+    boot.value.rsdp = Firmware.acpi(table);
+    Firmware.BootInfo firmware;
+    status = Firmware.prepareBoot(table, @firmware);
+    if (status == 0) {
+        boot.value.display = firmware.display;
+        boot.value.reserved[1].start = (nuint)firmware.map;
+        boot.value.reserved[1].bytes = firmware.capacity;
+        boot.value.reservedCount = 2U;
+        status = Firmware.exitBootServices(handle, table, @firmware);
+        if (status == 0) {
+            nuint control;
+            nuint root;
+            <<BDSM
+            CLI
+            MOVE RAX, CR4
+            MOVE control, RAX
+            MOVE RAX, CR3
+            MOVE root, RAX
+            <<EOF
+            boot.value.map = (Pointer)firmware.map;
+            boot.value.bytes = firmware.bytes;
+            boot.value.stride = firmware.stride;
+            boot.value.descriptorVersion = firmware.descriptorVersion;
+            boot.value.root = root / 4096 * 4096;
+            if (control / 4096 % 2 == 0) {
+                let entry = boot.value.entry;
+                let top = boot.value.stack.start + boot.value.stack.bytes;
+                <<BDSM
+                ENTERKERNEL entry, boot, top
+                <<EOF
+            }
+            Display.text(@boot.value.display, 0, 0, "Unsupported paging mode", 2, 16777215U);
+        }
+        if (firmware.attempted) {
+            X64.disableInterrupts();
+            if (status != 0) { Display.text(@boot.value.display, 0, 0, "Firmware exit failed", 2, 16777215U); }
+            while (true) { X64.halt(); }
+        }
+        Firmware.freePool(table, (Pointer)firmware.map);
+    }
+    Firmware.sendLine(table, "Framebuffer or final memory map unavailable.");
+    Firmware.freePages(table, (ulong)boot.value.image.start, boot.value.image.bytes / 4096);
+    return status;
+}
+
+nuint efiMain(Pointer handle, Pointer table) {
+    ulong baseAddress;
+    let status = Firmware.allocatePages(table, 0U, 2U, (nuint)273, @baseAddress);
+    if (status != 0) { return status; }
+    let boot = (Pointer<Kernel.BootInfo>)baseAddress;
+    boot.value.version = 1U;
+    boot.value.structureBytes = (uint)sizeof(Kernel.BootInfo);
+    boot.value.stack.start = (nuint)baseAddress + 4096;
+    boot.value.stack.bytes = (nuint)65536;
+    boot.value.metadata.start = boot.value.stack.start + boot.value.stack.bytes;
+    boot.value.metadata.bytes = (nuint)1048576;
+    status = launch(handle, table, boot);
+    Firmware.freePages(table, baseAddress, (nuint)273);
+    return status;
+}

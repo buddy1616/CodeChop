@@ -1,4 +1,4 @@
-# CODE language specification · Phase 9.3
+# CODE language specification · Phase 9.4
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -311,7 +311,7 @@ A .codeproj can also stand alone.
 
 `defaultNamespace` accepts a dotted identifier path and applies to unqualified declarations and entry lookup in both modes. Explicit file-level namespaces remain at the root. The reserved `struct` namespace cannot be the project default.
 
-Paths resolve from the containing manifest. Project directories and additional directories are searched recursively for .code files. Exclusions are exact file paths. Omit target for the host default on Windows or Linux x64. Set linux-x64 for native Linux builds or win-x64 for Windows cross-compilation. Run requires a compatible host. The default outputType is Exe. The freestanding target also accepts Object. See [standalone targets](#standalone-targets). Unknown JSON keys are rejected to avoid silently ignoring build settings.
+Paths resolve from the containing manifest. Project directories and additional directories are searched recursively for .code files. Exclusions are exact file paths. Omit target for the host default on Windows or Linux x64. Set linux-x64 for native Linux builds or win-x64 for Windows cross-compilation. Run requires a compatible host. The default outputType is Exe. The freestanding target also accepts Object and Kernel. See [standalone targets](#standalone-targets). Unknown JSON keys are rejected to avoid silently ignoring build settings.
 
 ## Hosted runtime diagnostics
 
@@ -663,7 +663,7 @@ The target descriptor selects the x86-64 architecture, ABI, runtime profile, ima
 | win-x64 | Microsoft x64, `x86_64-pc-windows-msvc` | Hosted PE .exe |
 | linux-x64 | System V, `x86_64-pc-linux-gnu` | Hosted ELF executable |
 | uefi-x64 | Microsoft x64, `x86_64-unknown-windows-msvc` | PE32+ .efi, subsystem 10 |
-| freestanding-x64 | System V, `x86_64-unknown-none-elf` | ELF64 ET_REL .o, machine 62 |
+| freestanding-x64 | System V, `x86_64-unknown-none-elf` | ELF64 ET_REL .o or ET_EXEC .elf, machine 62 |
 
 The Windows-compatible LLVM triple supplies COFF and the firmware ABI. It does not select Windows services. Firmware functions use `native win64` for EFIAPI. LLVM supplies 16-byte stack alignment and outgoing argument space. Both standalone profiles disable the red zone and omit the hosted main, process arguments, TLS setup, managed ownership helpers and exception machinery. Invalid checked operations such as division by zero, null dereference and unaligned atomic access trap directly. Other invalid raw memory accesses remain unsafe.
 
@@ -679,7 +679,7 @@ Hosted extern imports, managed classes and ordinary structs, managed arrays and 
 
 UEFI defaults to `nuint efiMain(Pointer imageHandle, Pointer systemTable)`. A project may set `entryPoint` to a different unique function of exactly that signature, including a qualified name. The return value is EFI_STATUS. The hosted mode names Standard and Freeball are ignored on standalone profiles. No top-level statements are accepted. The compiler links with LLD using the EFI subsystem and no default libraries. A retained entry address provides a base relocation. Validation checks AMD64, PE32+, an executable entry section, base relocations and absence of normal, delayed, TLS, CLR and import address directories. `bootDirectory` is project-relative. `--boot-dir` resolves from the working directory and overrides it. Only UEFI stages `EFI/BOOT/BOOTX64.EFI`.
 
-Freestanding modules require no entry. By default each non-private, unambiguous application function becomes an external symbol. An explicit `exports` array selects functions, literal def constants and raw DATA by name. Names resolve in the default namespace unless qualified. The emitted symbol uses the short name, which must be unique. Static text exports are byte arrays including the terminator. A custom entry is also retained. Internal dependencies follow normal reachability. EFI retention does not imply a Windows DLL export table.
+Freestanding Object modules require no entry. By default each non-private, unambiguous application function becomes an external symbol. An explicit `exports` array selects functions, literal def constants and raw DATA by name. Names resolve in the default namespace unless qualified. The emitted symbol uses the short name, which must be unique. Static text exports are byte arrays including the terminator. A custom entry is also retained. Internal dependencies follow normal reachability. EFI retention does not imply a Windows DLL export table.
 
 ```json
 {
@@ -693,7 +693,28 @@ Freestanding modules require no entry. By default each non-private, unambiguous 
 }
 ```
 
-Use project reference groups to supply target-specific CODE sources and explicit native inputs. UEFI passes native objects to lld-link. Freestanding output uses ld.lld -r when additional objects are supplied. The default single ELF object needs no linker. No implicit CRT or OS libraries are added. Dynamic library references, deployment groups, ELF dynamic or TLS sections and unresolved dependencies are rejected. Final placement, sections, stack setup and startup code belong to a downstream linker and the future kernel. See [remaining systems work](ROADMAP.md#future-platform-work).
+Use project reference groups to supply target-specific CODE sources and explicit native inputs. UEFI passes native objects to lld-link. Freestanding output uses ld.lld -r when additional objects are supplied. The default single ELF object needs no linker. No implicit CRT or OS libraries are added. Dynamic library references, deployment groups, ELF dynamic or TLS sections and unresolved dependencies are rejected. Object modules defer final placement and startup to a downstream linker. See [remaining systems work](ROADMAP.md#future-platform-work).
+
+## Kernel output
+
+The `freestanding-x64` target preserves relocatable Object output and direct source compilation. A project can instead request a statically linked kernel.
+
+```json
+{
+  "target": "freestanding-x64",
+  "outputType": "Kernel",
+  "outputName": "kernel.elf",
+  "entryPoint": "kernelMain",
+  "loadAddress": 33554432,
+  "optimize": true
+}
+```
+
+The default load address is 32 MiB. Set a numeric byte address aligned to 4096 in [1 MiB, 4 GiB). The complete image must fit below 4 GiB. The entry defaults to kernelMain and must be a unique function with signature `void kernelMain(Pointer<Kernel.BootInfo> boot)` or the configured equivalent. Additional roots use exports. The output filename gets an .elf suffix unless already present. The System V ABI and disabled red zone apply throughout. No CRT, TLS, dynamic loader, unresolved symbols or runtime relocations are supported.
+
+The compiler supplies a controlled LLD script. A stripped little-endian ELF64 ET_EXEC (machine 62) has exactly two PT_LOAD headers at offset 64, RX code and constants followed immediately on the next page boundary by RW initialized data and zero-fill storage. Physical and virtual addresses agree. The entry must be in the file-backed executable region. Segment offsets are page aligned, ordered, non-overlapping and bounded. The section table ends the file and contains only the null entry, PROGBITS, NOBITS and string tables. Both file and mapped image are limited to 64 MiB. This deliberately narrow profile excludes arbitrary third-party ELF programs.
+
+The CODE loader checks the layout before requesting AllocateAddress. If the span is occupied, rebuild with a different loadAddress. The loader never applies a relocation. It copies each segment and zeros the memory tail, captures a persistent [boot record](StandardLibrary/README.md#kernel-boot-protocol), exits Boot Services and uses [ENTERKERNEL](docs/BDSM-x86.md#uefi-kernel-transfer) to transfer to the new stack. The ELF is a trusted payload. Format validation does not authenticate it.
 
 ## USB deployment
 
@@ -704,8 +725,10 @@ The Windows provider resolves the letter to a local partition, volume GUID and U
 After preflight, normal compilation, linking and image validation must succeed. The CLI prints the device and planned changes, then requires the exact drive letter without punctuation, ignoring case. There is no unattended override. It repeats identity and protection checks before mutation. Never unplug the device while deployment is running.
 
 - The default erases the selected partition and formats FAT32 with label CODEBOOT. The supported formatting range is 512 MiB to 30 GiB. For larger partitions the confirmation covers deletion of that partition and recreation of a 30 GiB partition at its original offset. No whole-disk reset, fallback filesystem or legacy boot code is used.
-- `-noformat` requires FAT32 on GPT basic data or an MBR FAT32 partition (0x0B or 0x0C). It never changes partition layout or filesystem. Only the boot file and any missing parent directories are installed.
+- `-noformat` requires FAT32 on GPT basic data or an MBR FAT32 partition (0x0B or 0x0C). It never changes partition layout or filesystem. Only the selected payloads and missing parent directories are installed.
 - `-bootlabel NAME` explicitly sets the volume label in either mode. CODE accepts 1–11 ASCII letters, digits, underscores, hyphens and internal spaces, excluding a leading hyphen. Labels are uppercased. Without this option an update preserves the label.
+
+`-bootkernel PATH` adds one validated ELF kernel to a UEFI USB build. The kernel source drive is protected. The CLI lists both files and SHA-256 hashes before confirmation. It stages, flushes and verifies both temporary files before replacing `EFI\BOOT\BOOTX64.EFI` then `ChopOS\kernel.elf`. It validates and hashes each destination and flushes the volume. Replacements are individually committed. If the second fails, the error lists the files already replaced. Repair the pair before booting. Without this option EFI-only behavior is unchanged.
 
 The compiler uses the volume GUID path to stage the image alongside `EFI\BOOT\BOOTX64.EFI`. It verifies SHA-256 and the native EFI headers before replacement and again at the destination, then flushes the Windows volume cache. Allow free space for the complete new file beside the old one. Failures return nonzero. There is no rollback of partition or label changes. No deployment dependencies enter the EFI application. Boot preparation does not sign the image or change firmware settings.
 
@@ -745,4 +768,4 @@ LLVM emits a volatile load or store at the native scalar width. A compound assig
 
 ## Firmware handoff
 
-Before leaving firmware, obtain a supported directly mapped GOP surface and reserve persistent storage for the [versioned boot information and final memory map](StandardLibrary/README.md#graphics-and-handoff). Successful ExitBootServices ends the lifetime of Boot Services and console protocols. Enter an independent kernel without returning to firmware. Phase 9.3 keeps the EFI image, active stack, map and boot data intact. A separate ELF loader, page tables, physical allocator and interrupt handling remain future work.
+Before leaving firmware, obtain a supported directly mapped GOP surface and reserve persistent storage for the [versioned boot information and final memory map](StandardLibrary/README.md#graphics-and-handoff). Successful ExitBootServices ends the lifetime of Boot Services and console protocols. Enter an independent kernel without returning to firmware. Phase 9.3 keeps the EFI image, active stack, map and boot data intact. Phase 9.4 adds the separate loader and physical allocator. It retains the active page tables and keeps interrupts disabled.

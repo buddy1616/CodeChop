@@ -1,0 +1,7 @@
+{
+  "target": "uefi-x64",
+  "entryPoint": "efiMain",
+  "outputName": "Loader",
+  "bootDirectory": "../bin/media",
+  "optimize": true
+}

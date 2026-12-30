@@ -1,0 +1,116 @@
+// UEFI Loaded Image, Simple File System and File Protocol v1 prefixes.
+namespace Firmware {
+    native struct LoadedImage {
+        uint revision; Pointer parent; Pointer system; Pointer device;
+        Pointer path; Pointer reserved; uint optionsSize; Pointer options;
+        Pointer imageBase; ulong imageSize;
+    }
+    native struct FileSystem {
+        ulong revision;
+        native win64 (Pointer, Pointer<Pointer>) -> EFI_STATUS OpenVolume;
+    }
+    native struct FileHandle {
+        ulong revision;
+        native win64 (Pointer, Pointer<Pointer>, Pointer<ushort>, ulong, ulong) -> EFI_STATUS Open;
+        native win64 (Pointer) -> EFI_STATUS Close;
+        Pointer Delete;
+        native win64 (Pointer, Pointer<nuint>, Pointer) -> EFI_STATUS Read;
+        Pointer Write;
+        native win64 (Pointer, Pointer<ulong>) -> EFI_STATUS GetPosition;
+        native win64 (Pointer, ulong) -> EFI_STATUS SetPosition;
+    }
+    native struct Configuration { Guid id; Pointer address; }
+    Pointer acpi(Pointer table) {
+        let system = (Pointer<EFI_SYSTEM_TABLE>)table;
+        let tables = (Pointer<Configuration>)system.value.ConfigurationTable;
+        Pointer legacy;
+        for (int i = 0; i < system.value.NumberOfTableEntries; i++) {
+            let id = tables[i].id;
+            if (id.low == 1284622044757551217UL && id.high == 9333777055269003964UL) { return tables[i].address; }
+            if (id.low == 1284420384822471984UL && id.high == 5602828850577807002UL) { legacy = tables[i].address; }
+        }
+        return legacy;
+    }
+
+    private EFI_STATUS readFile(Pointer table, Pointer file, Pointer<Pointer> result, Pointer<ulong> bytes) {
+        let stream = (Pointer<FileHandle>)file;
+        let status = stream.value.SetPosition(file, 18446744073709551615UL);
+        if (status != 0) { return status; }
+        status = stream.value.GetPosition(file, bytes);
+        if (status != 0) { return status; }
+        if (bytes.value < 176 || bytes.value > 67108864UL) { return (nuint)9223372036854775809UL; }
+        status = stream.value.SetPosition(file, 0UL);
+        if (status != 0) { return status; }
+        status = allocatePool(table, 2U, (nuint)bytes.value, result);
+        if (status != 0) { return status; }
+        nuint remaining = (nuint)bytes.value;
+        Pointer next = result.value;
+        while (remaining > 0) {
+            nuint count = remaining;
+            status = stream.value.Read(file, @count, next);
+            if (status != 0 || count == 0 || count > remaining) {
+                freePool(table, result.value);
+                return (nuint)9223372036854775815UL;
+            }
+            remaining -= count;
+            next = next + (long)count;
+        }
+        return 0;
+    }
+
+    EFI_STATUS readKernel(Pointer handle, Pointer table, Pointer<Kernel.BootInfo> boot, Pointer<Pointer> result, Pointer<ulong> bytes) {
+        let bs = services(table);
+        Guid id;
+        id.low = 1284253093421855137UL;
+        id.high = 4283602510276476814UL;
+        Pointer image;
+        let status = bs.value.HandleProtocol(handle, (Pointer)@id, @image);
+        if (status != 0) { return status; }
+        let loaded = (Pointer<LoadedImage>)image;
+        boot.value.reserved[0].start = (nuint)loaded.value.imageBase;
+        boot.value.reserved[0].bytes = (nuint)loaded.value.imageSize;
+        boot.value.reservedCount = 1U;
+        id.low = 1284199179690597154UL;
+        id.high = 4283602510276475278UL;
+        Pointer filesystem;
+        status = bs.value.HandleProtocol(loaded.value.device, (Pointer)@id, @filesystem);
+        if (status != 0) { return status; }
+        Pointer root;
+        status = ((Pointer<FileSystem>)filesystem).value.OpenVolume(filesystem, @root);
+        if (status != 0) { return status; }
+        TextBuffer name;
+        string path = "\\ChopOS\\kernel.elf";
+        int i = 0;
+        while (path[i] != 0) {
+            name.units[i] = (ushort)path[i];
+            i++;
+        }
+        name.units[i] = (ushort)0;
+        Pointer file;
+        let dir = (Pointer<FileHandle>)root;
+        status = dir.value.Open(root, @file, @name.units[0], 1UL, 0UL);
+        dir.value.Close(root);
+        if (status != 0) { return status; }
+        status = readFile(table, file, result, bytes);
+        ((Pointer<FileHandle>)file).value.Close(file);
+        return status;
+    }
+
+    EFI_STATUS loadKernel(Pointer table, Pointer data, nuint length, Pointer<Kernel.BootInfo> boot) {
+        if (!Elf.inspect(data, length, boot)) { return (nuint)9223372036854775809UL; }
+        // AllocateAddress, EfiLoaderCode. Never execute a relocated image.
+        ulong baseAddress = (ulong)boot.value.image.start;
+        let status = allocatePages(table, 2U, 1U, boot.value.image.bytes / 4096, @baseAddress);
+        if (status != 0) { return status; }
+        if (baseAddress != boot.value.image.start) { return (nuint)9223372036854775817UL; }
+        let segments = (Pointer<Elf.Segment>)(data + 64);
+        for (int i = 0; i < 2; i++) {
+            let part = segments[i];
+            let source = (Pointer<byte>)(data + (long)part.offset);
+            let destination = (Pointer<byte>)part.address;
+            for (int j = 0; j < part.fileSize; j++) { destination[j] = source[j]; }
+            for (int k = (int)part.fileSize; k < part.memorySize; k++) { destination[k] = (byte)0; }
+        }
+        return 0;
+    }
+}

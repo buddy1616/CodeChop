@@ -10,9 +10,10 @@ const string usage = """
       Overrides project target, then defaults to the host. Only host executables can run.
       win-x64: PE .exe    linux-x64: ELF executable
       uefi-x64: PE32+ .efi, native efiMain, optional --boot-dir DIR
-      freestanding-x64: ELF64 relocatable .o, no entry required
+      freestanding-x64: ELF64 relocatable .o (no entry required) or linked Kernel .elf
       Firmware and freestanding builds exclude hosted and managed runtime features.
-    -bootusb F: [-noformat] [-bootlabel CODEBOOT] (Windows, uefi-x64 builds only)
+    -bootusb F: [-noformat] [-bootlabel CODEBOOT] [-bootkernel PATH] (Windows, uefi-x64 builds only)
+      -bootkernel PATH also installs a verified ELF64 kernel at ChopOS\kernel.elf.
       Erases the selected partition after interactive confirmation. Over 30 GiB,
       replaces it with a 30 GiB partition. -noformat updates existing FAT32 only.
       Requires administrator access. Unsigned images may fail Secure Boot.

@@ -25,7 +25,7 @@ public record Solution(string[] Projects, string StartupProject);
 public record Project(string OutputName, string EntryPoint = "Standard", string? Target = null,
     string[]? Exclude = null, string[]? AdditionalSources = null, bool Optimize = false,
     string OutputType = "Exe", string DefaultNamespace = "main", LibraryReference[]? References = null,
-    string? BootDirectory = null, string[]? Exports = null)
+    string? BootDirectory = null, string[]? Exports = null, ulong? LoadAddress = null)
 {
     public const string Hello = "Terminal.sendLine(\"Hello, World!\");";
     public const string Template = "class Program {\n    void main() {\n        " + Hello + "\n    }\n}\n";
@@ -90,7 +90,11 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         if (!file.EndsWith(".codeproj")) throw new InvalidDataException("Expected a CODE project or solution");
         var p = Read<Project>(file);
         var target = NativeTarget.Select(options.Target ?? p.Target, action == "run");
-        if ((p.OutputType != "Exe" && !(target == NativeTarget.Bare && p.OutputType == "Object")) || string.IsNullOrWhiteSpace(p.OutputName) ||
+        bool kernel = p.OutputType == "Kernel";
+        if (kernel && target != NativeTarget.Bare || !kernel && p.LoadAddress != null)
+            throw new InvalidDataException("Kernel output and loadAddress require a freestanding-x64 Kernel project");
+        if (kernel) target = target with { Extension = ".elf" };
+        if ((!kernel && (p.OutputType != "Exe" && !(target == NativeTarget.Bare && p.OutputType == "Object"))) || string.IsNullOrWhiteSpace(p.OutputName) ||
             p.OutputName is "." or ".." || p.OutputName != Path.GetFileName(p.OutputName))
             throw new InvalidDataException("Expected a supported output type and a simple output name");
         var output = options.Output ?? Path.Combine(dir, "bin", target.Name, WithExtension(p.OutputName, target));
@@ -103,7 +107,9 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
             options = options with { BootDirectory = Path.GetFullPath(p.BootDirectory, dir) };
         if (action == "clean" && File.Exists(output)) File.Delete(output);
         if (action == "clean") return output;
-        return await Compile(p.Sources(dir), output, target, p.Optimize, p.EntryPoint, file, options, p.DefaultNamespace, p.References, p.Exports);
+        var entry = kernel && p.EntryPoint == "Standard" ? "kernelMain" : p.EntryPoint;
+        return await Compile(p.Sources(dir), output, target, p.Optimize, entry, file, options, p.DefaultNamespace,
+            p.References, kernel ? p.Exports ?? [] : p.Exports, kernel ? p.LoadAddress ?? 0x2000000UL : null);
     }
 
     public static Task<string> BuildSources(IReadOnlyList<string> files, string? destination = null, BuildOptions? options = null)
@@ -136,7 +142,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
     }
 
     static async Task<string> Compile(IEnumerable<string> files, string output, NativeTarget target, bool optimize,
-        string? mode, string context, BuildOptions options, string defaultNamespace = "main", LibraryReference[]? references = null, string[]? exports = null)
+        string? mode, string context, BuildOptions options, string defaultNamespace = "main", LibraryReference[]? references = null, string[]? exports = null, ulong? kernelAddress = null)
     {
         // A published compiler may itself be under the project directory.
         // Exclude both variants from recursive application discovery.
@@ -164,7 +170,16 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
             var prefix = target.Hosted ? "" : target.Name + " excludes the hosted runtime and standard library." + Environment.NewLine;
             throw new InvalidDataException(prefix + string.Join(Environment.NewLine, c.Errors));
         }
-        await Native.Build(c, output, target, optimize, options.EmitIr, plan);
+        if (kernelAddress.HasValue)
+        {
+            var function = c.Entry.Calls.SingleOrDefault(f => f.Symbol == mode!.Split('.').Last());
+            if (function == null || function.Result != Kind.Void || function.Parameters.Length != 1 ||
+                function.Parameters[0].Type is not { Tag: Kind.Pointer, Element.Element.Record.Name: "Kernel.BootInfo" })
+                throw new InvalidDataException($"Expected void {mode}(Pointer<Kernel.BootInfo> boot)");
+            if (kernelAddress < 0x100000 || kernelAddress >= 0x100000000 || kernelAddress % 4096 != 0)
+                throw new InvalidDataException("Kernel loadAddress must be page aligned in [1 MiB, 4 GiB)");
+        }
+        await Native.Build(c, output, target, optimize, options.EmitIr, plan, kernelAddress, mode);
         plan.Deploy(output);
         if (options.BootDirectory != null)
         {

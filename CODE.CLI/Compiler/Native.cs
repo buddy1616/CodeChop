@@ -63,7 +63,7 @@ static class Native
             "Install LLVM with Clang and LLD, then set CODE_LLVM_BIN to its bin directory or add it to PATH.");
     }
 
-    public static async Task Build(Compilation c, string output, NativeTarget target, bool optimize, bool emitIr, LinkPlan plan)
+    public static async Task Build(Compilation c, string output, NativeTarget target, bool optimize, bool emitIr, LinkPlan plan, ulong? kernelAddress = null, string? entry = null)
     {
         var compiler = FindLlvmTool("llc", "clang");
         bool windows = target.Windows;
@@ -102,6 +102,31 @@ static class Native
                         "/nodefaultlib", "/fixed:no", "/dynamicbase", "/include:code.anchor", "/out:"+artifact,
                         "app.o", ..plan.Inputs]);
                     ImageValidation.Efi(Path.Combine(dir, artifact));
+                }
+                else if (kernelAddress.HasValue)
+                {
+                    artifact = "kernel.elf";
+                    if (plan.Inputs.Count != 0)
+                    {
+                        await Tool(FindLlvmTool("ld.lld"), ["-r", "-o", "combined.o", "app.o", .. plan.Inputs]);
+                        ImageValidation.Elf(Path.Combine(dir, "combined.o"));
+                    }
+                    else ImageValidation.Elf(Path.Combine(dir, "app.o"));
+                    File.WriteAllText(Path.Combine(dir, "kernel.ld"), $$"""
+                        PHDRS { code PT_LOAD FLAGS(5); writable PT_LOAD FLAGS(6); }
+                        SECTIONS {
+                          . = {{kernelAddress.Value}};
+                          .text : { *(.text .text.*) *(.rodata .rodata.*) } :code
+                          . = ALIGN(4096);
+                          .data : { *(.data .data.* .got .got.*) BYTE(0) } :writable
+                          .bss (NOLOAD) : { *(.bss .bss.* COMMON) . = ALIGN(4096); } :writable
+                          /DISCARD/ : { *(.comment .eh_frame* .note.GNU-stack .llvm_addrsig) }
+                        }
+                        """);
+                    await Tool(FindLlvmTool("ld.lld"), ["-static", "-s", "--no-undefined", "--fatal-warnings",
+                        "-z", "max-page-size=4096", "-T", "kernel.ld", "-e", entry!.Split('.').Last(),
+                        "-o", artifact, plan.Inputs.Count == 0 ? "app.o" : "combined.o"]);
+                    ImageValidation.Kernel(Path.Combine(dir, artifact), kernelAddress);
                 }
                 else
                 {

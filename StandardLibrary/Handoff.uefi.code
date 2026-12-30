@@ -23,7 +23,7 @@ namespace Firmware {
         Pointer<GraphicsMode> mode;
     }
     // Both this structure and the map live in EfiLoaderData allocations.
-    native struct BootInfo {
+    global native struct BootInfo {
         uint version;
         uint structureBytes;
         Display.Surface display;

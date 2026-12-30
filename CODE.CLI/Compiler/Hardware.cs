@@ -142,6 +142,33 @@ public sealed partial class Compilation
                 }
                 if (index.target.Hosted && op is "in" or "out" or "cli" or "sti" or "hlt")
                     throw Error("Privileged instruction requires uefi-x64 or freestanding-x64");
+                if (op == "enterkernel")
+                {
+                    Count(3);
+                    if (!index.target.Firmware || lines.Length != 3)
+                        throw Error("ENTERKERNEL requires a dedicated UEFI block");
+                    foreach (var word in args)
+                    {
+                        var operand = Operand(word, X64.Effect.Read);
+                        if (!operand.Memory || operand.Bits != 64) throw Error("Expected 64-bit entry, boot and stack variables");
+                    }
+                    if (cells.Count != 3) throw Error("Expected distinct kernel transfer operands");
+                    // Materialize all inputs before switching stacks. CALL pushes
+                    // the return address, giving SysV entry RSP mod 16 == 8.
+                    clobbers.UnionWith(["rax", "rdi", "rdx"]);
+                    code.AddRange(["cli", "cld", "movq ($0), %rax", "movq ($1), %rdi",
+                        "movq ($2), %rdx", "andq $$-16, %rdx", "movq %rdx, %rsp",
+                        "callq *%rax", "1:", "cli", "hlt", "jmp 1b"]);
+                    continue;
+                }
+                if (op == "mov" && args.Length == 2 && args[1].ToLowerInvariant() is "cr3" or "cr4")
+                {
+                    if (!index.target.Firmware || !args[0].Equals("rax", StringComparison.OrdinalIgnoreCase))
+                        throw Error("Privileged paging inspection requires UEFI and RAX");
+                    clobbers.Add("rax");
+                    code.Add("movq %" + args[1].ToLowerInvariant() + ", %rax");
+                    continue;
+                }
                 if (X64.Branches.Contains(op))
                 {
                     Count(1);
