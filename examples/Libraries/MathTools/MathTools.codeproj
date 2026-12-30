@@ -1,0 +1,10 @@
+{
+  "outputName": "MathTools",
+  "outputType": "DynamicLibrary",
+  "target": "win-x64",
+  "exports": ["MathTools.add", "MathTools.Counter", "MathTools.Base", "MathTools.Label",
+              "MathTools.make", "MathTools.read", "MathTools.Pair", "MathTools.flip",
+              "MathTools.answer", "MathTools.Mode", "MathTools.Number", "MathTools.apply"],
+  "nativeExports": {"MathTools.add":"add", "MathTools.flip":"flip", "MathTools.apply":"apply"},
+  "generateHeader": true
+}

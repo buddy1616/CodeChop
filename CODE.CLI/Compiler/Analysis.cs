@@ -38,9 +38,10 @@ public sealed partial class Compilation
     void Error(ParserRuleContext node, string message) => Errors.Add(new(At(node), message));
 
     public Compilation(IEnumerable<(string Path, string Text)> sources, string? mode, string project,
-        IEnumerable<(string Path, string Text)>? standard = null, string defaultNamespace = "main", string? targetName = null, string[]? exports = null)
+        IEnumerable<(string Path, string Text)>? standard = null, string defaultNamespace = "main", string? targetName = null, string[]? exports = null, Modules? modules = null)
     {
 
+        Modules = modules;
         target = NativeTarget.Select(targetName);
         types.Add("Pointer", Kind.Ptr);
         defaultSpace = defaultNamespace;
@@ -92,9 +93,13 @@ public sealed partial class Compilation
                 if (unit.statement().Length > 0) Error(unit.statement(0), "Top-level statements require a hosted target");
                 if (Errors.Count != before) return;
             }
-            foreach (var d in unit.decl()) Declare(d, "", lib);
+            foreach (var d in unit.decl())
+            {
+                Declare(d, "", lib);
+                if (!lib && modules != null && (modules.Building || modules.Imports.Count > 0)) CollectInterface(d, "");
+            }
             if (unit.statement().Length == 0) return;
-            if (lib || mode == "Standard")
+            if (lib || mode == "Standard" || modules?.Building == true || Imported(path))
                 Error(unit.statement(0), "Top-level statements require a Freeball application");
             else if (top.Length > 0)
             {
@@ -108,6 +113,9 @@ public sealed partial class Compilation
                 start = At(top[0]);
             }
         }
+        if (modules != null)
+            foreach (var (path, meta) in modules.Imports)
+                Scan((path, string.Join("\n", meta.Declarations)), false);
         foreach (var source in sources) Scan(source, false);
         foreach (var source in standard ?? []) Scan(source, true);
         foreach (var input in inputs) Discover(input.Path, input.Library, input.Tokens, input.Listener);
@@ -133,7 +141,9 @@ public sealed partial class Compilation
 
         Entry = new(defaultSpace + ".#entry", start, Kind.Void, [], null, null);
         mode ??= top.Length > 0 ? "Freeball" : "Standard";
-        if (!target.Hosted) NativeRoots(mode, exports, start);
+        if (modules != null) BindModules(modules);
+        if (modules?.Building == true) Entry.Calls.UnionWith(modules.Boundaries);
+        else if (!target.Hosted) NativeRoots(mode, exports, start);
         else if (mode == "Standard")
         {
             var program = classes.GetValueOrDefault(defaultSpace + ".Program");
@@ -169,6 +179,7 @@ public sealed partial class Compilation
             foreach (var cls in fields)
             {
                 initialized.Add(cls);
+                if (Imported(cls.Initialize.At.File)) continue;
                 bodyDepth = classDepth.GetValueOrDefault(cls);
                 environment = classArguments.GetValueOrDefault(cls) ?? [];
                 try { new Binder(this, cls.Initialize).Initialize(cls, initializers[cls]); }
@@ -177,6 +188,7 @@ public sealed partial class Compilation
             foreach (var fn in pending)
             {
                 bound.Add(fn);
+                if (Imported(fn.At.File)) continue;
                 bodyDepth = functionDepth.GetValueOrDefault(fn, fn.Owner == null ? 0 : classDepth.GetValueOrDefault(fn.Owner));
                 environment = functionArguments.GetValueOrDefault(fn) ?? (fn.Owner == null ? [] : classArguments.GetValueOrDefault(fn.Owner) ?? []);
                 try { new Binder(this, fn).Bind(definitions[fn]); }

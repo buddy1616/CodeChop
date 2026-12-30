@@ -10,8 +10,8 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 | 9.1 | Freestanding ELF objects and x64 UEFI applications |
 | 9.2 | Windows USB deployment for UEFI applications |
 | 9.3 | Inline BDSM, volatile access, GOP and Boot Services exit |
-| 9.4 | Fixed-address ELF kernels, two-image USB deployment and physical pages (current) |
-| 10 | Compiled CODE libraries, metadata and package management |
+| 9.4 | Fixed-address ELF kernels, two-image USB deployment and physical pages |
+| 10 | Native compiled libraries, metadata ABI 1 and C exports (current) |
 | 11 | Automatic native binding generation from C headers and Win32 metadata |
 | 12 | Optional .NET runtime hosting and managed assembly interoperability |
 | 13 | Cross-platform GUI and graphics |
@@ -20,7 +20,7 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 
 ## Future platform work
 
-[Standalone targets](SPEC.md#standalone-targets) establish the first ChopOS building blocks. Phase 10 remains compiled CODE libraries. The following systems capabilities need separate design and validation.
+[Standalone targets](SPEC.md#standalone-targets) establish the first ChopOS building blocks. Package management and stable binary compatibility remain future work. The following systems capabilities need separate design and validation.
 
 - Extend [BDSM-86/64](docs/BDSM-x86.md) only with validated privilege, feature, register and ordering contracts. UEFI has bounded CR3 and CR4 reads. Control-register writes, MSRs and mode transitions remain deferred. Specify device-specific cacheability and ordering.
 - Extend the [two-image ChopOS](examples/ChopOS/README.md) handoff with module information, ACPI parsing and payload authentication.

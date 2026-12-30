@@ -1,0 +1,6 @@
+{
+  "outputName": "Consumer",
+  "entryPoint": "Freeball",
+  "target": "win-x64",
+  "compiledReferences": ["../MathTools/bin/win-x64/MathTools.codemeta"]
+}

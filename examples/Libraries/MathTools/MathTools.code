@@ -1,0 +1,28 @@
+namespace MathTools {
+    def answer as 42;
+    def Number as int;
+    enum Mode { First, Second }
+    int helper(int x) { return x + 1; }
+    int add(int a, int b) { return a + b; }
+    native struct Pair { int first; int second; }
+    Pair flip(Pair p) {
+        int saved = p.first;
+        p.first = p.second;
+        p.second = saved;
+        return p;
+    }
+    int apply(native cdecl (int) -> int callback, int x) { return callback(x); }
+    class Base { int get() { return 0; } }
+    class Label { string label() { return "counter"; } }
+    class Counter : Base as parent, Label as tag {
+        private string secret;
+        int value;
+        Counter(int seed) {
+            secret = "seed " + seed;
+            value = seed;
+        }
+        int get() { return helper(value); }
+    }
+    Counter make(int seed) { return new Counter(seed); }
+    int read(Base counter) { return counter.get(); }
+}

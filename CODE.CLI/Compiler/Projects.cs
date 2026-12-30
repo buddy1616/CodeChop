@@ -25,13 +25,16 @@ public record Solution(string[] Projects, string StartupProject);
 public record Project(string OutputName, string EntryPoint = "Standard", string? Target = null,
     string[]? Exclude = null, string[]? AdditionalSources = null, bool Optimize = false,
     string OutputType = "Exe", string DefaultNamespace = "main", LibraryReference[]? References = null,
-    string? BootDirectory = null, string[]? Exports = null, ulong? LoadAddress = null)
+    string? BootDirectory = null, string[]? Exports = null, ulong? LoadAddress = null,
+    string[]? CompiledReferences = null, Dictionary<string,string>? NativeExports = null,
+    bool GenerateHeader = false, string Version = "1.0.0")
 {
     public const string Hello = "Terminal.sendLine(\"Hello, World!\");";
     public const string Template = "class Program {\n    void main() {\n        " + Hello + "\n    }\n}\n";
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
+        AllowDuplicateProperties = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
     public static T Read<T>(string file) =>
@@ -90,14 +93,22 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         if (!file.EndsWith(".codeproj")) throw new InvalidDataException("Expected a CODE project or solution");
         var p = Read<Project>(file);
         var target = NativeTarget.Select(options.Target ?? p.Target, action == "run");
+        bool library = p.OutputType is "StaticLibrary" or "DynamicLibrary";
+        if (library)
+        {
+            if (target.Firmware || !target.Hosted && p.OutputType == "DynamicLibrary" || action == "run" || options.Output != null)
+                throw new InvalidDataException($"Unsupported {action} or output override for {p.OutputType} on {target.Name}");
+            target = target with { Extension = p.OutputType == "StaticLibrary" ? target.Windows ? ".lib" : ".a" : target.Windows ? ".dll" : ".so" };
+        }
+        else if (p.NativeExports != null || p.GenerateHeader) throw new InvalidDataException("Native exports require a library");
         bool kernel = p.OutputType == "Kernel";
         if (kernel && target != NativeTarget.Bare || !kernel && p.LoadAddress != null)
             throw new InvalidDataException("Kernel output and loadAddress require a freestanding-x64 Kernel project");
         if (kernel) target = target with { Extension = ".elf" };
-        if ((!kernel && (p.OutputType != "Exe" && !(target == NativeTarget.Bare && p.OutputType == "Object"))) || string.IsNullOrWhiteSpace(p.OutputName) ||
+        if ((!library && !kernel && (p.OutputType != "Exe" && !(target == NativeTarget.Bare && p.OutputType == "Object"))) || string.IsNullOrWhiteSpace(p.OutputName) ||
             p.OutputName is "." or ".." || p.OutputName != Path.GetFileName(p.OutputName))
             throw new InvalidDataException("Expected a supported output type and a simple output name");
-        var output = options.Output ?? Path.Combine(dir, "bin", target.Name, WithExtension(p.OutputName, target));
+        var output = options.Output ?? Path.Combine(dir, "bin", target.Name, library ? p.OutputName + target.Extension : WithExtension(p.OutputName, target));
         if (options.Output != null)
         {
             if (action == "clean") throw new ArgumentException("clean does not accept -o");
@@ -106,10 +117,19 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         if (options.BootDirectory == null && target.Firmware && p.BootDirectory != null)
             options = options with { BootDirectory = Path.GetFullPath(p.BootDirectory, dir) };
         if (action == "clean" && File.Exists(output)) File.Delete(output);
-        if (action == "clean") return output;
+        if (action == "clean")
+        {
+            if (library)
+            {
+                File.Delete(Path.ChangeExtension(output, ".codemeta"));
+                if (p.GenerateHeader) File.Delete(Path.ChangeExtension(output, ".h"));
+                if (target.Windows) File.Delete(Path.ChangeExtension(output, ".lib"));
+            }
+            return output;
+        }
         var entry = kernel && p.EntryPoint == "Standard" ? "kernelMain" : p.EntryPoint;
         return await Compile(p.Sources(dir), output, target, p.Optimize, entry, file, options, p.DefaultNamespace,
-            p.References, kernel ? p.Exports ?? [] : p.Exports, kernel ? p.LoadAddress ?? 0x2000000UL : null);
+            p.References, kernel ? p.Exports ?? [] : p.Exports, kernel ? p.LoadAddress ?? 0x2000000UL : null, p);
     }
 
     public static Task<string> BuildSources(IReadOnlyList<string> files, string? destination = null, BuildOptions? options = null)
@@ -142,13 +162,14 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
     }
 
     static async Task<string> Compile(IEnumerable<string> files, string output, NativeTarget target, bool optimize,
-        string? mode, string context, BuildOptions options, string defaultNamespace = "main", LibraryReference[]? references = null, string[]? exports = null, ulong? kernelAddress = null)
+        string? mode, string context, BuildOptions options, string defaultNamespace = "main", LibraryReference[]? references = null, string[]? exports = null, ulong? kernelAddress = null, Project? project = null)
     {
         // A published compiler may itself be under the project directory.
         // Exclude both variants from recursive application discovery.
         if (options.BootDirectory != null && !target.Firmware) throw new ArgumentException("--boot-dir requires uefi-x64");
         var allLibrary = options.LibraryFiles().ToArray();
         var plan = new LinkPlan(Path.GetDirectoryName(context)!, target, references);
+        var modules = new Modules(project, target, Path.GetDirectoryName(context)!, plan);
         var app = files.Where(plan.ApplicationFile).Concat(plan.Sources).Except(allLibrary, OperatingSystem.IsWindows()
             ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
         bool IncludeLibrary(string path)
@@ -164,7 +185,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
             .Concat([context, output, output + ".ll", options.BootDirectory == null ? output :
                 Path.Combine(options.BootDirectory, "EFI", "BOOT", "BOOTX64.EFI")]));
         static (string, string) ReadSource(string path) => (path, File.ReadAllText(path));
-        var c = new Compilation(app.Select(ReadSource), mode, context, library.Select(ReadSource), defaultNamespace, target.Name, exports);
+        var c = new Compilation(app.Select(ReadSource), mode, context, library.Select(ReadSource), defaultNamespace, target.Name, exports, modules);
         if (c.Errors.Count > 0)
         {
             var prefix = target.Hosted ? "" : target.Name + " excludes the hosted runtime and standard library." + Environment.NewLine;
@@ -180,6 +201,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
                 throw new InvalidDataException("Kernel loadAddress must be page aligned in [1 MiB, 4 GiB)");
         }
         await Native.Build(c, output, target, optimize, options.EmitIr, plan, kernelAddress, mode);
+        modules.Save(output);
         plan.Deploy(output);
         if (options.BootDirectory != null)
         {

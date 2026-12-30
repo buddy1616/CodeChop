@@ -1,8 +1,100 @@
-# CODE language specification · Phase 9.4
+# CODE language specification · Phase 10
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
 See the [original 8-bit BDSM reference](docs/BDSM.md) and [x64 BDSM-86/64 dialect](docs/BDSM-x86.md).
+
+## Compiled libraries
+
+Set project `outputType` to `StaticLibrary` or `DynamicLibrary`, specify a simple
+`outputName`, an optional dotted numeric `version` (default 1.0.0) and a nonempty
+`exports` array. No startup routine runs. Top-level executable statements, run,
+and library output overrides are errors. Exe, Object and Kernel retain their
+existing target rules.
+
+| Target | StaticLibrary | DynamicLibrary |
+|---|---|---|
+| win-x64 | COFF .lib | .dll and import .lib |
+| linux-x64 | .a | .so |
+| freestanding-x64 | .a | unsupported |
+| uefi-x64 | unsupported | unsupported |
+
+Each build writes `bin/<target>/<outputName>.codemeta` beside its native
+artifacts. Keep separate names or output trees for simultaneous static and
+dynamic distributions. See [standalone projects and commands](examples/Libraries/README.md).
+
+Exports use fully qualified CODE names, including the default namespace for
+unscoped declarations and the existing `struct` namespace for ordinary structs.
+A function name selects its accessible overloads. Export classes, bases,
+record types, enums, constants and simple def aliases explicitly. Include
+referenced interface types, including private field layout dependencies.
+A class retains member access rules, superclass aliases, constructors and
+dispatch slots. Exporting a class never grants CODE access to private members.
+Implementation dependencies need no separate export. Generic exports, inline
+data exports, re-exporting external declarations, downstream inheritance from
+imported classes and exporting constrained signatures are unsupported in ABI 1.
+Export all concrete subclasses allocated behind exported base types.
+
+List project-relative paths in `compiledReferences`, including transitive
+dependencies. Use the normal qualified, suffix or scoped def lookup rules.
+Conflicting qualified identities are errors. Qualify ambiguous short names.
+An application can continue to supply source and native inputs via `references`.
+Dynamic modules are copied beside the consumer. Keep them loaded for the full
+lifetime of every value. Linux uses a SONAME and an origin-relative search
+path. Static consumers link archive members at final link time. Supply any
+additional third-party linker inputs and deployment files at final link too.
+
+### Metadata and ABI 1
+
+The UTF-8 JSON root contains `interface`, `artifacts` (filename to SHA-256)
+and `nativeDependencies` (native library to symbols). Interface format 1
+records ABI, target, architecture, profile, identity, version, default namespace,
+exports, native mappings, ownership, convention and dependency fingerprints.
+The declarations array uses CODE declaration grammar with empty implementation
+blocks. Semicolons retain abstract contracts. Constructor chains, executable
+bodies and field initializers reside in machine code. Layout records give
+field order, native offsets and alignment, base edges, method slots and
+signatures. Import reconstructs the declarations and checks the resolved layout.
+A CODE_ABI1_ marker encodes SHA-256 of the compiler's compact JSON interface.
+Dependency fingerprints pin exact interfaces including library version.
+Preserve compiler-produced metadata unchanged. Unknown schema members,
+incompatible targets, versions, profiles and mismatched binaries require a
+rebuild. Hashes check consistency only. Use trusted native libraries. ABI 1 is
+experimental and future compiler versions may require a new ABI.
+
+CODE calls use the target x64 convention with a receiver first. Entry symbols
+use the first 128 bits of SHA-256 over library identity and resolved signature.
+Arguments are borrowed, mutable parameter slots retain their contents, and
+counted results transfer one reference. Allocations use the same process CRT
+(libc or msvcrt) with an atomic 64-bit count immediately before the payload.
+A count of -1 denotes immortal storage. Constructors run on initialized views
+and call base constructors in declaration order. Each naturally aligned view
+contains root and table pointers, its field aggregate (one byte if empty),
+then its direct base views in order. Repeated bases retain distinct views.
+Each 16-byte table entry pairs a function pointer with a root-relative receiver
+offset. Slot zero holds the allocating module's field destructor and a concrete
+type ID derived from the first 64 bits of SHA-256 of the qualified class name.
+The last owner invokes that destructor through the root and frees the header
+through the shared CRT. This also applies to a final release in a different module.
+
+### Foreign exports
+
+`nativeExports` maps an exported, unambiguous namespace function to a unique
+C symbol. `generateHeader: true` emits a C/C++ header. Use fixed-width scalars,
+pointers, native records or native scalar function pointers. Managed values
+and ref parameters require explicit user wrappers. Native wrappers implement
+Microsoft x64 or System V AMD64 including narrow integer extension, register
+classification and hidden result storage. Windows DLLs have no entry routine.
+Library calls require no explicit initialization. Serialize entry to a module
+using diagnostics or exceptions because its diagnostic state is module-local.
+Creating CODE workers and registering managed callbacks inside libraries are
+unsupported. Retrieve process arguments in the application.
+
+Exceptions cannot propagate through an ABI boundary. Catch errors inside
+the library and return an explicit status to callers. A pending unhandled
+exception at an export prints a diagnostic and terminates the process with
+exit code 1. A caller catch cannot intercept it. Do not unwind a foreign
+exception through CODE.
 
 ## Names and declarations
 
@@ -42,7 +134,7 @@ A declaration accepts up to two modifiers. The first controls access to the decl
 
 A protected declaration in a scope without inheritance has private access. Its content setting is preserved. For example, inside a `public private namespace`, an unmodified class is private with private contents, a `public class` has private contents and a `private public class` has public contents.
 
-An instance member always needs a receiver. Global fields require a global class. Namespace functions may overload by parameter types, including global overloads in separate namespaces. Duplicate global signatures and conflicting global names are errors. An accessible signature cannot expose a less accessible class through its parameters, result or fields. A global declaration has project scope only. External library export rules remain pending.
+An instance member always needs a receiver. Global fields require a global class. Namespace functions may overload by parameter types, including global overloads in separate namespaces. Duplicate global signatures and conflicting global names are errors. An accessible signature cannot expose a less accessible class through its parameters, result or fields. A global declaration has project scope only. Compiled libraries require explicit exports.
 
 `struct Point { int x; int y; }` declares `global global class Point` in the reserved `struct` namespace. Both `Point` and `struct.Point` refer to the same class. Instances have normal reference identity and ownership. Data-only use is a convention.
 

@@ -127,7 +127,7 @@ sealed partial class LLVM
             {
                 var path = cls.Root.Tree().FirstOrDefault(p => p.Class == clause.Class);
                 if (path == null) continue;
-                var same = Temp($"icmp eq ptr {table}, @table.{cls.Name}");
+                var same = SameClass(table, cls);
                 var address = AdjustAddress(root, cls, path);
                 candidate = Temp($"select i1 {same}, ptr {address}, ptr {candidate}");
             }
@@ -176,7 +176,7 @@ sealed partial class LLVM
         var name = Literal("Unhandled Exception: ");
         foreach (var cls in allocated.Where(c => c.Root.Tree().Any(v => v.Class == exception)))
         {
-            var same = Temp($"icmp eq ptr {table}, @table.{cls.Name}");
+            var same = SameClass(table, cls);
             name = Temp($"select i1 {same}, ptr {Literal("Unhandled " + cls.Name.Split('.').Last() + ": ")}, ptr {name}");
         }
         Line("call i32 @fflush(ptr null)");

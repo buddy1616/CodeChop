@@ -9,6 +9,7 @@ const string usage = """
     --target win-x64 | linux-x64 | uefi-x64 | freestanding-x64
       Overrides project target, then defaults to the host. Only host executables can run.
       win-x64: PE .exe    linux-x64: ELF executable
+      Projects can build StaticLibrary (.lib or .a) and hosted DynamicLibrary (.dll or .so) with .codemeta.
       uefi-x64: PE32+ .efi, native efiMain, optional --boot-dir DIR
       freestanding-x64: ELF64 relocatable .o (no entry required) or linked Kernel .elf
       Firmware and freestanding builds exclude hosted and managed runtime features.

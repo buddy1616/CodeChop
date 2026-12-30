@@ -69,6 +69,14 @@ sealed partial class LLVM
         return obj;
     }
 
+    static ulong TypeId(ClassDef cls) => Convert.ToUInt64(Modules.Hash(cls.Name)[..16],16);
+    string SameClass(string table, ClassDef cls)
+    {
+        var address = Temp($"getelementptr i64, ptr {table}, i64 1");
+        var id = Temp($"load i64, ptr {address}");
+        return Temp($"icmp eq i64 {id}, {TypeId(cls)}");
+    }
+
     void EmitViews()
     {
         var all = layouts.SelectMany(c => c.Root.Tree()).Select(p => p.Class).Distinct();
@@ -96,7 +104,7 @@ sealed partial class LLVM
         {
             foreach (var path in cls.Root.Tree())
             {
-                var slots = new List<string> { $"{{ptr,i64}} {{ptr @destroy.{cls.Name}, i64 0}}" };
+                var slots = new List<string> { $"{{ptr,i64}} {{ptr @destroy.{cls.Name}, i64 {TypeId(cls)}}}" };
                 foreach (var method in path.Class.Methods)
                 {
                     if (!usedSlots.Contains(method))
@@ -106,7 +114,7 @@ sealed partial class LLVM
                     }
                     var impl = path.Dispatch[method];
                     var offset = $"ptrtoint (ptr getelementptr ({ViewType(cls)}, ptr null, i32 0{Indices(impl.Path)}) to i64)";
-                    slots.Add($"{{ptr,i64}} {{ptr @{Name(impl.Method)}, i64 {offset}}}");
+                    slots.Add($"{{ptr,i64}} {{ptr @{impl.Method.Boundary ?? Name(impl.Method)}, i64 {offset}}}");
                 }
                 module.AppendLine($"@table.{path.Id} = private constant [{slots.Count} x {{ptr,i64}}] [{string.Join(", ", slots)}]");
             }
