@@ -6,7 +6,7 @@ See the [original 8-bit BDSM reference](docs/BDSM.md) and [x64 BDSM-86/64 dialec
 
 ## Start
 
-Run `codec build` in a directory containing exactly one `.codeproj` file. The compiler checks only the current directory. If it finds zero or multiple projects, specify a path such as `codec build MyApp.codeproj`.
+Use `codec build` or `codec run` in a directory containing exactly one `.codeproj` file. The compiler checks only the current directory. If it finds zero or multiple projects, specify a path such as `codec run MyApp.codeproj`. Use `codec run -- arg1 arg2` to pass arguments to the discovered application.
 
 Install the .NET 10 SDK and LLVM 19 or newer with either `llc` or `clang`. Windows output requires `lld-link`. Linux output requires `cc` and the C development runtime. The compiler searches `CODE_LLVM_BIN`, then the bundled `llvm/bin` beside the application, then absolute directories on PATH, then `%ProgramFiles%\LLVM\bin` on Windows. It prefers `llc` within a directory and can compile LLVM IR with Clang when `llc` is absent.
 
