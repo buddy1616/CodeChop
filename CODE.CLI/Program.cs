@@ -3,7 +3,7 @@ using CODE.Deployment;
 
 const string usage = """
     codec [build|rebuild|run] file.code [more.code ...] [-o output]
-    codec build    Build the single .codeproj in the current directory.
+    codec build|run    Build or run the single .codeproj in the current directory.
     codec build|rebuild|clean|run file.codeproj|file.codesln
     Append -- args... to run to pass program arguments.
     Build options: --emit-ir  --stdlib DIR | --no-stdlib
@@ -36,19 +36,9 @@ try
         return 0;
     }
 
-    if (args is ["build"])
-    {
-        var projects = Directory.EnumerateFiles(Environment.CurrentDirectory, "*.codeproj").Take(2).ToArray();
-        args = projects.Length switch
-        {
-            0 => throw new ArgumentException("No .codeproj file found in the current directory."),
-            1 => projects,
-            _ => throw new ArgumentException("Multiple .codeproj files found. Specify one with codec build <file.codeproj>.")
-        };
-    }
-
+    if (args.Length == 0) throw new ArgumentException(usage);
     var action = "build";
-    if (args.Length > 0 && args[0] is "build" or "run" or "rebuild" or "clean")
+    if (args[0] is "build" or "run" or "rebuild" or "clean")
     {
         action = args[0];
         args = args[1..];
@@ -57,6 +47,17 @@ try
     int separator = action == "run" ? Array.IndexOf(args, "--") : -1;
     string[] arguments = separator < 0 ? [] : args[(separator + 1)..];
     if (separator >= 0) args = args[..separator];
+    if (args.Length == 0 && action is "build" or "run")
+    {
+        var projects = Directory.EnumerateFiles(Environment.CurrentDirectory, "*.codeproj").Take(2).ToArray();
+        args = projects.Length switch
+        {
+            0 => throw new ArgumentException("No .codeproj file found in the current directory."),
+            1 => projects,
+            _ => throw new ArgumentException($"Multiple .codeproj files found. Specify one with codec {action} <file.codeproj>.")
+        };
+    }
+
     var usb = UsbOptions.Parse(ref args, action);
     var inputs = new List<string>();
     var options = new BuildOptions();

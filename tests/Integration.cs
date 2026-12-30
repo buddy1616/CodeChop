@@ -24,6 +24,8 @@ try
     Project.Save(Path.Combine(nestedDirectory, "Ignored.codeproj"), new Project("Ignored"));
     var missingProject = await Codec("build");
     Check(missingProject.Exit != 0 && missingProject.Output.Contains("No .codeproj"), "build ignores nested projects");
+    var missingRun = await Codec("run");
+    Check(missingRun.Exit != 0 && missingRun.Output.Contains("No .codeproj"), "run ignores nested projects");
     var hello = Path.Combine(loose, "Hello.code");
     var helper = Path.Combine(loose, "Utilities.code");
     File.WriteAllText(hello, Project.Hello);
@@ -32,10 +34,20 @@ try
     Check(discovered.Exit == 0 && File.Exists(discovered.Output.Trim()) &&
           (await Processes.Run(loose, discovered.Output.Trim())).Output.Trim() == "Hello, World!",
           "build discovers and compiles the only local project");
+    File.WriteAllText(hello, "Terminal.sendLine(42); Environment.exit(7);");
+    var localRun = await Codec("run");
+    Check(localRun.Exit == 7 && localRun.Output.Trim() == "42", "run rebuilds the local project and forwards its exit code");
+    File.WriteAllText(hello, "Terminal.sendLine(Environment.getArguments()[0]);");
+    var localArgs = await Codec("run", "--", "two words");
+    Check(localArgs.Exit == 0 && localArgs.Output.Trim() == "two words", "run forwards arguments to the discovered project");
+    File.WriteAllText(hello, Project.Hello);
     Project.Save(Path.Combine(loose, "Other.codeproj"), new Project("Other"));
     var ambiguousProject = await Codec("build");
     Check(ambiguousProject.Exit != 0 && ambiguousProject.Output.Contains("Multiple .codeproj"),
           "build requires a project path when multiple projects exist");
+    var ambiguousRun = await Codec("run");
+    Check(ambiguousRun.Exit != 0 && ambiguousRun.Output.Contains("codec run <file.codeproj>"),
+          "run requires an explicit path for multiple projects");
     File.WriteAllText(helper, "invalid");
     var direct = await Codec("Hello.code");
     var binary = Path.Combine(loose, OperatingSystem.IsWindows() ? "Hello.exe" : "Hello");
