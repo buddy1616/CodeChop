@@ -55,7 +55,7 @@ namespace Firmware {
         Pointer InstallProtocolInterface;
         Pointer ReinstallProtocolInterface;
         Pointer UninstallProtocolInterface;
-        Pointer HandleProtocol;
+        native win64 (Pointer, Pointer, Pointer<Pointer>) -> EFI_STATUS HandleProtocol;
         Pointer Reserved;
         Pointer RegisterProtocolNotify;
         Pointer LocateHandle;

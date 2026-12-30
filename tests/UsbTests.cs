@@ -85,6 +85,45 @@ try
     Check(File.ReadAllText(marker) == "data" && mock.Disk.Label == "NEW" &&
         File.ReadAllBytes(image).SequenceEqual(File.ReadAllBytes(deployed)), "replace only boot file and requested label");
     Reject(() => UsbDeployment.Verify(deployed, new byte[32]), "SHA-256");
+    var elf = Path.Combine(work.FullName, "kernel.elf");
+    string[] flags = ["-bootusb", "F", "-bootkernel", elf, "-noformat"];
+    var pair = UsbOptions.Parse(ref flags, "build")!;
+    Check(pair.Kernel == elf && flags.Length == 0, "parse kernel payload");
+    var log = new StringWriter();
+    var two = new UsbDeployment(pair, mock, log);
+    Reject(() => two.Inspect(NativeTarget.Uefi, []), "kernel.elf");
+    File.WriteAllText(elf, "malformed");
+    Reject(() => two.Inspect(NativeTarget.Uefi, []), "Invalid ELF64");
+    File.Delete(elf);
+    await Project.Build("examples/ChopOS/Kernel/Kernel.codeproj", options: new BuildOptions(Output: elf));
+    two.Inspect(NativeTarget.Uefi, []);
+    Check(mock.Paths.Contains(elf), "protect kernel drive");
+    Reject(() => two.Deploy(image, () => ""), "cancelled");
+    Check(log.ToString().Contains("BOOTX64.EFI") && log.ToString().Contains("kernel.elf"), "both files in confirmation");
+    var folder = Path.Combine(root, "ChopOS");
+    var targetElf = Path.Combine(folder, "kernel.elf");
+    File.WriteAllText(deployed, "original");
+    File.WriteAllText(folder, "blocked");
+    Reject(() => two.Deploy(image, () => "F"), "No payloads replaced");
+    Check(File.ReadAllText(deployed) == "original", "second staging failure preserves EFI");
+    File.Delete(folder);
+    Directory.CreateDirectory(targetElf);
+    Reject(() => two.Deploy(image, () => "F"), "Incomplete deployment");
+    Directory.Delete(targetElf);
+    two.Deploy(image, () => "F");
+    Check(File.ReadAllBytes(targetElf).SequenceEqual(File.ReadAllBytes(elf)) &&
+        File.ReadAllBytes(image).SequenceEqual(File.ReadAllBytes(deployed)) && File.Exists(marker), "two verified files");
+    var digest = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(elf));
+    File.AppendAllText(targetElf, "bad");
+    Reject(() => UsbDeployment.Verify(targetElf, digest, true), "SHA-256");
+    var valid = File.ReadAllBytes(elf);
+    foreach (int offset in new[] { 0, 4, 16, 18, 26, 32, 42, 56, 64, 72, 88, 105, 120, 136 })
+    {
+        var copy = valid.ToArray();
+        copy[offset] ^= 127;
+        File.WriteAllBytes(elf, copy);
+        Reject(() => ImageValidation.Kernel(elf), "Invalid ELF64");
+    }
     mock.Disk = device with { FileSystem = "exFAT" };
     job.Inspect(NativeTarget.Uefi, []);
     job.Deploy(image, () => "F");

@@ -1,0 +1,27 @@
+namespace Kernel {
+    native struct Region { nuint start; nuint bytes; }
+    native struct Descriptor {
+        uint kind;
+        nuint physical;
+        nuint virtualAddress;
+        nuint pages;
+        ulong attributes;
+    }
+    native struct BootInfo {
+        uint version;
+        uint structureBytes;
+        Display.Surface display;
+        Pointer map;
+        nuint bytes;
+        nuint stride;
+        uint descriptorVersion;
+        uint reservedCount;
+        nuint entry;
+        Region image;
+        Region stack;
+        Region metadata;
+        Pointer rsdp;
+        nuint root;
+        Region reserved[8];
+    }
+}

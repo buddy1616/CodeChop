@@ -1,0 +1,27 @@
+// Expose CODE functions to a test-only System V driver.
+int verifyLayout() {
+    if (sizeof(Kernel.BootInfo) != 288 || offsetof(Kernel.BootInfo, display) != 8 ||
+        offsetof(Kernel.BootInfo, map) != 56 || offsetof(Kernel.BootInfo, image) != 96 ||
+        offsetof(Kernel.BootInfo, root) != 152 || offsetof(Kernel.BootInfo, reserved) != 160 ||
+        sizeof(Kernel.Descriptor) != 40 || sizeof(Elf.Header) != 64 || sizeof(Elf.Segment) != 56) { return 0; }
+    return 1;
+}
+int inspect(Pointer data, nuint length) {
+    Kernel.BootInfo boot;
+    if (Elf.inspect(data, length, @boot)) { return 1; }
+    return 0;
+}
+int exercise(Pointer<Kernel.BootInfo> boot) {
+    Kernel.PageAllocator pool;
+    if (!Kernel.initializePages(boot, @pool)) { return 0; }
+    if (Kernel.totalPages(@pool) != 2 || Kernel.freePages(@pool) != 2) { return 2; }
+    let a = Kernel.allocatePage(@pool);
+    let b = Kernel.allocatePage(@pool);
+    if (a != 24576 || b != 28672 || Kernel.allocatePage(@pool) != 0 ||
+        Kernel.freePages(@pool) != 0) { return 3; }
+    if (Kernel.freePage(@pool, (nuint)0) || Kernel.freePage(@pool, a + 1) ||
+        Kernel.freePage(@pool, (nuint)4096) || Kernel.freePage(@pool, (nuint)4294967296UL)) { return 4; }
+    if (!Kernel.freePage(@pool, b) || Kernel.freePage(@pool, b) || Kernel.allocatePage(@pool) != b ||
+        !Kernel.freePage(@pool, a) || !Kernel.freePage(@pool, b) || Kernel.freePages(@pool) != 2) { return 5; }
+    return 1;
+}

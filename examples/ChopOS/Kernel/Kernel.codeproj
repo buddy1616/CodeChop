@@ -1,0 +1,8 @@
+{
+  "target": "freestanding-x64",
+  "outputType": "Kernel",
+  "entryPoint": "kernelMain",
+  "outputName": "kernel.elf",
+  "loadAddress": 33554432,
+  "optimize": true
+}

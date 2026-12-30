@@ -1,0 +1,64 @@
+// The kernel file profile mirrors ImageValidation.Kernel. No section is loaded
+// by name. Only the two validated, file-backed PT_LOAD entries supply bytes.
+namespace Elf {
+    native struct Header {
+        uint magic; uint identity; ulong padding;
+        ushort kind; ushort machine; uint version;
+        nuint entry; nuint programs; nuint sections;
+        uint flags; ushort size; ushort programSize; ushort programCount;
+        ushort sectionSize; ushort sectionCount; ushort names;
+    }
+    native struct Segment {
+        uint kind; uint flags; nuint offset; nuint address; nuint physical;
+        nuint fileSize; nuint memorySize; nuint alignment;
+    }
+    native struct Section {
+        uint name; uint kind; ulong flags; nuint address; nuint offset;
+        nuint bytes; uint link; uint info; nuint alignment; nuint itemSize;
+    }
+    bool inspect(Pointer data, nuint length, Pointer<Kernel.BootInfo> boot) {
+        if (data == null || length < 176 || length > 67108864) { return false; }
+        let h = (Pointer<Header>)data;
+        if (h.value.magic != 1179403647U || h.value.identity != 65794U ||
+            h.value.kind != 2 || h.value.machine != 62 || h.value.version != 1U ||
+            h.value.flags != 0U || h.value.size != 64 || h.value.programs != 64 ||
+            h.value.programCount != 2 || h.value.programSize != 56 || h.value.sectionSize != 64 ||
+            h.value.sectionCount < 2 || h.value.sectionCount > 128 || h.value.names >= h.value.sectionCount ||
+            h.value.sections >= length || h.value.sections % 8 != 0 ||
+            h.value.sections + h.value.sectionCount * 64 != length) { return false; }
+
+        let sections = (Pointer<Section>)(data + (long)h.value.sections);
+        for (int i = 0; i < h.value.sectionCount; i++) {
+            let section = sections[i];
+            if (i == 0 && section.kind != 0U) { return false; }
+            if (i != 0 && section.kind != 1U && section.kind != 3U && section.kind != 8U) { return false; }
+            if (section.flags / 1024UL % 2UL != 0UL || section.offset > h.value.sections ||
+                (section.kind != 8U && section.bytes > h.value.sections - section.offset)) { return false; }
+        }
+        let segments = (Pointer<Segment>)(data + 64);
+        nuint start;
+        nuint end;
+        nuint fileEnd = (nuint)176;
+        for (int i = 0; i < 2; i++) {
+            let part = segments[i];
+            if (part.kind != 1U || (i == 0 && part.flags != 5U) || (i == 1 && part.flags != 6U) ||
+                part.address != part.physical || part.address < 1048576 || part.address >= 4294967296UL ||
+                part.address % 4096 != 0 || part.alignment != 4096 ||
+                part.offset % 4096 != 0 || part.offset < fileEnd || part.offset > h.value.sections ||
+                part.fileSize == 0 || part.fileSize > h.value.sections - part.offset ||
+                part.memorySize < part.fileSize || part.memorySize > 4294967296UL - part.address) { return false; }
+            if (i == 0) {
+                start = part.address;
+                if (h.value.entry < start || h.value.entry >= start + part.fileSize) { return false; }
+            } else {
+                if (part.address != end || part.address + part.memorySize - start > 67108864) { return false; }
+            }
+            end = (part.address + 4095 + part.memorySize) / 4096 * 4096;
+            fileEnd = part.offset + part.fileSize;
+        }
+        boot.value.image.start = start;
+        boot.value.image.bytes = end - start;
+        boot.value.entry = h.value.entry;
+        return true;
+    }
+}

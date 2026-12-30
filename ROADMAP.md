@@ -9,7 +9,8 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 | 9 | Native multithreading and concurrency |
 | 9.1 | Freestanding ELF objects and x64 UEFI applications |
 | 9.2 | Windows USB deployment for UEFI applications |
-| 9.3 | Inline BDSM, volatile access, GOP and Boot Services exit (current) |
+| 9.3 | Inline BDSM, volatile access, GOP and Boot Services exit |
+| 9.4 | Fixed-address ELF kernels, two-image USB deployment and physical pages (current) |
 | 10 | Compiled CODE libraries, metadata and package management |
 | 11 | Automatic native binding generation from C headers and Win32 metadata |
 | 12 | Optional .NET runtime hosting and managed assembly interoperability |
@@ -21,16 +22,16 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 
 [Standalone targets](SPEC.md#standalone-targets) establish the first ChopOS building blocks. Phase 10 remains compiled CODE libraries. The following systems capabilities need separate design and validation.
 
-- Extend [BDSM-86/64](docs/BDSM-x86.md) only with validated privilege, feature, register and ordering contracts. Control registers, MSRs and mode transitions remain deferred. Specify device-specific cacheability and ordering.
-- Split the single-image [ChopOS](https://github.com/buddy1616/ChopOS) demo into a loader and independent kernel. Extend the versioned handoff with ACPI and module information.
+- Extend [BDSM-86/64](docs/BDSM-x86.md) only with validated privilege, feature, register and ordering contracts. UEFI has bounded CR3 and CR4 reads. Control-register writes, MSRs and mode transitions remain deferred. Specify device-specific cacheability and ordering.
+- Extend the [two-image ChopOS](examples/ChopOS/README.md) handoff with module information, ACPI parsing and payload authentication.
 - Extend linking with custom section placement, linker scripts, address models, relocation rules, stack initialization, CPU entry stubs and a startup contract independent of the hosted runtime.
-- Use the final firmware map to establish a physical allocator, virtual address space, page tables and fault handling.
+- Extend physical allocation beyond the low 4 GiB after implementing independent page tables, virtual address space management and fault handling.
 - Define interrupt entry and return ABIs, descriptor tables, saved CPU state, interrupt controllers and timer support.
 - Bring up additional processors, per-CPU data, TLS, context switching and a scheduler. Supply the existing thread and synchronization adapters with kernel implementations.
 
 ## USB deployment follow-up
 
-Validate the Windows provider on disposable hardware, including unplug and reconnect, permission failures and FAT32 updates. Add a Linux storage provider behind the same deployment interface. Future ChopOS payloads can extend the verified file copy step to include the kernel, modules, drivers, configuration, filesystem images, libraries and applications. Phase 9.2 installs only the EFI application.
+Validate the Windows provider on disposable hardware, including unplug and reconnect, permission failures and FAT32 updates. Add a Linux storage provider behind the same deployment interface. Future ChopOS payloads can extend the verified file copy step to include modules, drivers, configuration, filesystem images, libraries and applications. Phase 9.4 stages and verifies the loader and optional ELF kernel.
 
 ## Follow-up work
 

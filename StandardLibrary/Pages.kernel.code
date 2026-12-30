@@ -1,0 +1,175 @@
+// One state byte per 4 KiB frame in the low 4 GiB window.
+// 0 reserved/unmapped, 1 available, 2 allocated. Single CPU only.
+namespace Kernel {
+    native struct PageAllocator {
+        Pointer<byte> state;
+        nuint total;
+        nuint available;
+        int hint;
+    }
+    private Pointer<Descriptor> descriptor(Pointer<Kernel.BootInfo> boot, int i) {
+        return (Pointer<Descriptor>)(boot.value.map + (long)(boot.value.stride * i));
+    }
+    private bool validMap(Pointer<Kernel.BootInfo> boot) {
+        if (boot.value.map == null || boot.value.descriptorVersion != 1U ||
+            boot.value.stride < sizeof(Descriptor) || boot.value.stride % 8 != 0 ||
+            boot.value.bytes == 0 || boot.value.bytes > 16777216 || boot.value.bytes % boot.value.stride != 0 ||
+            boot.value.bytes / boot.value.stride > 4096 ||
+            (nuint)boot.value.map + boot.value.bytes < (nuint)boot.value.map) { return false; }
+        int count = (int)(boot.value.bytes / boot.value.stride);
+        for (int i = 0; i < count; i++) {
+            let d = descriptor(boot, i);
+            let start = d.value.physical;
+            if (start % 4096 != 0 || d.value.pages == 0 ||
+                d.value.pages > (18446744073709551615UL - start) / 4096) { return false; }
+            let end = start + d.value.pages * 4096;
+            if (end > 4503599627370496UL) { return false; }
+            for (int j = 0; j < i; j++) {
+                let other = descriptor(boot, j);
+                if (other.value.physical < end && start < other.value.physical + other.value.pages * 4096) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    // Walk only firmware-owned page tables under the x64 UEFI identity contract.
+    // Reject tables in free RAM, MMIO, holes and noncanonical addresses.
+    private bool tablePage(Pointer<Kernel.BootInfo> boot, nuint address) {
+        if (address == 0 || address % 4096 != 0 || address >= 140737488355328UL) { return false; }
+        for (int i = 0; i < boot.value.bytes / boot.value.stride; i++) {
+            let d = descriptor(boot, i);
+            if (address >= d.value.physical && address < d.value.physical + d.value.pages * 4096) {
+                return d.value.kind >= 1U && d.value.kind <= 6U;
+            }
+        }
+        return false;
+    }
+    private bool metadataOwned(Pointer<Kernel.BootInfo> boot) {
+        let start = boot.value.metadata.start;
+        if (start == 0 || start >= 140737487306752UL || start % 4096 != 0 ||
+            boot.value.metadata.bytes != 1048576) { return false; }
+        for (int i = 0; i < boot.value.bytes / boot.value.stride; i++) {
+            let d = descriptor(boot, i);
+            if (d.value.kind == 2U && start >= d.value.physical &&
+                start + 1048576 <= d.value.physical + d.value.pages * 4096) { return true; }
+        }
+        return false;
+    }
+    private nuint frame(ulong entry) {
+        // Bits 12..51, excluding NX and software flags.
+        return (nuint)(entry / 4096UL % 1099511627776UL * 4096UL);
+    }
+    private bool writable(ulong entry) { return entry % 4UL == 3UL; }
+
+    // Inspect only PML4[0], then the first four PDPT slots. No mappings change.
+    private bool checkMapping(Pointer<Kernel.BootInfo> boot, Pointer<byte> state) {
+        if (!tablePage(boot, boot.value.root)) { return false; }
+        let first = ((Pointer<ulong>)boot.value.root).value;
+        if (!writable(first) || first / 128UL % 2UL != 0UL || !tablePage(boot, frame(first))) { return false; }
+        let pdpt = (Pointer<ulong>)frame(first);
+        for (int g = 0; g < 4; g++) {
+            let upper = pdpt[g];
+            bool huge = upper / 128UL % 2UL == 1UL;
+            bool present = writable(upper);
+            if (present && !huge && !tablePage(boot, frame(upper))) { return false; }
+            for (int m = 0; m < 512; m++) {
+                int basePage = g * 262144 + m * 512;
+                ulong mid;
+                if (present && !huge) { mid = ((Pointer<ulong>)frame(upper))[m]; }
+                bool large = mid / 128UL % 2UL == 1UL;
+                if (writable(mid) && !large && !tablePage(boot, frame(mid))) { return false; }
+                for (int n = 0; n < 512; n++) {
+                    int p = basePage + n;
+                    if (state[p] == (byte)0) { continue; }
+                    bool ok = false;
+                    if (present && huge) {
+                        ok = frame(upper) / 1073741824 == g;
+                    } else {
+                        if (writable(mid)) {
+                            if (large) {
+                                ok = frame(mid) / 2097152 == basePage / 512;
+                            } else {
+                                let leaf = ((Pointer<ulong>)frame(mid))[n];
+                                ok = writable(leaf) && frame(leaf) / 4096 == p;
+                            }
+                        }
+                    }
+                    if (!ok) { state[p] = (byte)0; }
+                }
+            }
+        }
+        return true;
+    }
+    private bool reserve(Pointer<byte> state, nuint start, nuint bytes) {
+        if (start + bytes < start) { return false; }
+        if (bytes == 0 || start >= 4294967296UL) { return true; }
+        let last = (start + bytes - 1) / 4096;
+        for (int p = (int)(start / 4096); p < 1048576 && p <= last; p++) { state[p] = (byte)0; }
+        return true;
+    }
+    bool initializePages(Pointer<Kernel.BootInfo> boot, Pointer<PageAllocator> allocator) {
+        allocator.value.total = (nuint)0;
+        allocator.value.available = (nuint)0;
+        allocator.value.hint = 1;
+        if (boot.value.version != 1U || boot.value.structureBytes < sizeof(Kernel.BootInfo) ||
+            boot.value.reservedCount > 8U || !validMap(boot) ||
+            !metadataOwned(boot)) { return false; }
+        let state = (Pointer<byte>)boot.value.metadata.start;
+        for (int i = 0; i < 1048576; i++) { state[i] = (byte)0; }
+        for (int i = 0; i < boot.value.bytes / boot.value.stride; i++) {
+            let d = descriptor(boot, i);
+            // Exclude runtime, write/read-protected, read-only and special-purpose memory.
+            let flags = d.value.attributes;
+            if (d.value.kind != 7U || flags >= 9223372036854775808UL ||
+                flags / 4096UL % 4UL != 0UL || flags / 131072UL % 4UL != 0UL ||
+                d.value.physical >= 4294967296UL) { continue; }
+            let first = d.value.physical / 4096;
+            for (int p = (int)first; p < 1048576 && p < first + d.value.pages; p++) { state[p] = (byte)1; }
+        }
+        state[0] = (byte)0;
+        if (!reserve(state, boot.value.image.start, boot.value.image.bytes) ||
+            !reserve(state, boot.value.stack.start, boot.value.stack.bytes) ||
+            !reserve(state, boot.value.metadata.start, boot.value.metadata.bytes) ||
+            !reserve(state, (nuint)boot, (nuint)sizeof(Kernel.BootInfo)) ||
+            !reserve(state, (nuint)allocator, (nuint)sizeof(PageAllocator)) ||
+            !reserve(state, (nuint)boot.value.map, boot.value.bytes) ||
+            !reserve(state, (nuint)boot.value.display.pixels, boot.value.display.bytes) ||
+            !reserve(state, (nuint)boot.value.rsdp, (nuint)36)) { return false; }
+        for (int i = 0; i < boot.value.reservedCount; i++) {
+            let range = boot.value.reserved[i];
+            if (!reserve(state, range.start, range.bytes)) { return false; }
+        }
+        if (!checkMapping(boot, state)) { return false; }
+        allocator.value.state = state;
+        for (int i = 1; i < 1048576; i++) {
+            if (state[i] == (byte)1) { allocator.value.total += 1; }
+        }
+        allocator.value.available = allocator.value.total;
+        return true;
+    }
+    nuint totalPages(Pointer<PageAllocator> allocator) { return allocator.value.total; }
+    nuint freePages(Pointer<PageAllocator> allocator) { return allocator.value.available; }
+    nuint allocatePage(Pointer<PageAllocator> allocator) {
+        if (allocator.value.available == 0) { return 0; }
+        for (int p = allocator.value.hint; p < 1048576; p++) {
+            if (allocator.value.state[p] == (byte)1) {
+                allocator.value.state[p] = (byte)2;
+                allocator.value.hint = p + 1;
+                allocator.value.available -= 1;
+                return (nuint)p * 4096;
+            }
+        }
+        return 0;
+    }
+    bool freePage(Pointer<PageAllocator> allocator, nuint address) {
+        if (allocator.value.total == 0 || address == 0 || address >= 4294967296UL || address % 4096 != 0) { return false; }
+        int p = (int)(address / 4096);
+        if (allocator.value.state[p] != (byte)2) { return false; }
+        allocator.value.state[p] = (byte)1;
+        if (allocator.value.hint > p) { allocator.value.hint = p; }
+        allocator.value.available += 1;
+        return true;
+    }
+}

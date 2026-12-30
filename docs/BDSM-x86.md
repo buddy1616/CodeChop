@@ -37,7 +37,7 @@ Place a block inside a function, method or Freeball body. Opening and closing ma
 | IN, OUT | Privileged port access using AL, AX or EAX and DX or an unsigned byte port. |
 | CLI, STI, HLT (HALT) | Privileged interrupt flag changes or halt. STI has an interrupt shadow. HLT may resume. |
 
-Branch aliases JUMP, JMPC, JPNC, JMPZ, JPNZ, JMPE, JPNE, JMPG, JPNG, JMPL and JPNL correspond to JMP, JC, JNC, JZ, JNZ, JE, JNE, JG, JNG, JL and JNL. IN, OUT, CLI, STI and HLT require a standalone target. Target selection grants no execution privileges. Use a dedicated emulator for privileged testing. x86 port permissions and the current privilege level still apply. HLT requires ring zero. Control-register and MSR access, processor mode changes, arbitrary assembly, stack operations, CALL, RET, branches to CODE, SIMD and original-device instructions such as KAOS are unsupported.
+Branch aliases JUMP, JMPC, JPNC, JMPZ, JPNZ, JMPE, JPNE, JMPG, JPNG, JMPL and JPNL correspond to JMP, JC, JNC, JZ, JNZ, JE, JNE, JG, JNG, JL and JNL. IN, OUT, CLI, STI and HLT require a standalone target. Target selection grants no execution privileges. Use a dedicated emulator for privileged testing. x86 port permissions and the current privilege level still apply. HLT requires ring zero. Except for the UEFI reads below, control-register access, MSR access, processor mode changes, arbitrary assembly, stack operations, CALL, RET, branches to CODE, SIMD and original-device instructions such as KAOS are unsupported.
 
 ### Binding and lowering
 
@@ -93,3 +93,15 @@ Treat overlapping views as one register family. Writing EAX clears the upper hal
 - Gate port operations by privilege and I/O permissions. Control registers, model-specific registers and HLT require dedicated privileged operations and feature checks. Do not translate RSET, HALT or KAOS by spelling alone. A firmware image and a kernel have different service and ownership constraints.
 
 Architecture references include the [Intel software developer manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html), [Microsoft x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention), [System V AMD64 ABI](https://gitlab.com/x86-psABIs/x86-64-ABI) and [LLVM inline assembly constraints](https://llvm.org/docs/LangRef.html#inline-assembler-expressions).
+
+## UEFI kernel transfer
+
+Only on uefi-x64, `MOVE RAX, CR3` and `MOVE RAX, CR4` read the active page table root and control flags. No writes or mode changes are permitted.
+
+```text
+<<BDSM
+ENTERKERNEL entry, boot, top
+<<EOF
+```
+
+This UEFI-only terminal operation must occupy its own block. Pass three distinct 64-bit storage bindings holding a verified executable entry address, the protocol pointer and the exclusive top of a dedicated writable stack. Use only after successful ExitBootServices. The compiler materializes all three values on the Microsoft x64 side before changing RSP. It disables maskable interrupts, clears DF, puts the boot pointer in RDI, aligns the top down to 16 bytes and calls the entry in RAX. The pushed return address gives System V entry RSP modulo 16 equal to 8. A returning kernel reaches a CLI/HLT loop on the new stack. There is no firmware return path or general-purpose stack manipulation.

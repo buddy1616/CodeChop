@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(BundleLLVM)' == 'true' and '$(LLVMRoot)' != ''">
+    <_LLVMFile Include="$(LLVMRoot)/bin/ld.lld$(_LLVMExe)" Condition="Exists('$(LLVMRoot)/bin/ld.lld$(_LLVMExe)')" />
     <_LLVMFile Include="$(_LLVMCompiler);$(_LLVMLinker)" />
     <_LLVMFile Include="$(LLVMRoot)/bin/*.dll" Condition="'$(_LLVMExe)' == '.exe'" />
     <Content Include="@(_LLVMFile)" Link="llvm/bin/%(Filename)%(Extension)"

@@ -1,0 +1,53 @@
+// No firmware types or calls. Returning to the trampoline also halts.
+private bool checkPages(Pointer<Kernel.BootInfo> boot, int x, int y, int scale, uint green) {
+    let screen = @boot.value.display;
+    Kernel.PageAllocator pool;
+    if (!Kernel.initializePages(boot, @pool)) { return false; }
+    Display.text(screen, x, y, "Physical memory initialized", scale, green);
+    let total = Kernel.totalPages(@pool);
+    let a = Kernel.allocatePage(@pool);
+    let b = Kernel.allocatePage(@pool);
+    if (a == 0 || b == 0 || a == b || a % 4096 != 0 || b % 4096 != 0 ||
+        Kernel.freePages(@pool) + 2 != total) { return false; }
+    Display.text(screen, x, y + 14 * scale, "Page allocation passed", scale, green);
+    let first = (Pointer<uint>)a;
+    let second = (Pointer<uint>)b;
+    for (int i = 0; i < 1024; i++) {
+        volatile first[i] = 1431655765U + (uint)i;
+        volatile second[i] = 2863311530U - (uint)i;
+    }
+    for (int i = 0; i < 1024; i++) {
+        if (volatile first[i] != 1431655765U + (uint)i || volatile second[i] != 2863311530U - (uint)i) { return false; }
+    }
+    Display.text(screen, x, y + 28 * scale, "Memory read write passed", scale, green);
+    if (!Kernel.freePage(@pool, a) || Kernel.freePage(@pool, a) ||
+        !Kernel.freePage(@pool, b) || Kernel.freePages(@pool) != total) { return false; }
+    Display.text(screen, x, y + 42 * scale, "Page release passed", scale, green);
+    return true;
+}
+
+void kernelMain(Pointer<Kernel.BootInfo> boot) {
+    if (boot.value.version != 1U || boot.value.structureBytes < sizeof(Kernel.BootInfo)) { return; }
+    let screen = @boot.value.display;
+    int scale = screen.value.width / 240;
+    if (scale > screen.value.height / 130) { scale = screen.value.height / 130; }
+    if (scale < 1) { scale = 1; }
+    if (scale > 5) { scale = 5; }
+    int x = (screen.value.width - 180 * scale) / 2;
+    int y = (screen.value.height - 96 * scale) / 2;
+    let green = Display.rgb(screen, (byte)70, (byte)232, (byte)184);
+    let blue = Display.rgb(screen, (byte)63, (byte)136, (byte)255);
+    Display.clear(screen, Display.rgb(screen, (byte)10, (byte)21, (byte)37));
+    Display.fill(screen, x, y, 6 * scale, 6 * scale, green);
+    Display.fill(screen, x + 8 * scale, y, 6 * scale, 6 * scale, blue);
+    Display.fill(screen, x, y + 8 * scale, 6 * scale, 6 * scale, blue);
+    Display.fill(screen, x + 8 * scale, y + 8 * scale, 6 * scale, 6 * scale, green);
+    Display.text(screen, x + 20 * scale, y, "ChopOS", 2 * scale, 16777215U);
+    Display.horizontal(screen, x, y + 23 * scale, 180 * scale, blue);
+    Display.text(screen, x, y + 32 * scale, "Independent kernel running", scale, 16777215U);
+    if (!checkPages(boot, x, y + 46 * scale, scale, green)) {
+        Display.text(screen, x, y + 102 * scale, "Memory test failed", scale, 16777215U);
+    }
+    X64.memoryFence();
+    while (true) { X64.halt(); }
+}

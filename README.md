@@ -34,11 +34,26 @@ dotnet publish CODE.CLI -c Release -r win-x64 --self-contained true -p:BundleLLV
 
 For another location add `"-p:LLVMRoot=D:\Tools\LLVM"` to either command. Point to the folder **containing** bin. For Visual Studio builds set the environment variable `BundleLLVM=true` and optionally `LLVMRoot` before launching Visual Studio.
 
-Deploy the entire fresh publish folder. Self-contained publishing includes the .NET runtime for the compiler. The build copies llc (or clang), lld-link and Windows bin DLLs alongside it under llvm/bin. Use a new output directory when changing toolchains. The tools run as separate processes. No LLVM sources are built or downloaded. The targets also copy root LICENSE* and NOTICE* files and files under third-party-licenses when present. Check redistribution terms and supply any missing notices for your distribution and runtime dependencies before sharing. Linux builds still need the system libraries for the LLVM executables and a C linker driver. Test Linux packaging with `bash scripts/test-bundled-llvm.sh /path/to/llvm`.
+Deploy the entire fresh publish folder. Self-contained publishing includes the .NET runtime for the compiler. The build copies llc (or clang), lld-link, ld.lld when available, and Windows bin DLLs alongside it under llvm/bin. Use a new output directory when changing toolchains. The tools run as separate processes. No LLVM sources are built or downloaded. The targets also copy root LICENSE* and NOTICE* files and files under third-party-licenses when present. Check redistribution terms and supply any missing notices for your distribution and runtime dependencies before sharing. Linux builds still need the system libraries for the LLVM executables and a C linker driver. Test Linux packaging with `bash scripts/test-bundled-llvm.sh /path/to/llvm`.
 
 ## What runs a .code file?
 
 The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and LLVM.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
+
+## Phase 9.4 independent ChopOS kernel
+
+The [two-image example](examples/ChopOS/README.md) lives entirely in this repository. Build from the repository root with LLVM 19 or later, lld-link and ld.lld.
+
+```bat
+codec build examples\ChopOS\Kernel\Kernel.codeproj
+codec build examples\ChopOS\Loader\Loader.codeproj
+```
+
+The EFI application opens `\ChopOS\kernel.elf` on its own volume, reserves the exact linked address, loads the segments and exits Boot Services. The separate System V kernel initializes a physical page allocator, tests two pages and draws the results directly.
+
+![Phase 9.4 QEMU framebuffer](examples/ChopOS/screen.png)
+
+See [Windows deployment, standalone QA and VM checks](examples/ChopOS/README.md), [kernel output](SPEC.md#kernel-output) and [boot protocol and allocator](StandardLibrary/README.md#kernel-boot-protocol). Pass `-bootkernel PATH` with `-bootusb` to deploy both images. Use `-noformat` on a compatible FAT32 volume to preserve other files. Without it the selected partition is erased after confirmation. Phase 9.4 physical hardware remains untested.
 
 ## Phase 9.3 hardware and ChopOS
 
@@ -93,7 +108,7 @@ codec tests/firmware/Module.code --target freestanding-x64 -o module.o
 | `win-x64` | Windows PE executable | Standard or Freeball |
 | `linux-x64` | Linux ELF executable | Standard or Freeball |
 | `uefi-x64` | PE32+ EFI application | `nuint efiMain(Pointer imageHandle, Pointer systemTable)` by default |
-| `freestanding-x64` | ELF64 relocatable object | Optional, for custom linking |
+| `freestanding-x64` | ELF64 relocatable object or fixed-address kernel | Optional for objects, required for kernels |
 
 The CLI target overrides the project target. With neither set, codec uses the host. Use `codec run` only for a matching hosted executable. Firmware requires `lld-link`. A plain object needs only llc or Clang. See the [restricted language profile](SPEC.md#standalone-targets) and [firmware API](StandardLibrary/README.md#uefi-firmware).
 

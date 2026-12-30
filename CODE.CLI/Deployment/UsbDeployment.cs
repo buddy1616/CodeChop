@@ -4,11 +4,11 @@ using System.Text.RegularExpressions;
 
 namespace CODE.Deployment;
 
-internal record UsbOptions(string Drive, bool Preserve, string? Label)
+internal record UsbOptions(string Drive, bool Preserve, string? Label, string? Kernel = null)
 {
     public static UsbOptions? Parse(ref string[] args, string action)
     {
-        string? drive = null, label = null;
+        string? drive = null, label = null, kernel = null;
         bool preserve = false;
         var rest = new List<string>();
         for (int i = 0; i < args.Length; i++)
@@ -20,6 +20,11 @@ internal record UsbOptions(string Drive, bool Preserve, string? Label)
                         !Regex.IsMatch(args[i], @"\A[A-Za-z](?::[\\/]?)?\z"))
                         throw new ArgumentException("Specify -bootusb once with a drive letter such as F:");
                     drive = args[i][..1].ToUpperInvariant();
+                    break;
+                case "-bootkernel":
+                    if (kernel != null || ++i >= args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith('-'))
+                        throw new ArgumentException("Specify -bootkernel once with a kernel ELF path.");
+                    kernel = Path.GetFullPath(args[i]);
                     break;
                 case "-bootlabel":
                     if (label != null || ++i >= args.Length || args[i].StartsWith('-') ||
@@ -35,10 +40,10 @@ internal record UsbOptions(string Drive, bool Preserve, string? Label)
             }
         }
         args = rest.ToArray();
-        if (drive == null && label == null && !preserve) return null;
+        if (drive == null && label == null && kernel == null && !preserve) return null;
         if (drive == null || action is not ("build" or "rebuild"))
             throw new ArgumentException("USB options require -bootusb and a UEFI build.");
-        return new(drive, preserve, label);
+        return new(drive, preserve, label, kernel);
     }
 }
 
@@ -79,6 +84,13 @@ internal sealed class UsbDeployment(UsbOptions options, IStorage storage, TextWr
     public void Inspect(NativeTarget target, IEnumerable<string> files)
     {
         if (!target.Firmware) throw new ArgumentException("-bootusb requires uefi-x64.");
+        if (options.Kernel != null)
+        {
+            ImageValidation.Kernel(options.Kernel);
+            if (files.Contains(options.Kernel, StringComparer.OrdinalIgnoreCase))
+                throw new IOException("Kernel payload conflicts with compiler input or output.");
+            files = files.Append(options.Kernel);
+        }
         if (OperatingSystem.IsWindows())
             files = files.Concat([Native.FindLlvmTool("llc", "clang"), Native.FindLlvmTool("lld-link")]);
         paths = files.Concat([Environment.ProcessPath!, AppContext.BaseDirectory, Environment.CurrentDirectory,
@@ -105,8 +117,10 @@ internal sealed class UsbDeployment(UsbOptions options, IStorage storage, TextWr
         var d = original ?? throw new InvalidOperationException("USB preflight required.");
         using var source = File.OpenRead(image);
         ImageValidation.Efi(image);
-        var hash = SHA256.HashData(source);
-        source.Position = 0;
+        using var kernel = options.Kernel == null ? null : File.OpenRead(options.Kernel);
+        if (kernel != null) ImageValidation.Kernel(kernel.Name);
+        var payloads = new List<Payload> { new(source, Path.Combine("EFI", "BOOT", "BOOTX64.EFI"), false) };
+        if (kernel != null) payloads.Add(new(kernel, Path.Combine("ChopOS", "kernel.elf"), true));
         string? label = options.Label ?? (options.Preserve ? null : "CODEBOOT");
         if (Read() != d) throw new IOException("USB device or partition changed during compilation.");
         log.WriteLine($"{d.Drive}: {d.Model} | {d.Bus} | {d.Capacity:N0} bytes | PhysicalDrive{d.Disk} {d.Identity}");
@@ -117,6 +131,8 @@ internal sealed class UsbDeployment(UsbOptions options, IStorage storage, TextWr
             Preparation.Format => "WARNING: ERASE ALL data on the selected partition by formatting it FAT32.",
             _ => @"Preserve other files. Create or REPLACE EFI\BOOT\BOOTX64.EFI."
         });
+        foreach (var item in payloads)
+            log.WriteLine($"Install or replace {item.Relative} from {item.Source.Name} (SHA-256 {Convert.ToHexString(item.Hash)})");
         if (label != null) log.WriteLine($"Set volume label to {label}.");
         log.Write($"Type {d.Drive} to proceed or press Enter to cancel: ");
         if (!string.Equals(readLetter(), d.Drive, StringComparison.OrdinalIgnoreCase))
@@ -131,31 +147,65 @@ internal sealed class UsbDeployment(UsbOptions options, IStorage storage, TextWr
             !string.Equals(ready.Label, label ?? d.Label, StringComparison.OrdinalIgnoreCase))
             throw new IOException("USB identity, FAT32 partition or label verification failed.");
 
-        var directory = Directory.CreateDirectory(Path.Combine(ready.Root, "EFI", "BOOT")).FullName;
-        var file = Path.Combine(directory, "BOOTX64.EFI");
-        var temp = Path.Combine(directory, Path.GetRandomFileName());
-        var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write);
+        var installed = new List<string>();
         try
         {
-            using (output)
+            foreach (var item in payloads) item.Stage(ready.Root);
+            foreach (var item in payloads)
             {
-                source.CopyTo(output);
-                output.Flush(true);
+                if (Read() != ready) throw new IOException("USB changed before file replacement.");
+                File.Move(item.Temp!, item.Destination!, true);
+                item.Temp = null;
+                installed.Add(item.Relative);
+                Verify(item.Destination!, item.Hash, item.IsKernel);
             }
-            Verify(temp, hash);
-            if (Read() != ready) throw new IOException("USB changed before file replacement.");
-            File.Move(temp, file, true);
-            Verify(file, hash);
             storage.Flush(ready);
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
-        log.WriteLine($"{d.Drive}: prepared for x64 UEFI boot. SHA-256 {Convert.ToHexString(hash)}. Secure Boot may reject unsigned images.");
+        catch (Exception e)
+        {
+            var report = installed.Count == 0 ? "No payloads replaced" :
+                $"Incomplete deployment. Replaced {string.Join(", ", installed)}. Do not boot until verified";
+            throw new IOException($"{report}. {e.Message}", e);
+        }
+        finally
+        {
+            foreach (var item in payloads)
+                if (item.Temp != null)
+                    try { File.Delete(item.Temp); }
+                    catch (IOException e) { log.WriteLine($"Staging cleanup failed: {e.Message}"); }
+                    catch (UnauthorizedAccessException e) { log.WriteLine($"Staging cleanup failed: {e.Message}"); }
+        }
+        log.WriteLine($"{d.Drive}: prepared for x64 UEFI boot. Verified {payloads.Count} SHA-256 hashes. Secure Boot may reject unsigned images.");
     }
 
-    internal static void Verify(string path, byte[] hash)
+    sealed class Payload(FileStream source, string relative, bool kernel)
+    {
+        public FileStream Source { get; } = source;
+        public string Relative { get; } = relative;
+        public bool IsKernel { get; } = kernel;
+        public byte[] Hash { get; } = SHA256.HashData(source);
+        public string? Temp, Destination;
+        public void Stage(string root)
+        {
+            Destination = Path.Combine(root, Relative);
+            var directory = Directory.CreateDirectory(Path.GetDirectoryName(Destination)!);
+            var temp = Path.Combine(directory.FullName, Path.GetRandomFileName());
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+            {
+                Temp = temp;
+                Source.Position = 0;
+                Source.CopyTo(output);
+                output.Flush(true);
+            }
+            Verify(temp, Hash, IsKernel);
+        }
+    }
+
+    internal static void Verify(string path, byte[] hash, bool kernel = false)
     {
         using var stream = File.OpenRead(path);
-        if (!SHA256.HashData(stream).SequenceEqual(hash)) throw new IOException("EFI SHA-256 verification failed.");
-        ImageValidation.Efi(path);
+        if (!SHA256.HashData(stream).SequenceEqual(hash)) throw new IOException($"SHA-256 verification failed for {path}.");
+        if (kernel) ImageValidation.Kernel(path);
+        else ImageValidation.Efi(path);
     }
 }

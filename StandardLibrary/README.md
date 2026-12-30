@@ -251,3 +251,50 @@ Use `Display.rgb(s, red, green, blue)` with byte components to get a packed uint
 | `Display.text(s, x, y, message, scale, color)` | Static ASCII string with six-column spacing |
 
 Coordinates begin at the top left. Invalid origins and dimensions are ignored. Drawing clips to the right and bottom edges. The initial font covers English letters, space and period. Other bytes draw a box.
+
+## Kernel boot protocol
+
+The x64 loader passes a pointer to a persistent, naturally aligned, little-endian
+`Kernel.BootInfo` in RDI. Version 1 occupies 288 bytes. Validate the version
+and size before reading the remaining fields. The older `Firmware.BootInfo`
+remains available for single-image applications.
+
+| Byte offset | Fields | Meaning |
+|---|---|---|
+| 0, 4 | version, structureBytes | Two uint values |
+| 8 | display | Display.Surface with pixels, byte capacity, width, height, pixel stride, format and four masks |
+| 56, 64, 72 | map, bytes, stride | Pointer to the final memory map, valid byte count and descriptor spacing |
+| 80, 84 | descriptorVersion, reservedCount | uint map revision and number of extra ranges (at most eight) |
+| 88 | entry | Kernel entry address |
+| 96, 112, 128 | image, stack, metadata | Kernel load envelope, dedicated stack and allocator workspace |
+| 144, 152 | rsdp, root | Optional borrowed ACPI pointer and physical page table root |
+| 160 | reserved[8] | Additional protected ranges including the EFI image and full map allocation |
+
+Each Region holds two 64-bit unsigned values, start and byte count. Advance by
+stride when walking the map. The 40-byte Descriptor prefix holds kind at 0,
+physical at 8, virtualAddress at 16, pages at 24 and attributes at 32.
+The loader retains the record, map and backing allocations after firmware exit.
+Treat the handoff as read-only. The kernel owns the stack and writable metadata
+and may draw to the borrowed framebuffer. Keep firmware tables and live mappings
+intact. ELF permissions describe segments. The loader reserves the image as
+EfiLoaderCode and does not install page-level write or execute protections.
+
+### Physical pages
+
+Call `Kernel.initializePages(boot, allocator)` once with a pointer to a fresh
+PageAllocator and check its Boolean result. The example dedicates one page to
+the record, 16 to the stack and 256 to metadata. One byte per 4096-byte frame
+records reserved, free or allocated state. Initialization rejects overlapping
+or malformed descriptors and excludes page zero, protected and runtime memory,
+the handoff and all retained regions. Only writable identity-mapped conventional
+pages below 4 GiB are candidates. The four-level walk requires identity access
+to the live page tables. Five-level paging is unsupported.
+
+`Kernel.allocatePage(allocator)` returns an unzeroed physical address or zero
+on exhaustion. Stop using all aliases before `Kernel.freePage(allocator, address)`.
+It returns false for invalid, misaligned, reserved or already released pages.
+`Kernel.totalPages(allocator)` counts eligible frames after exclusions and
+`Kernel.freePages(allocator)` tracks remaining capacity. Use one allocator on
+one CPU. Reinitialization loses outstanding allocation records.
+
+See the [independent kernel and physical QA examples](../examples/ChopOS/README.md).
