@@ -2,6 +2,8 @@
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
+See the [original 8-bit BDSM reference](docs/BDSM.md) and [planned BDSM-86/64 dialect](docs/BDSM-x86.md). Inline BDSM is planned for a future CODE release.
+
 ## Names and declarations
 
 Identifiers are case-sensitive ASCII letters, digits and underscores, starting with a letter or underscore. Use PascalCase for classes and namespaces, camelCase for functions, methods, parameters and variables, and lowercase primitive names. These style conventions do not constrain user-defined names. Comments use `//` or `/* ... */`.
