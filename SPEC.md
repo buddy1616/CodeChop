@@ -2,7 +2,7 @@
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
-See the [BDSM language and encoding reference](docs/BDSM.md) and [proposed x86 and x64 bindings](docs/BDSM-x86.md). Inline BDSM is planned for a future CODE release.
+See the [original 8-bit BDSM reference](docs/BDSM.md) and [planned BDSM-86/64 dialect](docs/BDSM-x86.md). Inline BDSM is planned for a future CODE release.
 
 ## Names and declarations
 

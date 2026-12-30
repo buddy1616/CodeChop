@@ -21,7 +21,7 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 [Standalone targets](SPEC.md#standalone-targets) establish the first ChopOS building blocks. Phase 10 remains compiled CODE libraries. The following systems capabilities need separate design and validation.
 
 - Define volatile loads and stores for memory-mapped devices, including width, alignment, ordering and I/O barriers. Atomic operations alone cannot describe device access.
-- Design native CPU instruction bindings and a constrained inline assembly interface for port I/O, control registers, model-specific registers and CPU features. Specify clobbers and privilege requirements before integrating [BDSM](docs/BDSM.md). See the [x86 and x64 binding proposal](docs/BDSM-x86.md).
+- Design native CPU instruction bindings and a constrained inline assembly interface for port I/O, control registers, model-specific registers and CPU features. Specify clobbers and privilege requirements for [BDSM-86/64](docs/BDSM-x86.md). The [8-bit assembler](docs/BDSM.md) supplies syntax inspiration only.
 - Extend linking with custom section placement, linker scripts, address models, relocation rules, stack initialization, CPU entry stubs and a startup contract independent of the hosted runtime.
 - Establish a valid final memory map, boot-service handoff, physical allocator, virtual address space, page tables and fault handling.
 - Define interrupt entry and return ABIs, descriptor tables, saved CPU state, interrupt controllers and timer support.

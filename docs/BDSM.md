@@ -1,4 +1,4 @@
-# BDSM language and encoding reference
+# Original 8-bit BDSM language and encoding reference
 
 This specification describes the [standalone assembler at a773eb2](https://github.com/buddy1616/BDSM/tree/a773eb24ccb7485b626edce5c82502bbd890cdc7/BDSM). Its C# source defines syntax and emitted bytes. The repository contains no CPU emulator, hardware schematic or execution manual. Hardware effects inferred from names are identified below. For proposed use inside CODE, see [x86 and x64 bindings](BDSM-x86.md). Current `codec` does not accept BDSM instructions.
 
@@ -159,6 +159,17 @@ Two literals select full form, for example `JMP 1, 44` emits `40 01 2C`. One lit
 
 ### Assembler pitfalls
 
-Unknown mnemonics can silently emit opcode 00 plus their parsed arguments. MOVE can retain excess arguments. NOOP, HALT, RSET and KAOS also lack strict arity checks. Negative numbers and oversized selectors may be truncated during byte emission. Keep to the forms above and compare emitted bytes when porting. A future CODE front end should reject these cases with source locations.
+Unknown mnemonics can silently emit opcode 00 plus their parsed arguments. MOVE can retain excess arguments. NOOP, HALT, RSET and KAOS also lack strict arity checks. Negative numbers and oversized selectors may be truncated during byte emission. Keep to the forms above and compare emitted bytes when porting. These behaviors apply only to the original assembler. BDSM-86/64 has its own target-specific validation rules.
 
 For implementation details see [line processing](https://github.com/buddy1616/BDSM/blob/a773eb24ccb7485b626edce5c82502bbd890cdc7/BDSM/BdsmCodeFile.cs), [operand parsing](https://github.com/buddy1616/BDSM/blob/a773eb24ccb7485b626edce5c82502bbd890cdc7/BDSM/BdsmArgument.cs) and [instruction dispatch and branches](https://github.com/buddy1616/BDSM/blob/a773eb24ccb7485b626edce5c82502bbd890cdc7/BDSM/BdsmInstruction.cs).
+
+
+## Original assembler issue tracker
+
+These reports document the 8-bit implementation. They impose no compatibility requirements on CODE.
+
+- [#1 Variable PUSH and POP opcodes](https://github.com/buddy1616/BDSM/issues/1)
+- [#2 Unknown mnemonics](https://github.com/buddy1616/BDSM/issues/2)
+- [#3 Forward label support](https://github.com/buddy1616/BDSM/issues/3) (enhancement)
+- [#4 Zero initializer crash](https://github.com/buddy1616/BDSM/issues/4)
+- [#5 Selector and byte range validation](https://github.com/buddy1616/BDSM/issues/5)

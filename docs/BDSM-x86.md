@@ -1,32 +1,33 @@
-# Using BDSM with CODE on x86 and x64
+# BDSM-86/64 for CODE
 
-**Design proposal only.** The [BDSM reference](BDSM.md) documents the original assembler. CODE currently supports native pointers, ABI-bound function pointers, atomics and UEFI protocols. It has no inline BDSM parser or physical register API. CodeChop currently targets x64. The 32-bit notes below are for future design.
+**Planned dialect.** CODE borrows the original BDSM instruction syntax for native hardware operations. The compiler will validate operands for the target architecture and lower operations through LLVM. The [original 8-bit assembler](BDSM.md), its numbered hardware endpoints and its binary format are outside the compilation path. Current CodeChop targets x64. Inline BDSM and 32-bit targets are future work.
 
-## Why a numeric register map loses information
+## Architecture-specific operands
 
-`MOVE I3, O3` routes the ALU output to the LCD. Mapping index 3 to one CPU register turns that transfer into a self-copy and discards the observable display operation. Even indices 1 and 2, which do name registers on both sides, express byte values and say nothing about which machine registers a native calling convention makes available.
+Keep the destination-first convention. Use architectural names as aliases for the inputs and outputs of hardware operations. Operand position and the instruction determine whether a register is read, written or both. The following examples illustrate proposed spellings only.
 
-Use two distinct modes. Require an explicit choice and diagnose unsupported operations at compile time.
+| Proposed form | Meaning |
+| --- | --- |
+| `MOVE EAX, ECX` | Read ECX and write EAX. On x64 this clears the upper half of RAX. |
+| `MOVE RAX, RCX` | Transfer all 64 bits. Requires x64. |
+| `IN AL, DX` | Read a byte from the I/O port selected by DX into AL. |
+| `OUT DX, AL` | Write AL to the I/O port selected by DX. |
 
-1. **Original-machine compatibility** resolves the encoded direction and index together. Back A and B with independent byte values that LLVM can allocate. Model original RAM and stack in separate bounded storage when needed. Require explicit device adapters and verified CPU semantics for hardware effects.
-2. **Native x86 operations** use architectural register names and typed CODE operands. Let LLVM select registers unless an instruction or external contract mandates one. Never insert the original opcode bytes into executable x86 code.
+A register alias identifies a processor register view. A macro can expand a longer operation into checked instructions. Keep device-specific port names in the platform or driver bindings. Validate widths, direction, privilege requirements and processor features after expansion. Report unsupported mnemonics and invalid operands at their source locations.
 
-## Proposed aliases and workarounds
+## Porting from the 8-bit CPU
 
-The dotted names here illustrate a binding design. None is a predefined CODE symbol today.
+The original `MOVE I3, O3` sends the ALU output to an LCD. Giving index 3 a single native register alias would turn this into a self-copy. BDSM-86/64 should reject the old numeric selectors. A port requires an explicit choice of operation.
 
-| Original endpoint | Proposed symbolic binding | Native implementation decision |
-| --- | --- | --- |
-| I1/O1, I2/O2 | `A`, `B` with read and write access | Byte locals. Pin to AL or BL only on explicit request. |
-| I3 | `LCD.write` | Device adapter. For text before UEFI handoff, convert the display byte to text and use the console protocol. |
-| O3 | `ALU.result` | Explicit result value. An x86 ALU has no independently readable output register. |
-| I4/O4, I5/O5 | `PC.high`, `PC.low` | Virtual program counter for emulation. Native branches use labels and relocations. There is no writable pair of RIP halves. |
-| I6, O6, I7/O7 | `instruction.write`, `program.read`, `argument` | Original fetch/decode state. Require an emulation model. |
-| I8, I9, I10/O10 | `RAM.page`, `RAM.offset`, `RAM.data` | Explicit bounded memory and byte offsets. Keep original RAM addresses separate from native pointers. |
-| I11/O11 | `stack.write`, `stack.read` | Dedicated byte stack with explicit bounds and verified read/write behavior. Reserve ESP/RSP for the compiler. |
-| NONE, unused, unassigned | No default binding | Reject until a hardware contract defines behavior. |
-
-Use **aliases** for a single endpoint or architectural view. Use **macros** for sequences, such as the existing LDA and SHOW expansions, and validate their expanded operands. A macro cannot supply missing hardware. A console adapter is useful for displaying a character, but cannot guarantee LCD command timing or reproduce a controller's state.
+| Original hardware | Native counterpart |
+| --- | --- |
+| A and B | Typed CODE operands or explicit register views when required |
+| ALU output | Result of an operation with declared flag effects |
+| LCD input | Firmware console or a ChopOS display driver |
+| Split program counter | Labels and native control flow |
+| Instruction and argument latches | No direct architectural operand |
+| RAM page, address and data | Native pointers and explicitly sized memory operations |
+| Byte stack | CODE storage or ABI-aware stack operations |
 
 For the [first program](BDSM.md#assemble-a-first-program), the visible text operation can already be expressed in a CODE UEFI entry function as `Firmware.send(systemTable, "A");`. This sends one character. The original example loops. See [firmware service lifetimes](../StandardLibrary/README.md#uefi-firmware) before using the console. After ExitBootServices, ChopOS needs its own output driver.
 
@@ -55,12 +56,12 @@ For inputs 5 and 7, CODE should see 12. The compiler must load the left operand 
 
 - Record input, output, read/write, tied and early-clobber operands, register widths, flags, memory effects and observable side effects. Reject overlapping independent outputs. Preserve live values across clobbers. A compiler memory barrier alone does not provide a CPU fence.
 - Preserve the target ABI. UEFI and Windows x64 use RCX, RDX, R8 and R9 for the first four integer argument positions and require caller shadow space. System V AMD64 uses RDI, RSI, RDX, RCX, R8 and R9 for the first six integer arguments. Keep stack alignment and nonvolatile registers intact. Do not permit arbitrary stack-pointer writes or untracked branches out of a block.
-- Treat carry and borrow as explicit dependencies. Keep a flag producer and consumer together or materialize the flag as a value. Separate zero, equality, signed ordering and unsigned ordering. Confirm the original flag rules before translating its branches.
+- Treat carry and borrow as explicit dependencies. Keep a flag producer and consumer together or materialize the flag as a value. Separate zero, equality, signed ordering and unsigned ordering.
 - Distinguish registers, port I/O and memory-mapped I/O. x86 IN and OUT address a separate 16-bit port space with an immediate byte or DX and transfer through AL, AX or EAX. A BDSM index is never a port number by default. MMIO uses a mapped device address, documented access width and appropriate ordering.
 - Gate port operations by privilege and I/O permissions. Control registers, model-specific registers and HLT require dedicated privileged operations and feature checks. Do not translate RSET, HALT or KAOS by spelling alone. A firmware image and a kernel have different service and ownership constraints.
 
 ## Before implementation
 
-Confirm the original ALU truth table, flag updates, PEEK result path, stack operations and peripheral protocol with the hardware designer. Test legacy byte encodings separately from native execution. For native tests, verify optimized and unoptimized code, register overlap diagnostics, ABI preservation and observable I/O ordering. Use an emulator for privileged operations.
+Specify native instructions against the processor manuals. For native tests, verify optimized and unoptimized code, register overlap diagnostics, ABI preservation and observable I/O ordering. Use an emulator for privileged operations.
 
 Architecture references include the [Intel software developer manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html), [Microsoft x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention), [System V AMD64 ABI](https://gitlab.com/x86-psABIs/x86-64-ABI) and [LLVM inline assembly constraints](https://llvm.org/docs/LangRef.html#inline-assembler-expressions).
