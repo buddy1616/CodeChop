@@ -3,6 +3,7 @@ using CODE.Deployment;
 
 const string usage = """
     codec [build|rebuild|run] file.code [more.code ...] [-o output]
+    codec build    Build the single .codeproj in the current directory.
     codec build|rebuild|clean|run file.codeproj|file.codesln
     Append -- args... to run to pass program arguments.
     Build options: --emit-ir  --stdlib DIR | --no-stdlib
@@ -33,6 +34,17 @@ try
     {
         Console.WriteLine(Project.Create(Path.ChangeExtension(args[1], ".codeproj"), args.Length == 3));
         return 0;
+    }
+
+    if (args is ["build"])
+    {
+        var projects = Directory.EnumerateFiles(Environment.CurrentDirectory, "*.codeproj").Take(2).ToArray();
+        args = projects.Length switch
+        {
+            0 => throw new ArgumentException("No .codeproj file found in the current directory."),
+            1 => projects,
+            _ => throw new ArgumentException("Multiple .codeproj files found. Specify one with codec build <file.codeproj>.")
+        };
     }
 
     var action = "build";
