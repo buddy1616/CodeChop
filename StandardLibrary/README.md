@@ -298,3 +298,15 @@ It returns false for invalid, misaligned, reserved or already released pages.
 one CPU. Reinitialization loses outstanding allocation records.
 
 See the [independent kernel and physical QA examples](../examples/ChopOS/README.md).
+
+## Compiled libraries
+
+Hosted library builds resolve ordinary standard library sources at compile time.
+Reachable helpers are linked into the module. Consumers need the library's
+metadata and artifacts and their own normal compiler installation. Freestanding
+archives retain the restricted standalone profile. Keep hosted collections,
+exceptions and closures behind the module interface. Use native records,
+scalar callbacks and caller-owned buffers for foreign interfaces. Catch
+recoverable exceptions inside an exported operation before returning a status.
+See the [ABI and restrictions](../SPEC.md#compiled-libraries) and
+[CODE and C clients](../examples/Libraries/README.md).

@@ -2,7 +2,7 @@ namespace CODE.Compiler;
 
 sealed partial class LLVM
 {
-    // Root table addresses are unique for each reachable concrete class.
+    // Slot zero carries the same concrete type identity across modules.
     // Keep the null edge separate so no load uses a null object.
     string InspectType(Inspect test)
     {
@@ -19,7 +19,7 @@ sealed partial class LLVM
         string result = "false";
         foreach (var cls in allocated.Where(test.Test.Matches))
         {
-            var same = Temp($"icmp eq ptr {table}, @table.{cls.Name}");
+            var same = SameClass(table, cls);
             result = Temp($"or i1 {result}, {same}");
         }
         Jump(done);
@@ -47,7 +47,7 @@ sealed partial class LLVM
         string result = "null";
         foreach (var cls in allocated.Where(c => from.Matches(c) && to.Matches(c)))
         {
-            var same = Temp($"icmp eq ptr {table}, @table.{cls.Name}");
+            var same = SameClass(table, cls);
             var view = cast.Type.Class == null ? root : AdjustAddress(root, cls, cls.Root.Tree().Single(p => p.Class == cast.Type.Class));
             result = Temp($"select i1 {same}, ptr {view}, ptr {result}");
         }
@@ -73,7 +73,7 @@ sealed partial class LLVM
         string pointer = "null", slot = "0";
         foreach (var (cls, route) in projection.Routes.Where(p => allocated.Contains(p.Key)))
         {
-            var same = Temp($"icmp eq ptr {table}, @table.{cls.Name}");
+            var same = SameClass(table, cls);
             var view = AdjustAddress(root, cls, route.Path);
             if (field) view = FieldAddress(route.Field!, view);
             pointer = Temp($"select i1 {same}, ptr {view}, ptr {pointer}");

@@ -1,0 +1,12 @@
+Number seed = add(20, 21);
+for (int i = 0; i < 1000; i++) {
+    let counter = make(seed);
+    Base view = counter;
+    if (!(view is Counter)) { return; }
+    let same = (Counter)view;
+    if (same != counter || view.get() != answer) { return; }
+    let local = new Counter(40);
+    local.value = 41;
+    if (MathTools.read(local) != answer || local.tag.label() != "counter") { return; }
+}
+Terminal.sendLine("library-ok");

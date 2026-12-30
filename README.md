@@ -40,6 +40,12 @@ Deploy the entire fresh publish folder. Self-contained publishing includes the .
 
 The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and LLVM.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
 
+## Phase 10 native libraries
+
+Build a StaticLibrary or DynamicLibrary project with explicit exports. CODE consumers use the generated .codemeta file and compiled artifacts. C and C++ clients can use a generated header. See [ABI 1](SPEC.md#compiled-libraries) and [Windows QA projects and CLI commands](examples/Libraries/README.md).
+
+Run `bash scripts/test-libraries.sh` on Linux x64 to build both hosted targets, exercise CODE and C consumers and verify the freestanding archive. Linux and freestanding archives need llvm-ar. Bundling includes it when available. Windows static libraries use lld-link.
+
 ## Phase 9.4 independent ChopOS kernel
 
 The [two-image example](examples/ChopOS/README.md) lives entirely in this repository. Build from the repository root with LLVM 19 or later, lld-link and ld.lld.

@@ -89,6 +89,7 @@ public sealed partial class Compilation
                 return;
             }
             var fn = matches.Single();
+            if (Imported(fn.At.File)) throw new InvalidDataException("Cannot re-export imported function " + key);
             if (firmwareEntry && (fn.Result != Kind.Nuint || !fn.Parameters.Select(p => p.Type).SequenceEqual(new CodeType[] { Kind.Ptr, Kind.Ptr })))
             {
                 Errors.Add(new(fn.At, $"Expected nuint {name}(Pointer imageHandle, Pointer systemTable) for UEFI"));
@@ -102,7 +103,7 @@ public sealed partial class Compilation
         if (exports != null)
             foreach (var name in exports.Where(n => n != entry)) Export(name, false);
         else if (!target.Firmware)
-            foreach (var group in groups.Where(g => g.Value.Any(f => !IsLibrary(f) && policies[AccessKey(f)].Own != Access.Private)))
+            foreach (var group in groups.Where(g => g.Value.Any(f => !IsLibrary(f) && !Imported(f.At.File) && policies[AccessKey(f)].Own != Access.Private)))
                 Export(group.Key, false);
     }
 }

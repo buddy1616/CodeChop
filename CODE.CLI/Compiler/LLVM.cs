@@ -63,15 +63,25 @@ sealed partial class LLVM(NativeTarget target)
                 module.AppendLine($"@{name} = constant {data}");
             }
         }
-        if (target.Microsoft) module.AppendLine("@_fltused = global i32 0");
+        if (target.Microsoft && compilation.Modules?.Static != true) module.AppendLine("@_fltused = global i32 0");
         program = compilation;
-        var reachable = compilation.Reachable();
+        var reachable = compilation.Reachable().ToArray();
+        var libraries = compilation.Modules;
+        if (libraries?.Building == true)
+        {
+            foreach (var cls in reachable.SelectMany(f => f.Allocations))
+                if (!compilation.Shared.Contains(cls) && cls.Root.Tree().Any(v => compilation.Shared.Contains(v.Class)))
+                    throw new InvalidDataException("Export all concrete subclasses of shared classes including " + cls.Name);
+            code.AppendLine($"define void @{libraries.Marker}() {{ ret void }}");
+        }
         allocated.UnionWith(reachable.SelectMany(f => f.Allocations));
+        // Imported instances can enter through calls even without a local new.
+        layouts.UnionWith(compilation.Shared);
         SetupExceptions(reachable);
         usedSlots.UnionWith(compilation.UsedSlots);
         foreach (var f in reachable)
         {
-            if (!target.Hosted && f == compilation.Entry) continue;
+            if ((!target.Hosted || libraries?.Building == true) && f == compilation.Entry) continue;
             current = f;
             site = f.At;
             inLibrary = compilation.IsLibrary(f);
@@ -100,7 +110,7 @@ sealed partial class LLVM(NativeTarget target)
                     }
                     else if (ext.Export == "code_load_pointer" && result == "ptr" && types is ["ptr"])
                         module.AppendLine("define internal ptr @code_load_pointer(ptr %address) { %value = load ptr, ptr %address, align 1 ret ptr %value }");
-                    else if (!target.Windows && ext.Export == "code_arguments" && result == "ptr" && types.Length == 0)
+                    else if (!target.Windows && libraries?.Building != true && ext.Export == "code_arguments" && result == "ptr" && types.Length == 0)
                         module.AppendLine("define internal ptr @code_arguments() { %value = load ptr, ptr @code.argv ret ptr %value }");
                     else throw new InvalidDataException("Unsupported runtime import " + ext.Export);
                     continue;
@@ -112,6 +122,11 @@ sealed partial class LLVM(NativeTarget target)
             }
             var inputs = f.Parameters.Select(p => p.Type).ToList();
             if (f.Owner != null) inputs.Insert(0, f.Owner.Type);
+            if (compilation.Imported(f.At.File))
+            {
+                module.AppendLine($"declare {result} @{Name(f)}({string.Join(", ", inputs.Select(TypeOf))})");
+                continue;
+            }
             var args = inputs.Select((t, i) => $"{TypeOf(t)} %p{i}");
             var linkage = f.Symbol == null ? "internal " : "";
             var attributes = target.Hosted ? "" : " noredzone nounwind";
@@ -130,6 +145,13 @@ sealed partial class LLVM(NativeTarget target)
             live.Clear();
             code.AppendLine("}");
         }
+        if (libraries?.Building == true)
+        {
+            if (Concurrent)
+                throw new InvalidDataException("Worker creation and managed callback registration are unsupported inside libraries");
+            foreach (var f in libraries.Boundaries) ExportWrapper(f,f.Boundary!,false);
+            foreach (var (name,f) in libraries.Native) ExportWrapper(f,name,true);
+        }
         if (!target.Hosted)
         {
             // A retained absolute pointer gives even position-independent EFI code
@@ -137,18 +159,21 @@ sealed partial class LLVM(NativeTarget target)
             if (target.Firmware) module.AppendLine($"@code.anchor = constant ptr @{compilation.FirmwareEntry}");
             return module.Append(code).ToString();
         }
-        if (target.Windows) code.AppendLine("define i32 @main() {");
-        else
+        if (libraries?.Building != true)
         {
-            module.AppendLine("@code.argv = internal global ptr null");
-            code.AppendLine("define i32 @main(i32 %argc, ptr %argv) {");
-            Line("store ptr %argv, ptr @code.argv");
+            if (target.Windows) code.AppendLine("define i32 @main() {");
+            else
+            {
+                module.AppendLine("@code.argv = internal global ptr null");
+                code.AppendLine("define i32 @main(i32 %argc, ptr %argv) {");
+                Line("store ptr %argv, ptr @code.argv");
+            }
+            if (Concurrent) AttachMain();
+            Line($"call void @{Name(compilation.Entry)}()");
+            Unhandled();
+            Line("ret i32 0");
+            code.AppendLine("}");
         }
-        if (Concurrent) AttachMain();
-        Line($"call void @{Name(compilation.Entry)}()");
-        Unhandled();
-        Line("ret i32 0");
-        code.AppendLine("}");
         if (workers) EmitWorker();
         EmitCallbacks();
         EmitThreadState();

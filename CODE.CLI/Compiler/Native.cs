@@ -76,6 +76,7 @@ static class Native
         }
         try
         {
+            var libraries = c.Modules;
             var backend = new LLVM(target);
             var ir = backend.Emit(c);
             File.WriteAllText(Path.Combine(dir, "app.ll"), ir);
@@ -85,12 +86,27 @@ static class Native
             if (Path.GetFileNameWithoutExtension(compiler) == "clang")
             {
                 // The Windows LLVM installer can ship Clang without the standalone llc driver.
-                await Tool(compiler, "--target=" + target.Triple, "-x", "ir", "-c", level, "app.ll", "-o", "app.o");
+                await Tool(compiler, ["--target=" + target.Triple, "-x", "ir", "-c",
+                    ..(target.Name == "linux-x64" ? new[]{"-fPIC"} : Array.Empty<string>()),
+                    level, "app.ll", "-o", "app.o"]);
             }
             else
             {
                 await Tool(compiler, "-mtriple=" + target.Triple, "-filetype=obj", "-relocation-model=pic",
                     level, "app.ll", "-o", "app.o");
+            }
+            if (libraries != null)
+                foreach (var group in backend.Libraries)
+                {
+                    if (!libraries.SystemImports.ContainsKey(group.Key)) libraries.SystemImports[group.Key] = [];
+                    libraries.SystemImports[group.Key].UnionWith(group.Select(n => backend.DataExports.Contains(n) ? n + " DATA" : n));
+                }
+            if (libraries?.Static == true)
+            {
+                if (windows) await Tool(linker, "/lib", "/machine:x64", "/out:archive.lib", "app.o");
+                else await Tool(FindLlvmTool("llvm-ar"), "rcs", "archive.lib", "app.o");
+                File.Copy(Path.Combine(dir,"archive.lib"),output,true);
+                return;
             }
             if (!target.Hosted)
             {
@@ -142,27 +158,37 @@ static class Native
             }
             if (windows)
             {
-                var args = new List<string> { "/entry:main", "/subsystem:console", "/out:app.exe", "app.o" };
-                foreach (var group in backend.Libraries)
+                List<string> args = libraries?.Building == true
+                    ? ["/dll", "/noentry", "/out:" + Path.GetFileName(output), "/implib:import.lib", "app.o", ..libraries.Symbols.Select(s => "/export:" + s)]
+                    : ["/entry:main", "/subsystem:console", "/out:app.exe", "app.o"];
+                foreach (var group in libraries!.SystemImports)
                 {
                     string prefix = "import" + args.Count;
                     // LLVM can turn initialization and copy loops into CRT
                     // calls after IR generation. LLD pulls only used symbols.
                     IEnumerable<string> exports = group.Key == target.CRuntime
-                        ? group.Union(["memset", "memcpy", "memmove"])
-                        : group;
-                    File.WriteAllLines(Path.Combine(dir, prefix + ".def"), ["LIBRARY " + group.Key, "EXPORTS", .. exports.Select(e => backend.DataExports.Contains(e) ? e + " DATA" : e)]);
+                        ? group.Value.Union(["memset", "memcpy", "memmove"])
+                        : group.Value;
+                    File.WriteAllLines(Path.Combine(dir, prefix + ".def"), ["LIBRARY " + group.Key, "EXPORTS", .. exports]);
                     await Tool(linker, "/lib", "/machine:x64", "/def:" + prefix + ".def", "/out:" + prefix + ".lib");
                     args.Add(prefix + ".lib");
                 }
                 args.AddRange(plan.Paths.Select(path => "/libpath:" + path));
                 args.AddRange(plan.Inputs);
                 await Tool(linker, args.ToArray());
+                if (libraries.Building)
+                {
+                    File.Copy(Path.Combine(dir,Path.GetFileName(output)),output,true);
+                    File.Copy(Path.Combine(dir,"import.lib"),Path.ChangeExtension(output,".lib"),true);
+                    return;
+                }
             }
-            else await Tool(linker, ["app.o", "-o", "app.exe", ..plan.Inputs,
+            else await Tool(linker, ["app.o", "-o", "app.exe",
+                ..(libraries?.Building == true ? new[]{"-shared","-Wl,-z,defs","-Wl,-soname," + Path.GetFileName(output)} : Array.Empty<string>()),
+                "-Wl,--start-group", ..plan.Inputs, "-Wl,--end-group",
                 ..plan.Paths.Distinct().Select(path=>"-L"+path),
                 ..(plan.Copies.Count>0 ? new[]{"-Wl,-rpath,$ORIGIN"} : Array.Empty<string>()),
-                ..backend.Libraries.Select(g=>g.Key).Concat(plan.Libraries).Distinct().Select(name=>"-l:"+name)]);
+                ..libraries!.SystemImports.Keys.Concat(plan.Libraries).Distinct().Select(name=>"-l:"+name)]);
             File.Copy(Path.Combine(dir, "app.exe"), output, true);
         }
         finally { Directory.Delete(dir, true); }
