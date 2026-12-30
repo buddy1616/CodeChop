@@ -20,9 +20,22 @@ try
     var cli = Path.Combine(AppContext.BaseDirectory, "codec.dll");
     Task<(int Exit, string Output)> Codec(params string[] arguments) =>
         Processes.Run(loose, "dotnet", [cli, .. arguments]);
+    var nestedDirectory = Directory.CreateDirectory(Path.Combine(loose, "Nested")).FullName;
+    Project.Save(Path.Combine(nestedDirectory, "Ignored.codeproj"), new Project("Ignored"));
+    var missingProject = await Codec("build");
+    Check(missingProject.Exit != 0 && missingProject.Output.Contains("No .codeproj"), "build ignores nested projects");
     var hello = Path.Combine(loose, "Hello.code");
     var helper = Path.Combine(loose, "Utilities.code");
     File.WriteAllText(hello, Project.Hello);
+    Project.Save(Path.Combine(loose, "My Project.codeproj"), new Project("Discovered", "Freeball"));
+    var discovered = await Codec("build");
+    Check(discovered.Exit == 0 && File.Exists(discovered.Output.Trim()) &&
+          (await Processes.Run(loose, discovered.Output.Trim())).Output.Trim() == "Hello, World!",
+          "build discovers and compiles the only local project");
+    Project.Save(Path.Combine(loose, "Other.codeproj"), new Project("Other"));
+    var ambiguousProject = await Codec("build");
+    Check(ambiguousProject.Exit != 0 && ambiguousProject.Output.Contains("Multiple .codeproj"),
+          "build requires a project path when multiple projects exist");
     File.WriteAllText(helper, "invalid");
     var direct = await Codec("Hello.code");
     var binary = Path.Combine(loose, OperatingSystem.IsWindows() ? "Hello.exe" : "Hello");
