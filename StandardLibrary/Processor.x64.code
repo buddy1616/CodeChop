@@ -1,0 +1,54 @@
+namespace X64 {
+    native struct CpuId { uint a; uint b; uint c; uint d; }
+    CpuId identify(uint leaf, uint subleaf) {
+        CpuId result;
+        <<BDSM
+        MOVE EAX, leaf
+        MOVE ECX, subleaf
+        CPUID
+        MOVE result.a, EAX
+        MOVE result.b, EBX
+        MOVE result.c, ECX
+        MOVE result.d, EDX
+        <<EOF
+        return result;
+    }
+    bool hasTimestampCounter() {
+        let features = identify(1U, 0U);
+        uint bits = features.d;
+        <<BDSM
+        AND bits, 16
+        <<EOF
+        return bits != 0U;
+    }
+    ulong timestamp() {
+        ulong ticks;
+        <<BDSM
+        RDTSC
+        SHL RDX, 32
+        OR RAX, RDX
+        MOVE ticks, RAX
+        <<EOF
+        return ticks;
+    }
+    void pause() {
+        <<BDSM
+        PAUSE
+        <<EOF
+    }
+    void loadFence() {
+        <<BDSM
+        LFENCE
+        <<EOF
+    }
+    void storeFence() {
+        <<BDSM
+        SFENCE
+        <<EOF
+    }
+    void memoryFence() {
+        <<BDSM
+        MFENCE
+        <<EOF
+    }
+}

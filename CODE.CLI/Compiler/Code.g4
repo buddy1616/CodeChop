@@ -54,6 +54,7 @@ statement: 'try' block (handler+ ('finally' block)? | 'finally' block) # attempt
          | 'foreach' '(' spec? ID 'in' expr ')' block # each
          | 'runtimeError' '(' STRING ',' STRING (',' STRING ',' expr)? (',' STRING ',' expr)? ')' ';' # failure
          | 'switch' '(' expr ')' '{' arm+ '}' # selection
+         | BDSM_BLOCK # hardware
          | macro # aliasStatement
          | simple ';'                                  # basic
          | 'return' expr? ';'                          # ret
@@ -85,7 +86,7 @@ expr: measure=('sizeof'|'alignof'|'offsetof') '(' spec (',' ID)? ')' # layout
     | {StartsCast()}? '(' spec ')' expr # cast
     | '(' expr ')' # paren
     | 'ref' expr # referenceArg
-    | op=('-'|'!'|'++'|'--'|'@') expr                      # unary
+    | op=('-'|'!'|'++'|'--'|'@'|'volatile') expr                      # unary
     | expr op=('*'|'/'|'%') expr                       # binary
     | expr op=('+'|'-') expr                           # binary
     | expr 'is' spec # inspection
@@ -97,6 +98,8 @@ expr: measure=('sizeof'|'alignof'|'offsetof') '(' spec (',' ID)? ')' # layout
 arguments: '(' (expr (',' expr)*)? ')';
 // Scan entire lines, stopping at the first standalone closing marker.
 // Consuming malformed blocks through EOF lets the binder diagnose the opener.
+BDSM_BLOCK: {Column == 0}? [ \t]* '<<BDSM' ~[\n]*
+    ('\n' (~[\n]* '\n')*? ([ \t]* '<<EOF' [ \t]* '\r'? ('\n' | EOF) | ~[\n]* EOF) | EOF);
 DATA_BLOCK: {Column == 0}? [ \t]* '<<DATA' ~[\n]*
     ('\n' (~[\n]* '\n')*? ([ \t]* '<<EOF' [ \t]* '\r'? ('\n' | EOF) | ~[\n]* EOF) | EOF);
 ID: [a-zA-Z_] [a-zA-Z_0-9]*;

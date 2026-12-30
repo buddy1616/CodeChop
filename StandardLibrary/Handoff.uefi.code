@@ -1,0 +1,102 @@
+namespace Firmware {
+    native struct Guid { ulong low; ulong high; }
+    native struct GraphicsInfo {
+        uint version;
+        uint width;
+        uint height;
+        uint format;
+        Display.Masks masks;
+        uint stride;
+    }
+    native struct GraphicsMode {
+        uint count;
+        uint current;
+        Pointer<GraphicsInfo> info;
+        nuint infoBytes;
+        ulong address;
+        nuint bytes;
+    }
+    native struct GraphicsOutput {
+        Pointer queryMode;
+        Pointer setMode;
+        Pointer blt;
+        Pointer<GraphicsMode> mode;
+    }
+    // Both this structure and the map live in EfiLoaderData allocations.
+    native struct BootInfo {
+        uint version;
+        uint structureBytes;
+        Display.Surface display;
+        Pointer<EFI_MEMORY_DESCRIPTOR> map;
+        nuint capacity;
+        nuint bytes;
+        nuint key;
+        nuint stride;
+        uint descriptorVersion;
+        bool attempted;
+    }
+
+    EFI_STATUS graphics(Pointer table, Pointer<Display.Surface> display) {
+        // EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID 9042a9de-23dc-4a38-96fb-7aded080516a
+        Guid id;
+        id.low = 5348063987722529246UL;
+        id.high = 7661046075708078998UL;
+        Pointer raw;
+        let status = services(table).value.LocateProtocol((Pointer)@id, null, @raw);
+        if (status != (nuint)0) { return status; }
+        let mode = ((Pointer<GraphicsOutput>)raw).value.mode;
+        if (mode == null || mode.value.info == null || mode.value.infoBytes < (nuint)sizeof(GraphicsInfo)) {
+            return (nuint)9223372036854775811UL;
+        }
+        let info = mode.value.info;
+        display.value.pixels = (Pointer<uint>)mode.value.address;
+        display.value.bytes = mode.value.bytes;
+        display.value.width = (int)info.value.width;
+        display.value.height = (int)info.value.height;
+        display.value.stride = (int)info.value.stride;
+        display.value.format = info.value.format;
+        display.value.masks = info.value.masks;
+        if (!Display.valid(display)) { return (nuint)9223372036854775811UL; }
+        return 0;
+    }
+
+    EFI_STATUS prepareBoot(Pointer table, Pointer<BootInfo> boot) {
+        boot.value.version = 1U;
+        boot.value.structureBytes = (uint)sizeof(BootInfo);
+        boot.value.attempted = false;
+        let status = graphics(table, @boot.value.display);
+        if (status != (nuint)0) { return status; }
+        boot.value.bytes = (nuint)0;
+        status = getMemoryMap(table, @boot.value.bytes, null, @boot.value.key,
+            @boot.value.stride, @boot.value.descriptorVersion);
+        if (status != (nuint)9223372036854775813UL) {
+            if (status == (nuint)0) { return (nuint)9223372036854775810UL; }
+            return status;
+        }
+        // Headroom for the pool allocation and late firmware changes.
+        boot.value.capacity = boot.value.bytes + (nuint)16384;
+        if (boot.value.capacity < boot.value.bytes) { return (nuint)9223372036854775817UL; }
+        Pointer buffer;
+        status = allocatePool(table, 2U, boot.value.capacity, @buffer);
+        if (status == (nuint)0) { boot.value.map = (Pointer<EFI_MEMORY_DESCRIPTOR>)buffer; }
+        return status;
+    }
+
+    EFI_STATUS exitBootServices(Pointer handle, Pointer table, Pointer<BootInfo> boot) {
+        let bs = services(table);
+        nuint status = (nuint)9223372036854775810UL;
+        for (int tries = 0; tries < 4; tries++) {
+            boot.value.bytes = boot.value.capacity;
+            status = bs.value.GetMemoryMap(@boot.value.bytes, boot.value.map, @boot.value.key,
+                @boot.value.stride, @boot.value.descriptorVersion);
+            if (status != (nuint)0) { return status; }
+            if (boot.value.stride < (nuint)sizeof(EFI_MEMORY_DESCRIPTOR) ||
+                boot.value.bytes < boot.value.stride || boot.value.bytes > boot.value.capacity ||
+                boot.value.bytes % boot.value.stride != (nuint)0) { return (nuint)9223372036854775810UL; }
+            boot.value.attempted = true;
+            status = bs.value.ExitBootServices(handle, boot.value.key);
+            if (status != (nuint)9223372036854775810UL) { return status; }
+        }
+        return status;
+    }
+}

@@ -1,0 +1,60 @@
+class Probe {
+    int value;
+    int compute(int seed) {
+        int live = seed + 20;
+        <<BDSM
+        MOVE EBX, seed
+        MOVE BH, 0
+        ADD BL, 2
+        MOVE value, EBX
+        <<EOF
+        return live + value;
+    }
+}
+
+int result = 0;
+<<BDSM
+MOVE RAX, -1
+MOVE EAX, 40
+repeat:
+INC EAX
+CMP EAX, 42
+JNE repeat
+MOVE result, EAX
+<<EOF
+let p = @result;
+Pointer<int> q;
+<<BDSM
+MOV R12, p
+MOV q, R12
+<<EOF
+volatile q[0] = result;
+int before = volatile p.value;
+volatile p.value = before;
+int after = volatile q[0];
+<<BDSM
+MOV R8D, after
+XOR R9D, R9D
+repeat:
+INC R9D
+TEST R9D, R9D
+JZ repeat
+NOT R8D
+NOT R8D
+OR R8D, 0
+SHL R8D, 1
+SHR R8D, 1
+SUB R8D, 1
+DEC R8D
+ADD R8D, 2
+MOV after, R8D
+NOOP
+<<EOF
+let cpu = X64.identify(0U, 0U);
+X64.pause();
+X64.loadFence();
+X64.storeFence();
+X64.memoryFence();
+if (result == 42 && before == after && after == 42 && new Probe().compute(10) == 42 && cpu.a > 0U) {
+    Terminal.sendLine("hardware-ok");
+}

@@ -1,0 +1,33 @@
+nuint checkHandoff(Pointer handle, Pointer table) {
+    if (offsetof(EFI_BOOT_SERVICES, ExitBootServices) != 232 ||
+        offsetof(EFI_BOOT_SERVICES, LocateProtocol) != 320 ||
+        sizeof(GraphicsInfo) != 36 || offsetof(GraphicsInfo, stride) != 32 ||
+        sizeof(GraphicsMode) != 40 || offsetof(GraphicsMode, address) != 24 ||
+        offsetof(GraphicsOutput, mode) != 24) { return 10; }
+    BootInfo boot;
+    let status = Firmware.prepareBoot(table, @boot);
+    if (status != (nuint)0 || boot.version != 1U) { return 11; }
+    let screen = @boot.display;
+    if (screen.value.stride != 5 || screen.value.width != 3 || screen.value.height != 2) { return 12; }
+    if (Display.rgb(screen, (byte)1, (byte)2, (byte)3) != 66051U) { return 13; }
+    screen.value.format = 0U;
+    if (Display.rgb(screen, (byte)1, (byte)2, (byte)3) != 197121U) { return 14; }
+    screen.value.format = 3U;
+    if (Display.valid(screen)) { return 15; }
+    screen.value.format = 2U;
+    screen.value.masks.red = 255U;
+    screen.value.masks.green = 65280U;
+    screen.value.masks.blue = 16711680U;
+    if (!Display.valid(screen)) { return 16; }
+    status = Firmware.exitBootServices(handle, table, @boot);
+    if (status != (nuint)0 || !boot.attempted || boot.key != (nuint)42 ||
+        boot.descriptorVersion != 1U || boot.stride != (nuint)48 || boot.bytes != (nuint)96) { return 17; }
+    Display.clear(screen, 1U);
+    Display.vertical(screen, 1, 0, 200, 2U);
+    Display.fill(screen, 2, 1, 2147483647, 200, 3U);
+    Display.pixel(screen, -1, 1, 4U);
+    Display.pixel(screen, 3, 1, 4U);
+    screen.value.bytes = (nuint)39;
+    Display.clear(screen, 5U);
+    return 0;
+}

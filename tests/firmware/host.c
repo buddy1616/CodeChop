@@ -37,12 +37,56 @@ static Status EFI get_map(uint64_t *bytes, Ptr map, uint64_t *key, uint64_t *str
     assert(!*bytes && !map && key && stride); *bytes = 48; *version = 1; services++; return 5;
 }
 static Status EFI stall(uint64_t micros) { assert(micros == 100); services++; return 0; }
+// A stale first key forces exactly one retry. No other service is legal here.
+static unsigned step;
+static uint32_t pixels[12];
+static uint32_t info[9] = {0, 3, 2, 1, 0, 0, 0, 0, 5};
+static uintptr_t mode[5] = {1, (uintptr_t)info, sizeof(info), (uintptr_t)&pixels[1], 40};
+static Ptr graphics[4] = {0, 0, 0, mode};
+static uint64_t storage[2100];
+static Status EFI locate(uint64_t *guid, Ptr registration, Ptr *result) {
+    assert(step++ == 0 && !registration && guid[0] == 0x4a3823dc9042a9deULL && guid[1] == 0x6a5180d0de7afb96ULL);
+    *result = graphics;
+    return 0;
+}
+static Status EFI allocate_map(unsigned kind, uint64_t bytes, Ptr *result) {
+    assert(step++ == 2 && kind == 2 && bytes == 96 + 16384);
+    *result = storage;
+    return 0;
+}
+static Status EFI final_map(uint64_t *size, Ptr buffer, uint64_t *key, uint64_t *stride, unsigned *version) {
+    *stride = 48;
+    *version = 1;
+    if (!buffer) {
+        assert(step++ == 1 && !*size);
+        *size = 96;
+        return (1ULL << 63) + 5;
+    }
+    assert((step == 3 || step == 5) && *size == 96 + 16384 && buffer == storage);
+    *size = 96;
+    *key = step == 3 ? 41 : 42;
+    step++;
+    return 0;
+}
+static Status EFI leave(Ptr handle, uint64_t key) {
+    assert(handle == graphics && ((step == 4 && key == 41) || (step == 6 && key == 42)));
+    step++;
+    return key == 41 ? (1ULL << 63) + 2 : 0;
+}
 extern Status EFI image_entry(Ptr, Ptr);
 int main(int argc, char **argv) {
     system_table[6] = in; system_table[8] = out; system_table[12] = boot;
     in[1] = read_input; in[2] = &waited; out[1] = output; out[6] = clear;
     boot[5] = allocate_pages; boot[6] = free_pages; boot[7] = get_map;
     boot[8] = allocate_pool; boot[9] = free_pool; boot[12] = wait_event; boot[31] = stall;
+    if (argc > 1 && !strcmp(argv[1], "handoff")) {
+        boot[7] = final_map; boot[8] = allocate_map; boot[29] = leave; boot[40] = locate;
+        Status result = image_entry(graphics, system_table);
+        if (result) { fprintf(stderr, "handoff failed %lu\n", result); return 1; }
+        uint32_t expected[] = {0, 1,2,1,0,0, 1,2,3,0,0, 0};
+        assert(step == 7 && !memcmp(expected, pixels, sizeof expected));
+        return 0;
+    }
     Status status = image_entry(NULL, system_table);
     if (status) { fprintf(stderr, "EFI test returned %lu\n", status); return 1; }
     if (argc > 1 && !strcmp(argv[1], "protocols")) {
