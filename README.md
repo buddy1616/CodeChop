@@ -2,6 +2,8 @@
 
 CODE (C-based Omni-Directional Envisionizer) is an experimental native language. Its command-line compiler is named `codec`.
 
+See the [BDSM language and encoding reference](docs/BDSM.md) and [proposed x86 and x64 bindings](docs/BDSM-x86.md). Inline BDSM is planned for a future CODE release.
+
 ## Start
 
 Install the .NET 10 SDK and LLVM 19 or newer with either `llc` or `clang`. Windows output requires `lld-link`. Linux output requires `cc` and the C development runtime. The compiler searches `CODE_LLVM_BIN`, then the bundled `llvm/bin` beside the application, then absolute directories on PATH, then `%ProgramFiles%\LLVM\bin` on Windows. It prefers `llc` within a directory and can compile LLVM IR with Clang when `llc` is absent.
