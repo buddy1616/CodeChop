@@ -2,7 +2,7 @@
 
 CODE (C-based Omni-Directional Envisionizer) is an experimental native language. Its command-line compiler is named `codec`.
 
-See the [original 8-bit BDSM reference](docs/BDSM.md) and [planned BDSM-86/64 dialect](docs/BDSM-x86.md). Inline BDSM is planned for a future CODE release.
+See the [original 8-bit BDSM reference](docs/BDSM.md) and [x64 BDSM-86/64 dialect](docs/BDSM-x86.md).
 
 ## Start
 
@@ -39,6 +39,21 @@ Deploy the entire fresh publish folder. Self-contained publishing includes the .
 ## What runs a .code file?
 
 The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and LLVM.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
+
+## Phase 9.3 hardware and ChopOS
+
+CODE supports [inline BDSM](docs/BDSM-x86.md), [volatile device access](SPEC.md#volatile-memory), [x64 processor utilities](StandardLibrary/README.md#x64-hardware) and an [independent framebuffer](StandardLibrary/README.md#graphics-and-handoff). The [ChopOS demo](https://github.com/buddy1616/ChopOS) obtains a GOP framebuffer, exits UEFI Boot Services, draws a status screen and halts with interrupts disabled.
+
+Build both repositories as siblings. With codec on PATH, run the following from ChopOS.
+
+```sh
+codec build ChopOS.codeproj
+python3 test-boot.py
+```
+
+The test uses QEMU and OVMF as described under [boot verification](#boot-verification). Close the emulator to stop the demo. The demo cannot return to the firmware menu after successful exit.
+
+Run `bash scripts/test-hardware.sh` in CodeChop on Linux x64 with LLVM, GNU binutils and a C compiler. It runs ordinary instructions, checks optimized volatile IR and disassembles privileged operations. Set CODE_WINE to wine64 to execute the hosted Windows variant. `bash scripts/test-firmware.sh` also tests GOP layout, stale-key retry and framebuffer bounds with mock services.
 
 ## Phase 9.2 bootable USB deployment
 

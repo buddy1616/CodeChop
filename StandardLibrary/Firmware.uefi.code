@@ -65,7 +65,7 @@ namespace Firmware {
         Pointer StartImage;
         Pointer Exit;
         Pointer UnloadImage;
-        Pointer ExitBootServices;
+        native win64 (Pointer, nuint) -> EFI_STATUS ExitBootServices;
         Pointer GetNextMonotonicCount;
         native win64 (nuint) -> EFI_STATUS Stall;
         Pointer SetWatchdogTimer;
@@ -76,7 +76,7 @@ namespace Firmware {
         Pointer OpenProtocolInformation;
         Pointer ProtocolsPerHandle;
         Pointer LocateHandleBuffer;
-        Pointer LocateProtocol;
+        native win64 (Pointer, Pointer, Pointer<Pointer>) -> EFI_STATUS LocateProtocol;
         Pointer InstallMultipleProtocolInterfaces;
         Pointer UninstallMultipleProtocolInterfaces;
         Pointer CalculateCrc32;

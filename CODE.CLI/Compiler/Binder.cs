@@ -316,6 +316,7 @@ public sealed partial class Compilation
                 if (returned) throw Fail(s, "Unreachable statement");
                 switch (s)
                 {
+                    case HardwareContext hw: body.Add(BindHardware(hw)); break;
                     case AttemptContext attempt: returned = BindTry(attempt, body); break;
                     case RaiseContext raise:
                         fn.HandlesExceptions = true;
@@ -654,6 +655,12 @@ public sealed partial class Compilation
                 case UnaryContext u when u.op.Text is "++" or "--": return Increment(u, u.expr(), u.op.Text, false);
                 case UnaryContext u:
                     var operand = Expr(u.expr());
+                    if (u.op.Text == "volatile")
+                    {
+                        if (operand is not Indirect { Volatile: false } memory || memory.Type.Tag is Kind.Record or Kind.Inline)
+                            throw Fail(u, "Expected volatile pointer dereference or indexed native scalar");
+                        return memory with { Volatile = true };
+                    }
                     if (u.op.Text == "@") return Address(u, operand);
                     if (u.op.Text == "!") return new Operation(Kind.Bool, "==", Require(u, operand, Kind.Bool), new Constant(Kind.Bool, "false"));
                     if (!Numeric(operand.Type)) throw Fail(u, "Expected numeric operand");

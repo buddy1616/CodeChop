@@ -145,10 +145,15 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         var plan = new LinkPlan(Path.GetDirectoryName(context)!, target, references);
         var app = files.Where(plan.ApplicationFile).Concat(plan.Sources).Except(allLibrary, OperatingSystem.IsWindows()
             ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
-        var library = allLibrary.Where(file => target.Hosted
-            ? !file.EndsWith(".uefi.code", StringComparison.OrdinalIgnoreCase) &&
-              !file.EndsWith(target.Windows ? ".linux.code" : ".windows.code", StringComparison.OrdinalIgnoreCase)
-            : target.Firmware && file.EndsWith(".uefi.code", StringComparison.OrdinalIgnoreCase));
+        bool IncludeLibrary(string path)
+        {
+            bool Suffix(string suffix) => path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
+            if (Suffix(".x64.code")) return true;
+            if (Suffix(".kernel.code")) return !target.Hosted;
+            if (Suffix(".uefi.code")) return target.Firmware;
+            return target.Hosted && !Suffix(target.Windows ? ".linux.code" : ".windows.code");
+        }
+        var library = allLibrary.Where(IncludeLibrary);
         options.BeforeCompile?.Invoke(target, app.Concat(library).Concat(plan.Inputs)
             .Concat([context, output, output + ".ll", options.BootDirectory == null ? output :
                 Path.Combine(options.BootDirectory, "EFI", "BOOT", "BOOTX64.EFI")]));

@@ -240,6 +240,7 @@ sealed partial class LLVM(NativeTarget target)
             case Declare d:
                 InitSlot(d.Slot, EmitValue(d.Source));
                 break;
+            case HardwareBlock hw: EmitHardware(hw); break;
             case Store s:
                 Write(s.Target, s.Source, false, false);
                 break;
@@ -335,6 +336,8 @@ sealed partial class LLVM(NativeTarget target)
         }
     }
 
+    static string Access(Place place) => place is Indirect { Volatile: true } ? "volatile " : "";
+
     string Read(Place place, string address)
     {
         if (place is ByteAt)
@@ -342,7 +345,7 @@ sealed partial class LLVM(NativeTarget target)
             var octet = Temp($"load i8, ptr {address}");
             return Temp($"zext i8 {octet} to i32");
         }
-        var value = Temp($"load {TypeOf(place.Type)}, ptr {address}, align 1");
+        var value = Temp($"load {Access(place)}{TypeOf(place.Type)}, ptr {address}, align 1");
         Retain(place.Type, value);
         return value;
     }
@@ -365,7 +368,7 @@ sealed partial class LLVM(NativeTarget target)
         else
         {
             if (place.Type.Counted) Release(place.Type, Temp($"load ptr, ptr {address}"));
-            Line($"store {TypeOf(place.Type)} {value}, ptr {address}, align 1");
+            Line($"store {Access(place)}{TypeOf(place.Type)} {value}, ptr {address}, align 1");
             if (update) Retain(place.Type, value);
         }
         done();

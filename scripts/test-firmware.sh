@@ -59,6 +59,12 @@ echo '{"projects":["P.codeproj"],"startupProject":"P.codeproj"}' >checks/P.codes
 codec build checks/P.codesln
 simulate checks/bin/uefi-x64/Protocols.efi protocols
 echo 'PASS native layouts, UTF-16 and boot services using simulated firmware'
+mkdir handoff
+cp "$repo/tests/firmware/Handoff.code" handoff/
+echo '{"target":"uefi-x64","entryPoint":"checkHandoff","outputName":"Exit","optimize":true}' >handoff/Test.codeproj
+codec build handoff/Test.codeproj
+simulate handoff/bin/uefi-x64/Exit.efi handoff
+echo 'PASS GOP, final memory map, stale key retry, exit and framebuffer bounds'
 
 echo 'nuint efiMain(Pointer h, Pointer t) { return success(); }' >entry.code
 echo 'nuint success() { return 0; }' >extra.code

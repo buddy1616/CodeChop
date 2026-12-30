@@ -1,8 +1,8 @@
-# CODE language specification · Phase 9.1
+# CODE language specification · Phase 9.3
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
-See the [original 8-bit BDSM reference](docs/BDSM.md) and [planned BDSM-86/64 dialect](docs/BDSM-x86.md). Inline BDSM is planned for a future CODE release.
+See the [original 8-bit BDSM reference](docs/BDSM.md) and [x64 BDSM-86/64 dialect](docs/BDSM-x86.md).
 
 ## Names and declarations
 
@@ -708,3 +708,41 @@ After preflight, normal compilation, linking and image validation must succeed. 
 - `-bootlabel NAME` explicitly sets the volume label in either mode. CODE accepts 1–11 ASCII letters, digits, underscores, hyphens and internal spaces, excluding a leading hyphen. Labels are uppercased. Without this option an update preserves the label.
 
 The compiler uses the volume GUID path to stage the image alongside `EFI\BOOT\BOOTX64.EFI`. It verifies SHA-256 and the native EFI headers before replacement and again at the destination, then flushes the Windows volume cache. Allow free space for the complete new file beside the old one. Failures return nonzero. There is no rollback of partition or label changes. No deployment dependencies enter the EFI application. Boot preparation does not sign the image or change firmware settings.
+
+## Inline BDSM
+
+A statement may consist of a line containing `<<BDSM`, one or more x64 instructions and a line containing `<<EOF`. Both markers allow indentation. The block consumes whole lines, like inline DATA. Normal CODE parsing resumes on the following line. Use inside a function, method or Freeball scope. Local labels are confined to their block. See the [instruction and operand specification](docs/BDSM-x86.md) for widths, clobbers, privileges and unsupported operations.
+
+```text
+int result = 0;
+<<BDSM
+MOVE EAX, 42
+MOVE result, EAX
+<<EOF
+Terminal.sendLine(result);
+```
+
+The same operand syntax applies on all four x64 targets. The compiler binds storage by name, validates each instruction and emits one LLVM inline assembly operation per block. No processor state is promised between blocks. The [X64 library](StandardLibrary/README.md#x64-hardware) wraps common operations in CODE. Files ending in `.x64.code` in the standard library apply to all current targets. Files ending in `.kernel.code` apply to UEFI and freestanding builds. The `.uefi.code` suffix remains firmware-only. Unused functions are pruned.
+
+## Volatile memory
+
+Prefix a typed pointer dereference or indexed native scalar with `volatile`. It qualifies the individual access. For example, given a valid `Pointer<uint> device` the following reads and writes 32 bits.
+
+```text
+uint value = volatile device.value;
+volatile device[1] = value;
+```
+
+LLVM emits a volatile load or store at the native scalar width. A compound assignment performs a read followed by a separate write. Record and whole-buffer accesses are rejected. The caller must provide a valid, correctly mapped device address, required alignment and supported access width.
+
+| Mechanism | Guarantee or responsibility |
+| --- | --- |
+| Volatile access | Preserves individual observable accesses. Ordinary memory can still be reordered around them. |
+| [Atomic operations](#atomic-instructions) | Provide indivisible operations with the selected memory order for suitable shared memory. Volatile alone gives no thread safety. |
+| Compiler memory barrier | An inline BDSM memory clobber prevents compiler assumptions about memory across the block. It emits no hardware fence by itself. |
+| CPU fence | LFENCE, SFENCE and MFENCE impose processor-specific ordering on loads, stores or both. |
+| Device protocol | The driver must choose the memory type, ordering, access width, readbacks and completion checks required by the device. |
+
+## Firmware handoff
+
+Before leaving firmware, obtain a supported directly mapped GOP surface and reserve persistent storage for the [versioned boot information and final memory map](StandardLibrary/README.md#graphics-and-handoff). Successful ExitBootServices ends the lifetime of Boot Services and console protocols. Enter an independent kernel without returning to firmware. Phase 9.3 keeps the EFI image, active stack, map and boot data intact. A separate ELF loader, page tables, physical allocator and interrupt handling remain future work.

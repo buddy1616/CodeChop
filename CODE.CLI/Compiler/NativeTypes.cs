@@ -17,7 +17,7 @@ public sealed class NativeRecord(string name, NativeDeclContext syntax, Location
 public record NativeField(CodeType Type, int Offset, int Index);
 public sealed record NativeSignature(string Name, string Convention, Function Contract);
 public record NativeMember(Value Owner, NativeField Field) : Place(Field.Type);
-public record Indirect(Value Address, CodeType Item) : Place(Item);
+public record Indirect(Value Address, CodeType Item, bool Volatile = false) : Place(Item);
 public record AddressOf(Place Storage, CodeType Pointer) : Value(Pointer);
 public record ShiftPointer(Value Base, Value Delta, CodeType Pointer) : Value(Pointer);
 public record NativeCast(Value Source, CodeType Destination) : Value(Destination);

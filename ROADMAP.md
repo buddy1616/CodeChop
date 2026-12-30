@@ -8,7 +8,8 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 | 8.1 | Native pointers, reference parameters and explicit casts |
 | 9 | Native multithreading and concurrency |
 | 9.1 | Freestanding ELF objects and x64 UEFI applications |
-| 9.2 | Windows USB deployment for UEFI applications (current) |
+| 9.2 | Windows USB deployment for UEFI applications |
+| 9.3 | Inline BDSM, volatile access, GOP and Boot Services exit (current) |
 | 10 | Compiled CODE libraries, metadata and package management |
 | 11 | Automatic native binding generation from C headers and Win32 metadata |
 | 12 | Optional .NET runtime hosting and managed assembly interoperability |
@@ -20,10 +21,10 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 
 [Standalone targets](SPEC.md#standalone-targets) establish the first ChopOS building blocks. Phase 10 remains compiled CODE libraries. The following systems capabilities need separate design and validation.
 
-- Define volatile loads and stores for memory-mapped devices, including width, alignment, ordering and I/O barriers. Atomic operations alone cannot describe device access.
-- Design native CPU instruction bindings and a constrained inline assembly interface for port I/O, control registers, model-specific registers and CPU features. Specify clobbers and privilege requirements for [BDSM-86/64](docs/BDSM-x86.md). The [8-bit assembler](docs/BDSM.md) supplies syntax inspiration only.
+- Extend [BDSM-86/64](docs/BDSM-x86.md) only with validated privilege, feature, register and ordering contracts. Control registers, MSRs and mode transitions remain deferred. Specify device-specific cacheability and ordering.
+- Split the single-image [ChopOS](https://github.com/buddy1616/ChopOS) demo into a loader and independent kernel. Extend the versioned handoff with ACPI and module information.
 - Extend linking with custom section placement, linker scripts, address models, relocation rules, stack initialization, CPU entry stubs and a startup contract independent of the hosted runtime.
-- Establish a valid final memory map, boot-service handoff, physical allocator, virtual address space, page tables and fault handling.
+- Use the final firmware map to establish a physical allocator, virtual address space, page tables and fault handling.
 - Define interrupt entry and return ABIs, descriptor tables, saved CPU state, interrupt controllers and timer support.
 - Bring up additional processors, per-CPU data, TLS, context switching and a scheduler. Supply the existing thread and synchronization adapters with kernel implementations.
 

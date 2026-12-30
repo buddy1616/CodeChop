@@ -213,3 +213,41 @@ Each method synchronizes its own operation. Counts are snapshots. Values returne
 The caller owns successful allocations. Pair each with its matching release before returning to firmware. For the map, query with size zero and a null buffer, expect EFI_BUFFER_TOO_SMALL, allocate extra space for growth and retry if needed. Walk by the returned stride. Allocations and frees can invalidate the map key.
 
 These helpers require live boot services and valid console protocols. After successful ExitBootServices, stop using **all** of these wrappers, including console, event, delay, memory map and allocation calls. The [demo](../examples/Firmware/Hello.code) returns to firmware without exiting boot services.
+
+## X64 hardware
+
+[Processor.x64.code](Processor.x64.code) uses [inline BDSM](../docs/BDSM-x86.md) on all four x64 targets.
+
+- `X64.identify(uint leaf, uint subleaf)` returns a native CpuId with uint fields a, b, c and d for EAX, EBX, ECX and EDX. Query leaf zero for the highest basic leaf and consult processor documentation before requesting feature leaves.
+- `X64.hasTimestampCounter()` checks CPUID leaf 1 EDX bit 4. `X64.timestamp()` reads RDTSC into a ulong. Check feature availability and OS permission first. The counter is neither serialized nor a wall clock.
+- `X64.pause()` hints to the processor during a spin wait. `X64.loadFence()`, `X64.storeFence()` and `X64.memoryFence()` issue LFENCE, SFENCE and MFENCE. See [volatile memory](../SPEC.md#volatile-memory) for ordering limits.
+
+[Ports.kernel.code](Ports.kernel.code) is restricted to standalone builds. `X64.readPort8/16/32(port)` and `X64.writePort8/16/32(port, data)` use a ushort port and byte, ushort or uint data respectively. For example, the 16-bit read is `X64.readPort16(port)`. Only access a device you control using its specified protocol. A target name grants no I/O privileges. `X64.disableInterrupts()` and `X64.enableInterrupts()` operate on the current CPU. Enable interrupts only with valid handlers. `X64.halt()` executes HLT once and may resume. Use a loop for a terminal halt.
+
+## Graphics and handoff
+
+[Handoff.uefi.code](Handoff.uefi.code) binds LocateProtocol and ExitBootServices using the Microsoft x64 firmware ABI. All three functions below return EFI_STATUS. Check for zero before continuing.
+
+1. `Firmware.graphics(table, display)` locates GOP and copies current mode data to a caller-owned `Pointer<Display.Surface>`. It does not change the mode. EFI_UNSUPPORTED covers missing direct access, BLT-only modes and unsupported layouts.
+2. Allocate `sizeof(Firmware.BootInfo)` bytes of EfiLoaderData (type 2) and pass the typed pointer to `Firmware.prepareBoot(table, boot)`. It captures graphics, queries the map size and reserves a loader-data pool with 16 KiB of headroom.
+3. `Firmware.exitBootServices(handle, table, boot)` retrieves the map and calls the real exit slot with the image handle and current key. EFI_INVALID_PARAMETER triggers a fresh map and retry, up to four calls total. No allocation, console or other protocol calls intervene. A map exceeding capacity produces an error.
+4. Before any exit attempt, failure permits normal cleanup of successful allocations. After an attempt, even on failure, the demo uses only direct framebuffer access and halts. On success never return to UEFI, call Boot Services, or use firmware keyboard or console protocols.
+
+Version 1 contains version and structureBytes, the display snapshot, map pointer, allocation capacity, valid byte count, key, descriptor stride, descriptorVersion and attempted flag. The map retains all descriptor types, physical ranges, page counts and attributes. Iterate by stride, including any firmware padding. Retain reserved, runtime and device ranges and protect the entire live image, stack, boot record, map and framebuffer. The demo reclaims nothing. Future versions can append ACPI and module metadata.
+
+### Drawing directly
+
+[Framebuffer.kernel.code](Framebuffer.kernel.code) works without Boot Services. Pass a valid pointer to a Surface containing pixels, bytes, width, height, stride in pixels, format and channel masks. `Display.valid(s)` accepts 32-bit RGB (0), BGR (1) and bitmask (2) layouts with matching byte-aligned RGB or BGR channels. Maximum stride is 65535 and maximum height is 32768. The reported mapping must cover every scan line.
+
+Use `Display.rgb(s, red, green, blue)` with byte components to get a packed uint. Drawing takes that packed value as the last argument.
+
+| Call | Result |
+| --- | --- |
+| `Display.clear(s, color)` | Fill visible pixels, leaving stride padding untouched |
+| `Display.pixel(s, x, y, color)` | One volatile pixel write |
+| `Display.fill(s, x, y, width, height, color)` | Filled rectangle |
+| `Display.horizontal(s, x, y, length, color)` and `Display.vertical(s, x, y, length, color)` | Single-pixel lines |
+| `Display.character(s, x, y, code, scale, color)` | Original 5×7 bitmap glyph, scale 1–256 |
+| `Display.text(s, x, y, message, scale, color)` | Static ASCII string with six-column spacing |
+
+Coordinates begin at the top left. Invalid origins and dimensions are ignored. Drawing clips to the right and bottom edges. The initial font covers English letters, space and period. Other bytes draw a box.

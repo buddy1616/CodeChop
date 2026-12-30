@@ -80,6 +80,9 @@ public sealed partial class Compilation
             parser.RemoveErrorListeners();
             parser.AddErrorListener(listener);
             int before = Errors.Count;
+            foreach (var token in tokens.GetTokens().Where(t => t.Type == CodeLexer.BDSM_BLOCK))
+                if (!token.Text.TrimEnd().EndsWith("<<EOF", StringComparison.Ordinal))
+                    Errors.Add(new(new(file, token.Line, 1), "Unterminated BDSM block. Expected <<EOF"));
             var unit = parser.unit();
             foreach (var token in tokens.GetTokens().Where(t => t.Type == CodeLexer.DATA_BLOCK)) ReadData(token);
             if (Errors.Count != before) return;

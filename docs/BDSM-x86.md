@@ -1,23 +1,68 @@
 # BDSM-86/64 for CODE
 
-**Planned dialect.** CODE borrows the original BDSM instruction syntax for native hardware operations. The compiler will validate operands for the target architecture and lower operations through LLVM. The [original 8-bit assembler](BDSM.md), its numbered hardware endpoints and its binary format are outside the compilation path. Current CodeChop targets x64. Inline BDSM and 32-bit targets are future work.
+Phase 9.3 implements inline BDSM for all four x64 targets. CODE parses the directive, binds variables and lowers validated operations to LLVM inline assembly. There is no external BDSM executable or original CPU bytecode. The [8-bit reference](BDSM.md) describes a different processor. IA-32 register names below describe overlapping views available in long mode. No 32-bit target is provided.
+
+## Writing a block
+
+```text
+int result = 0;
+<<BDSM
+MOVE EAX, 40
+again:
+INC EAX
+CMP EAX, 42
+JNE again
+MOVE result, EAX
+<<EOF
+Terminal.sendLine(result);
+```
+
+Place a block inside a function, method or Freeball body. Opening and closing markers occupy their own lines with optional indentation. No trailing semicolon is required. Inside the block, semicolons introduce line comments. Write one instruction or label per line. Separate operands with a comma. Mnemonics and register names ignore case. CODE bindings and local labels are case-sensitive. Labels can be forward or backward references within one block.
+
+### Instruction set
+
+| Forms | Effects and restrictions |
+| --- | --- |
+| MOVE (MOV) dst, src | Writes dst without changing arithmetic flags. |
+| ADD, SUB, AND, OR, XOR dst, src | Read and modify dst, update arithmetic flags. |
+| INC, DEC dst | Modify dst and flags, preserving carry. |
+| NOT dst | Invert bits without changing flags. |
+| SHL (SHFL), SHR dst, count | Logical shift by CL or a decimal constant from zero through width minus one. x86 flag rules apply. |
+| CMP, TEST left, right | Set flags for subtraction or bitwise AND without writing either operand. Use a register or immediate on the right of TEST. |
+| JMP, JE/JZ, JNE/JNZ, JC/JNC, JA/JAE/JB/JBE, JG/JGE/JL/JLE/JNG/JNL, JO/JNO, JS/JNS, JP/JNP | Local branches. Use unsigned conditions for carry-based ordering and signed conditions for signed comparisons. |
+| NOOP (NOP), PAUSE | No data operands. PAUSE hints at a spin wait. |
+| CPUID | Reads EAX and when applicable ECX. Overwrites EAX, EBX, ECX and EDX. Query supported leaves first. |
+| RDTSC | Reads the timestamp counter into EDX:EAX. Requires TSC support and permission. It does not serialize execution. |
+| LFENCE, SFENCE, MFENCE | Load, store and full memory fences on x64. |
+| IN, OUT | Privileged port access using AL, AX or EAX and DX or an unsigned byte port. |
+| CLI, STI, HLT (HALT) | Privileged interrupt flag changes or halt. STI has an interrupt shadow. HLT may resume. |
+
+Branch aliases JUMP, JMPC, JPNC, JMPZ, JPNZ, JMPE, JPNE, JMPG, JPNG, JMPL and JPNL correspond to JMP, JC, JNC, JZ, JNZ, JE, JNE, JG, JNG, JL and JNL. IN, OUT, CLI, STI and HLT require a standalone target. Target selection grants no execution privileges. Use a dedicated emulator for privileged testing. x86 port permissions and the current privilege level still apply. HLT requires ring zero. Control-register and MSR access, processor mode changes, arbitrary assembly, stack operations, CALL, RET, branches to CODE, SIMD and original-device instructions such as KAOS are unsupported.
+
+### Binding and lowering
+
+Use native integer or char storage, typed or raw pointers, or integer and pointer fields of native records. Local, parameter, ref, capture and visible instance field lookup follows CODE scope. Register names take priority. Use a temporary to disambiguate. Managed values, bool, floating-point operands and whole records are unsupported. A pointer binding accesses the pointer itself. Dereference memory in CODE. Pointer arithmetic and lifetime inside assembly are the programmer's responsibility.
+
+Match widths exactly or convert in CODE first. Only one memory operand is allowed per instruction. Decimal immediates must fit the destination as signed or unsigned. A 64-bit operation other than a register MOV requires a sign-extended 32-bit immediate. High-byte registers cannot be paired with a REX operand or a variable binding. Stack and frame pointer families are reserved.
+
+Each block is a single side-effecting assembly statement with memory and flags clobbers. LLVM supplies storage addresses in separate general registers. Every referenced register family, including implicit outputs, is reserved for the entire block. This conservative strategy protects live CODE values and allows LLVM to save nonvolatile registers. With memory bindings, use at most 13 distinct storage addresses and register families combined. Initialize inputs inside the block and store results back before leaving. Register values and flags are unspecified on entry.
 
 ## Architecture-specific operands
 
-Keep the destination-first convention. Use architectural names as aliases for the inputs and outputs of hardware operations. Operand position and the instruction determine whether a register is read, written or both. The following examples illustrate proposed spellings only.
+Keep the destination-first convention. Use architectural names as aliases for the inputs and outputs of hardware operations. Operand position and the instruction determine whether a register is read, written or both. The examples below use x64 operand names.
 
-| Proposed form | Meaning |
+| Form | Meaning |
 | --- | --- |
 | `MOVE EAX, ECX` | Read ECX and write EAX. On x64 this clears the upper half of RAX. |
 | `MOVE RAX, RCX` | Transfer all 64 bits. Requires x64. |
 | `IN AL, DX` | Read a byte from the I/O port selected by DX into AL. |
 | `OUT DX, AL` | Write AL to the I/O port selected by DX. |
 
-A register alias identifies a processor register view. A macro can expand a longer operation into checked instructions. Keep device-specific port names in the platform or driver bindings. Validate widths, direction, privilege requirements and processor features after expansion. Report unsupported mnemonics and invalid operands at their source locations.
+A register alias identifies a processor register view. Use CODE functions to wrap longer sequences. Keep device-specific port names in the platform or driver bindings. Validate widths, direction, privilege requirements and processor features after expansion. Report unsupported mnemonics and invalid operands at their source locations.
 
 ## Porting from the 8-bit CPU
 
-The original `MOVE I3, O3` sends the ALU output to an LCD. Giving index 3 a single native register alias would turn this into a self-copy. BDSM-86/64 should reject the old numeric selectors. A port requires an explicit choice of operation.
+The original `MOVE I3, O3` sends the ALU output to an LCD. Giving index 3 a single native register alias would turn this into a self-copy. Numeric I/O selectors have no built-in binding. A port requires an explicit choice of operation.
 
 | Original hardware | Native counterpart |
 | --- | --- |
@@ -42,26 +87,9 @@ For the [first program](BDSM.md#assemble-a-first-program), the visible text oper
 
 Treat overlapping views as one register family. Writing EAX clears the upper half of RAX in 64-bit mode. Writing AX or AL preserves the other bits. AH, BH, CH and DH cannot appear in an instruction requiring a REX prefix. Avoid pinning B to BL by default because RBX is nonvolatile under both Microsoft x64 and System V AMD64.
 
-A first native binding could describe a 32-bit add as the following **constraint sketch**, independent of future CODE syntax.
-
-```text
-operation    add32
-left         uint, read/write, EAX
-right        uint, read, compiler-selected general register
-result       uint, same operand as left
-effects      arithmetic flags changed, no memory access
-```
-
-For inputs 5 and 7, CODE should see 12. The compiler must load the left operand before the operation and use the returned value afterwards. A later block cannot assume EAX still contains 12. Ordinary addition can use CODE arithmetic. A stronger reason for fixed bindings is CPUID, which reads EAX and, for relevant leaves, ECX, then writes EAX, EBX, ECX and EDX. Model all four outputs even if the caller consumes only one.
-
-- Record input, output, read/write, tied and early-clobber operands, register widths, flags, memory effects and observable side effects. Reject overlapping independent outputs. Preserve live values across clobbers. A compiler memory barrier alone does not provide a CPU fence.
 - Preserve the target ABI. UEFI and Windows x64 use RCX, RDX, R8 and R9 for the first four integer argument positions and require caller shadow space. System V AMD64 uses RDI, RSI, RDX, RCX, R8 and R9 for the first six integer arguments. Keep stack alignment and nonvolatile registers intact. Do not permit arbitrary stack-pointer writes or untracked branches out of a block.
 - Treat carry and borrow as explicit dependencies. Keep a flag producer and consumer together or materialize the flag as a value. Separate zero, equality, signed ordering and unsigned ordering.
 - Distinguish registers, port I/O and memory-mapped I/O. x86 IN and OUT address a separate 16-bit port space with an immediate byte or DX and transfer through AL, AX or EAX. A BDSM index is never a port number by default. MMIO uses a mapped device address, documented access width and appropriate ordering.
 - Gate port operations by privilege and I/O permissions. Control registers, model-specific registers and HLT require dedicated privileged operations and feature checks. Do not translate RSET, HALT or KAOS by spelling alone. A firmware image and a kernel have different service and ownership constraints.
-
-## Before implementation
-
-Specify native instructions against the processor manuals. For native tests, verify optimized and unoptimized code, register overlap diagnostics, ABI preservation and observable I/O ordering. Use an emulator for privileged operations.
 
 Architecture references include the [Intel software developer manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html), [Microsoft x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention), [System V AMD64 ABI](https://gitlab.com/x86-psABIs/x86-64-ABI) and [LLVM inline assembly constraints](https://llvm.org/docs/LangRef.html#inline-assembler-expressions).

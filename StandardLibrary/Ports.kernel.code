@@ -1,0 +1,65 @@
+namespace X64 {
+    void halt() {
+        <<BDSM
+        HLT
+        <<EOF
+    }
+    void enableInterrupts() {
+        <<BDSM
+        STI
+        <<EOF
+    }
+    void disableInterrupts() {
+        <<BDSM
+        CLI
+        <<EOF
+    }
+    byte readPort8(ushort port) {
+        byte result;
+        <<BDSM
+        MOVE DX, port
+        IN AL, DX
+        MOVE result, AL
+        <<EOF
+        return result;
+    }
+    void writePort8(ushort port, byte data) {
+        <<BDSM
+        MOVE DX, port
+        MOVE AL, data
+        OUT DX, AL
+        <<EOF
+    }
+    ushort readPort16(ushort port) {
+        ushort result;
+        <<BDSM
+        MOVE DX, port
+        IN AX, DX
+        MOVE result, AX
+        <<EOF
+        return result;
+    }
+    void writePort16(ushort port, ushort data) {
+        <<BDSM
+        MOVE DX, port
+        MOVE AX, data
+        OUT DX, AX
+        <<EOF
+    }
+    uint readPort32(ushort port) {
+        uint result;
+        <<BDSM
+        MOVE DX, port
+        IN EAX, DX
+        MOVE result, EAX
+        <<EOF
+        return result;
+    }
+    void writePort32(ushort port, uint data) {
+        <<BDSM
+        MOVE DX, port
+        MOVE EAX, data
+        OUT DX, EAX
+        <<EOF
+    }
+}

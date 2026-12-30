@@ -1,0 +1,127 @@
+// Direct, 32-bit GOP surfaces. All drawing coordinates are in pixels.
+namespace Display {
+    native struct Masks { uint red; uint green; uint blue; uint reserved; }
+    native struct Surface {
+        Pointer<uint> pixels;
+        nuint bytes;
+        int width;
+        int height;
+        int stride;
+        uint format;
+        Masks masks;
+    }
+
+    bool valid(Pointer<Surface> s) {
+        if (s.value.pixels == null || s.value.width <= 0 || s.value.height <= 0 ||
+            s.value.stride < s.value.width || s.value.stride > 65535 || s.value.height > 32768 ||
+            (nuint)(s.value.stride * s.value.height) > s.value.bytes / (nuint)4) { return false; }
+        if (s.value.format < 2U) { return true; }
+        let m = s.value.masks;
+        return s.value.format == 2U && m.green == 65280U &&
+            ((m.red == 255U && m.blue == 16711680U) || (m.blue == 255U && m.red == 16711680U));
+    }
+    // Convert RGB components once per color. Drawing methods take packed colors.
+    uint rgb(Pointer<Surface> s, byte red, byte green, byte blue) {
+        if (s.value.format == 0U || (s.value.format == 2U && s.value.masks.red == 255U)) {
+            return (uint)red + (uint)green * 256U + (uint)blue * 65536U;
+        }
+        return (uint)blue + (uint)green * 256U + (uint)red * 65536U;
+    }
+    void fill(Pointer<Surface> s, int x, int y, int width, int height, uint color) {
+        if (!valid(s) || x < 0 || y < 0 || x >= s.value.width || y >= s.value.height ||
+            width <= 0 || height <= 0) { return; }
+        if (width > s.value.width - x) { width = s.value.width - x; }
+        if (height > s.value.height - y) { height = s.value.height - y; }
+        let pixels = s.value.pixels;
+        for (int row = 0; row < height; row++) {
+            int start = (row + y) * s.value.stride + x;
+            for (int col = 0; col < width; col++) {
+                volatile pixels[start + col] = color;
+            }
+        }
+    }
+    void clear(Pointer<Surface> s, uint color) { fill(s, 0, 0, s.value.width, s.value.height, color); }
+    void pixel(Pointer<Surface> s, int x, int y, uint color) { fill(s, x, y, 1, 1, color); }
+    void horizontal(Pointer<Surface> s, int x, int y, int length, uint color) { fill(s, x, y, length, 1, color); }
+    void vertical(Pointer<Surface> s, int x, int y, int length, uint color) { fill(s, x, y, 1, length, color); }
+
+    // Original 5 by 7 font. Each decimal pair is one row, top row first.
+    private ulong glyph(int c) {
+        if (c == 65) { return 14171731171717UL; } // A
+        if (c == 66) { return 30171730171730UL; } // B
+        if (c == 67) { return 15161616161615UL; } // C
+        if (c == 68) { return 30171717171730UL; } // D
+        if (c == 69) { return 31161630161631UL; } // E
+        if (c == 70) { return 31161630161616UL; } // F
+        if (c == 71) { return 15161619171715UL; } // G
+        if (c == 72) { return 17171731171717UL; } // H
+        if (c == 73) { return 14040404040414UL; } // I
+        if (c == 74) { return 07020202021812UL; } // J
+        if (c == 75) { return 17182024201817UL; } // K
+        if (c == 76) { return 16161616161631UL; } // L
+        if (c == 77) { return 17272121171717UL; } // M
+        if (c == 78) { return 17252521191917UL; } // N
+        if (c == 79) { return 14171717171714UL; } // O
+        if (c == 80) { return 30171730161616UL; } // P
+        if (c == 81) { return 14171717211813UL; } // Q
+        if (c == 82) { return 30171730201817UL; } // R
+        if (c == 83) { return 15161614010130UL; } // S
+        if (c == 84) { return 31040404040404UL; } // T
+        if (c == 85) { return 17171717171714UL; } // U
+        if (c == 86) { return 17171717171004UL; } // V
+        if (c == 87) { return 17171721212110UL; } // W
+        if (c == 88) { return 17171004101717UL; } // X
+        if (c == 89) { return 17171004040404UL; } // Y
+        if (c == 90) { return 31010204081631UL; } // Z
+        if (c == 97) { return 00001401151715UL; } // a
+        if (c == 98) { return 16163017171730UL; } // b
+        if (c == 99) { return 00001516161615UL; } // c
+        if (c == 100) { return 01011517171715UL; } // d
+        if (c == 101) { return 00001417311615UL; } // e
+        if (c == 102) { return 06080830080808UL; } // f
+        if (c == 103) { return 00151717150114UL; } // g
+        if (c == 104) { return 16163017171717UL; } // h
+        if (c == 105) { return 04001204040414UL; } // i
+        if (c == 106) { return 02000602021812UL; } // j
+        if (c == 107) { return 16161820242018UL; } // k
+        if (c == 108) { return 12040404040414UL; } // l
+        if (c == 109) { return 00002621212117UL; } // m
+        if (c == 110) { return 00003017171717UL; } // n
+        if (c == 111) { return 00001417171714UL; } // o
+        if (c == 112) { return 00301717301616UL; } // p
+        if (c == 113) { return 00151717150101UL; } // q
+        if (c == 114) { return 00002225161616UL; } // r
+        if (c == 115) { return 00001516140130UL; } // s
+        if (c == 116) { return 08083008080806UL; } // t
+        if (c == 117) { return 00001717171715UL; } // u
+        if (c == 118) { return 00001717171004UL; } // v
+        if (c == 119) { return 00001717212110UL; } // w
+        if (c == 120) { return 00001710041017UL; } // x
+        if (c == 121) { return 00171717150114UL; } // y
+        if (c == 122) { return 00003102040831UL; } // z
+        if (c == 46) { return 00000000000404UL; } // .
+        if (c == 32) { return 00000000000000UL; } // space
+        return 31171717171731UL;
+    }
+    void character(Pointer<Surface> s, int x, int y, int c, int scale, uint color) {
+        if (!valid(s) || x < 0 || y < 0 || x >= s.value.width || y >= s.value.height || scale < 1 || scale > 256) { return; }
+        let bits = glyph(c);
+        for (int row = 6; row >= 0; row--) {
+            int line = (int)(bits % 100UL);
+            bits = bits / 100UL;
+            for (int col = 4; col >= 0; col--) {
+                if (line % 2 != 0) { fill(s, x + col * scale, y + row * scale, scale, scale, color); }
+                line = line / 2;
+            }
+        }
+    }
+    void text(Pointer<Surface> s, int x, int y, string message, int scale, uint color) {
+        if (!valid(s) || scale < 1 || scale > 256 || x < 0) { return; }
+        int i = 0;
+        while (x < s.value.width && message[i] != 0) {
+            character(s, x, y, message[i], scale, color);
+            x += 6 * scale;
+            i++;
+        }
+    }
+}
