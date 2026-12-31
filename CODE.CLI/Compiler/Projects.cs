@@ -6,6 +6,8 @@ namespace CODE.Compiler;
 public record BuildOptions(bool EmitIr = false, bool NoStdlib = false, string? Stdlib = null,
     string? Target = null, string? BootDirectory = null, string? Output = null)
 {
+    internal PackageOptions Packages { get; init; } = new();
+    internal string? PackageFingerprint { get; init; }
     internal Action<string>? Status { get; init; }
     internal Action<string[]>? Resolved { get; init; }
     internal Action<NativeTarget, IEnumerable<string>>? BeforeCompile { get; init; }
@@ -31,11 +33,13 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
     Dependency[]? CompiledReferences = null, Dictionary<string,string>? NativeExports = null,
     bool GenerateHeader = false, string Version = "1.0.0",
     bool ExportGenericTemplates = false, string[]? Specializations = null, string[]? TemplateDependencies = null,
-    Dependency[]? ProjectReferences = null, string[]? LibrarySearchPaths = null)
+    Dependency[]? ProjectReferences = null, string[]? LibrarySearchPaths = null,
+    string? PackageId = null, string? Description = null, string[]? PackageFiles = null,
+    Dictionary<string,string>? PackageSources = null, PackageReference[]? PackageReferences = null)
 {
     public const string Hello = "Terminal.sendLine(\"Hello, World!\");";
     public const string Template = "class Program {\n    void main() {\n        " + Hello + "\n    }\n}\n";
-    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
         AllowDuplicateProperties = false,

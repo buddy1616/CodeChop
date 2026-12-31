@@ -1,0 +1,6 @@
+{
+  "outputName": "App",
+  "entryPoint": "Freeball",
+  "packageSources": {"local": "../Repository"},
+  "packageReferences": [{"id":"buddy.display","version":"1.0.0","source":"local"}]
+}

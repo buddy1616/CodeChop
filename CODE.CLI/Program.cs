@@ -20,6 +20,11 @@ const string usage = """
       replaces it with a 30 GiB partition. -noformat updates existing FAT32 only.
       Requires administrator access. Unsigned images may fail Secure Boot.
     -o PATH sets the artifact path (startup project for solutions).
+    codec pack [project|solution] [--target name] [--output directory]
+    codec restore [project|solution] [--target name] [--offline] [--locked|--update]
+    codec package publish archive.codepkg --repository directory
+    codec package add id --version range [--source name] [--project file.codeproj]
+    codec package remove id | list | search term [--source name] [--project file.codeproj]
     codec new path/name.codeproj [--freeball]
     """;
 
@@ -37,8 +42,9 @@ try
     }
 
     if (args.Length == 0) throw new ArgumentException(usage);
+    if (args[0] == "package") return Packages.Command(args[1..]);
     var action = "build";
-    if (args[0] is "build" or "run" or "rebuild" or "clean" or "dependencies")
+    if (args[0] is "build" or "run" or "rebuild" or "clean" or "dependencies" or "restore" or "pack")
     {
         action = args[0];
         args = args[1..];
@@ -47,20 +53,16 @@ try
     int separator = action == "run" ? Array.IndexOf(args, "--") : -1;
     string[] arguments = separator < 0 ? [] : args[(separator + 1)..];
     if (separator >= 0) args = args[..separator];
-    if (args.Length == 0)
+    var requests = new PackageOptions();
+    if (action is "pack" or "restore")
+        requests = Packages.Parse(action, ref args);
+    if (args.Length == 0) args = [Packages.Discover(action)];
+    if (action is "pack" or "restore")
     {
-        string[] Find(string extension) =>
-            Directory.EnumerateFiles(Environment.CurrentDirectory, "*." + extension).Take(2).ToArray();
-
-        var solutions = Find("codesln");
-        var extension = solutions.Length > 0 ? "codesln" : "codeproj";
-        var matches = solutions.Length > 0 ? solutions : Find(extension);
-        args = matches.Length switch
-        {
-            0 => throw new ArgumentException("No .codeproj or .codesln file found in the current directory."),
-            1 => matches,
-            _ => throw new ArgumentException($"Multiple .{extension} files found. Specify one with codec {action} <file.{extension}>.")
-        };
+        if (args.Length != 1 || Path.GetExtension(args[0]) is not (".codeproj" or ".codesln"))
+            throw new ArgumentException(usage);
+        await Project.Build(args[0], action, new BuildOptions(Target: requests.Target) { Packages = requests, Status = Console.WriteLine });
+        return 0;
     }
 
     var usb = UsbOptions.Parse(ref args, action);
