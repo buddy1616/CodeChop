@@ -3,7 +3,7 @@ using CODE.Deployment;
 
 const string usage = """
     codec [build|rebuild|run] file.code [more.code ...] [-o output]
-    codec build|run    Build or run the single .codeproj in the current directory.
+    codec build|run    Use the single .codesln in the current directory, otherwise the single .codeproj.
     codec build|rebuild|clean|run|dependencies file.codeproj|file.codesln
     Append -- args... to run to pass program arguments.
     Build options: --emit-ir  --stdlib DIR | --no-stdlib
@@ -49,12 +49,17 @@ try
     if (separator >= 0) args = args[..separator];
     if (args.Length == 0 && action is "build" or "run")
     {
-        var projects = Directory.EnumerateFiles(Environment.CurrentDirectory, "*.codeproj").Take(2).ToArray();
-        args = projects.Length switch
+        string[] Find(string extension) =>
+            Directory.EnumerateFiles(Environment.CurrentDirectory, "*." + extension).Take(2).ToArray();
+
+        var solutions = Find("codesln");
+        var extension = solutions.Length > 0 ? "codesln" : "codeproj";
+        var matches = solutions.Length > 0 ? solutions : Find(extension);
+        args = matches.Length switch
         {
-            0 => throw new ArgumentException("No .codeproj file found in the current directory."),
-            1 => projects,
-            _ => throw new ArgumentException($"Multiple .codeproj files found. Specify one with codec {action} <file.codeproj>.")
+            0 => throw new ArgumentException("No .codeproj or .codesln file found in the current directory."),
+            1 => matches,
+            _ => throw new ArgumentException($"Multiple .{extension} files found. Specify one with codec {action} <file.{extension}>.")
         };
     }
 

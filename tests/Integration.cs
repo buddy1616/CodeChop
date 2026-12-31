@@ -22,6 +22,7 @@ try
         Processes.Run(loose, "dotnet", [cli, .. arguments]);
     var nestedDirectory = Directory.CreateDirectory(Path.Combine(loose, "Nested")).FullName;
     Project.Save(Path.Combine(nestedDirectory, "Ignored.codeproj"), new Project("Ignored"));
+    Project.Save(Path.Combine(nestedDirectory, "Ignored.codesln"), new Solution(["Ignored.codeproj"], "Ignored.codeproj"));
     var missingProject = await Codec("build");
     Check(missingProject.Exit != 0 && missingProject.Output.Contains("No .codeproj"), "build ignores nested projects");
     var missingRun = await Codec("run");
@@ -41,6 +42,30 @@ try
     var localArgs = await Codec("run", "--", "two words");
     Check(localArgs.Exit == 0 && localArgs.Output.Trim() == "two words", "run forwards arguments to the discovered project");
     File.WriteAllText(hello, Project.Hello);
+    var startup = Directory.CreateDirectory(Path.Combine(root, "Startup")).FullName;
+    var startupFile = Path.Combine(startup, "App.codeproj");
+    Project.Save(startupFile, new Project("Startup", "Freeball"));
+    File.WriteAllText(Path.Combine(startup, "Main.code"), "Terminal.sendLine(123);");
+    var relative = Path.GetRelativePath(loose, startupFile);
+    var localSolution = Path.Combine(loose, "My Solution.codesln");
+    Project.Save(localSolution, new Solution([relative], relative));
+    var solutionBuild = await Codec("build");
+    Check(solutionBuild.Exit == 0 && Path.GetFileNameWithoutExtension(solutionBuild.Output.Trim().Split('\n')[^1]) == "Startup",
+          "build prefers a local solution over a project");
+    var solutionRun = await Codec("run");
+    Check(solutionRun.Exit == 0 && solutionRun.Output.Trim() == "123", "run prefers the solution startup project");
+    var second = Path.Combine(loose, "Second.codesln");
+    File.Copy(localSolution, second);
+    foreach (var command in new[] { "build", "run" })
+    {
+        var ambiguous = await Codec(command);
+        Check(ambiguous.Exit != 0 && ambiguous.Output.Contains($"codec {command} <file.codesln>"),
+              command + " rejects ambiguous solutions even with a single project");
+    }
+    var explicitRun = await Codec("run", "My Project.codeproj");
+    Check(explicitRun.Exit == 0 && explicitRun.Output.Trim() == "Hello, World!", "explicit project overrides discovery");
+    File.Delete(second);
+    File.Delete(localSolution);
     Project.Save(Path.Combine(loose, "Other.codeproj"), new Project("Other"));
     var ambiguousProject = await Codec("build");
     Check(ambiguousProject.Exit != 0 && ambiguousProject.Output.Contains("Multiple .codeproj"),
