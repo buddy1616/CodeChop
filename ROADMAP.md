@@ -11,7 +11,8 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 | 9.2 | Windows USB deployment for UEFI applications |
 | 9.3 | Inline BDSM, volatile access, GOP and Boot Services exit |
 | 9.4 | Fixed-address ELF kernels, two-image USB deployment and physical pages |
-| 10 | Native compiled libraries, metadata ABI 1 and C exports (current) |
+| 10 | Native compiled libraries, metadata ABI 1 and C exports |
+| 10.0.1 | ABI 2 inheritance, exception propagation, concurrency and generic libraries (current) |
 | 11 | Automatic native binding generation from C headers and Win32 metadata |
 | 12 | Optional .NET runtime hosting and managed assembly interoperability |
 | 13 | Cross-platform GUI and graphics |

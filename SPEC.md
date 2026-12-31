@@ -1,4 +1,4 @@
-# CODE language specification · Phase 10
+# CODE language specification · Phase 10.0.1
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -30,10 +30,11 @@ record types, enums, constants and simple def aliases explicitly. Include
 referenced interface types, including private field layout dependencies.
 A class retains member access rules, superclass aliases, constructors and
 dispatch slots. Exporting a class never grants CODE access to private members.
-Implementation dependencies need no separate export. Generic exports, inline
-data exports, re-exporting external declarations, downstream inheritance from
-imported classes and exporting constrained signatures are unsupported in ABI 1.
-Export all concrete subclasses allocated behind exported base types.
+Consumers may inherit from compiled classes. Protected access, automatic
+overrides and independent superclass views follow the ordinary language rules.
+Use `specializations` for closed generic exports or `exportGenericTemplates`
+to distribute bodies of generic declarations for native specialization.
+See [ABI 2 contracts, options and limitations](docs/library-abi.md).
 
 List project-relative paths in `compiledReferences`, including transitive
 dependencies. Use the normal qualified, suffix or scoped def lookup rules.
@@ -44,25 +45,25 @@ lifetime of every value. Linux uses a SONAME and an origin-relative search
 path. Static consumers link archive members at final link time. Supply any
 additional third-party linker inputs and deployment files at final link too.
 
-### Metadata and ABI 1
+### Metadata and ABI 2
 
 The UTF-8 JSON root contains `interface`, `artifacts` (filename to SHA-256)
 and `nativeDependencies` (native library to symbols). Interface format 1
 records ABI, target, architecture, profile, identity, version, default namespace,
 exports, native mappings, ownership, convention and dependency fingerprints.
-The declarations array uses CODE declaration grammar with empty implementation
+Except for opt-in open templates, the declarations array uses CODE declaration grammar with empty implementation
 blocks. Semicolons retain abstract contracts. Constructor chains, executable
 bodies and field initializers reside in machine code. Layout records give
 field order, native offsets and alignment, base edges, method slots and
 signatures. Import reconstructs the declarations and checks the resolved layout.
-A CODE_ABI1_ marker encodes SHA-256 of the compiler's compact JSON interface.
+A CODE_ABI2_ marker encodes SHA-256 of the compiler's compact JSON interface.
 Dependency fingerprints pin exact interfaces including library version.
 Preserve compiler-produced metadata unchanged. Unknown schema members,
 incompatible targets, versions, profiles and mismatched binaries require a
-rebuild. Hashes check consistency only. Use trusted native libraries. ABI 1 is
+rebuild. Hashes check consistency only. Use trusted native libraries. ABI 2 is
 experimental and future compiler versions may require a new ABI.
 
-CODE calls use the target x64 convention with a receiver first. Entry symbols
+Hosted CODE calls across modules pass the thread context before the optional receiver. Entry symbols
 use the first 128 bits of SHA-256 over library identity and resolved signature.
 Arguments are borrowed, mutable parameter slots retain their contents, and
 counted results transfer one reference. Allocations use the same process CRT
@@ -72,8 +73,8 @@ and call base constructors in declaration order. Each naturally aligned view
 contains root and table pointers, its field aggregate (one byte if empty),
 then its direct base views in order. Repeated bases retain distinct views.
 Each 16-byte table entry pairs a function pointer with a root-relative receiver
-offset. Slot zero holds the allocating module's field destructor and a concrete
-type ID derived from the first 64 bits of SHA-256 of the qualified class name.
+offset. Slot zero holds the allocating module's field destructor and a type lookup function.
+Queries use an ID derived from the first 64 bits of SHA-256 of the qualified class name.
 The last owner invokes that destructor through the root and frees the header
 through the shared CRT. This also applies to a final release in a different module.
 
@@ -85,15 +86,12 @@ pointers, native records or native scalar function pointers. Managed values
 and ref parameters require explicit user wrappers. Native wrappers implement
 Microsoft x64 or System V AMD64 including narrow integer extension, register
 classification and hidden result storage. Windows DLLs have no entry routine.
-Library calls require no explicit initialization. Serialize entry to a module
-using diagnostics or exceptions because its diagnostic state is module-local.
-Creating CODE workers and registering managed callbacks inside libraries are
-unsupported. Retrieve process arguments in the application.
-
-Exceptions cannot propagate through an ABI boundary. Catch errors inside
-the library and return an explicit status to callers. A pending unhandled
-exception at an export prints a diagnostic and terminates the process with
-exit code 1. A caller catch cannot intercept it. Do not unwind a foreign
+Library calls require no explicit initialization. Thread-local contexts
+support concurrent and nested callers, CODE workers and callbacks. Retrieve
+process arguments in the application. Exceptions propagate through CODE calls
+and virtual dispatch, including application overrides. At a native export an
+uncaught exception prints a diagnostic and exits with status 1. Catch failures
+inside the export to return an explicit status. Do not unwind a foreign
 exception through CODE.
 
 ## Names and declarations

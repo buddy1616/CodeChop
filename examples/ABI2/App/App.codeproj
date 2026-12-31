@@ -1,0 +1,4 @@
+{
+  "outputName":"App", "target":"linux-x64", "entryPoint":"Freeball",
+  "compiledReferences":["../Core/bin/linux-x64/Core.codemeta","../Branch/bin/linux-x64/Branch.codemeta"]
+}

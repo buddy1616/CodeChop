@@ -85,7 +85,7 @@ public record Invoke(Function Target, Value[] Arguments, Value? Receiver = null,
 public record Refine(Value Source, CodeType Target) : Value(Target);
 public record Inspect(Value Source, Formula Test) : Value(Kind.Bool);
 public record Route(View Path, Function? Method = null, Field? Field = null);
-public record ProjectView(Value Source, ClassDef Target, Dictionary<ClassDef, Route> Routes) : Value(Target.Type);
+public record ProjectView(Value Source, ClassDef Target, Dictionary<ClassDef, Route> Routes, Route[] Choices) : Value(Target.Type);
 public record Adjust(Value Source, View Path, bool Qualified = false) : Value(Path.Class.Type);
 public record FieldInit(Field Field, View? Path, Value Value);
 public record Construct(ClassDef Class, Function Constructor, Value[] Arguments) : Value(Class.Type)

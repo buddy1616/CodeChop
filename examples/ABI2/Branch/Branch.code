@@ -1,0 +1,22 @@
+namespace Branch {
+    class Right : Root {
+        Right(int seed) : Root(seed) {}
+        int readValue() { return base.readValue() + bias; }
+        T repeat<T>(T item) { return item; }
+    }
+    Right createRight(int seed) { return new Right(seed); }
+    int through(Right item) { return Core.invoke(item); }
+    void forward(string message, int[] flags) {
+        try { Core.raiseFault(message); }
+        catch (Fault ex) { flags[0]++; throw; }
+        finally { flags[0]++; }
+    }
+    private void touch() {}
+    class Wrap<T> {
+        T item;
+        Wrap(T x) { item = x; }
+        T unwrap() { return item; }
+    }
+    T identity<T>(T item) { touch(); return item; }
+    int requireRoot<T : Root>(T obj) { return obj.dispatch(); }
+}

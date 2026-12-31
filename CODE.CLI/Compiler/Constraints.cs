@@ -57,7 +57,7 @@ public sealed partial class Compilation
                     routes.Add(cls, paths[0]);
                 }
             });
-            return new(source, choices[0].Path.Class, routes);
+            return new(source, choices[0].Path.Class, routes, choices);
         }
 
         Value BooleanField(ParserRuleContext node, Value source, string name)

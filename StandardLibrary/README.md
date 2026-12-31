@@ -305,8 +305,18 @@ Hosted library builds resolve ordinary standard library sources at compile time.
 Reachable helpers are linked into the module. Consumers need the library's
 metadata and artifacts and their own normal compiler installation. Freestanding
 archives retain the restricted standalone profile. Keep hosted collections,
-exceptions and closures behind the module interface. Use native records,
+exceptions and closures behind foreign entry points. Use native records,
 scalar callbacks and caller-owned buffers for foreign interfaces. Catch
 recoverable exceptions inside an exported operation before returning a status.
 See the [ABI and restrictions](../SPEC.md#compiled-libraries) and
 [CODE and C clients](../examples/Libraries/README.md).
+
+### ABI 2 library use
+
+The standard Exceptions hierarchy has the same type identities across hosted
+modules. CODE callers can catch custom exported subclasses or their standard
+bases. Rethrow retains the original location. Concurrent CODE calls use separate
+thread contexts. Thread, managed closures and registered callbacks can run
+inside libraries. Join workers and release callback registrations before their
+code or data can become unavailable. Protect shared fields with normal locks
+or atomics. See the [ABI 2 contracts](../docs/library-abi.md).

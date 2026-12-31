@@ -27,7 +27,8 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
     string OutputType = "Exe", string DefaultNamespace = "main", LibraryReference[]? References = null,
     string? BootDirectory = null, string[]? Exports = null, ulong? LoadAddress = null,
     string[]? CompiledReferences = null, Dictionary<string,string>? NativeExports = null,
-    bool GenerateHeader = false, string Version = "1.0.0")
+    bool GenerateHeader = false, string Version = "1.0.0",
+    bool ExportGenericTemplates = false, string[]? Specializations = null, string[]? TemplateDependencies = null)
 {
     public const string Hello = "Terminal.sendLine(\"Hello, World!\");";
     public const string Template = "class Program {\n    void main() {\n        " + Hello + "\n    }\n}\n";
@@ -100,7 +101,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
                 throw new InvalidDataException($"Unsupported {action} or output override for {p.OutputType} on {target.Name}");
             target = target with { Extension = p.OutputType == "StaticLibrary" ? target.Windows ? ".lib" : ".a" : target.Windows ? ".dll" : ".so" };
         }
-        else if (p.NativeExports != null || p.GenerateHeader) throw new InvalidDataException("Native exports require a library");
+        else if (p.NativeExports != null || p.GenerateHeader || p.ExportGenericTemplates || p.Specializations != null || p.TemplateDependencies != null) throw new InvalidDataException("Native exports require a library");
         bool kernel = p.OutputType == "Kernel";
         if (kernel && target != NativeTarget.Bare || !kernel && p.LoadAddress != null)
             throw new InvalidDataException("Kernel output and loadAddress require a freestanding-x64 Kernel project");

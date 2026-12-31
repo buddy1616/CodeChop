@@ -1,0 +1,47 @@
+class Child : Left {
+    Child(int n) : Left(n) {}
+    int readValue() { return base.readValue() + bias; }
+}
+class Diamond : Left as left, Right as right {
+    Diamond() : Left(10), Right(20) {}
+    int readValue() { return left.value + right.value; }
+}
+class AppFault : Fault { AppFault(string text) : Fault(text) {} }
+void check(bool valid) { if (!valid) { throw new Exception("ABI check failed"); } }
+void runCheck(int id, Child child) {
+    let message = "thread " + id;
+    for (int i = 0; i < 50; i++) {
+        check(Core.invoke(child) == 42);
+        let flags = [0];
+        try { Branch.forward(message, flags); }
+        catch (Fault ex) {
+            check(flags[0] == 2 && ex.message == message && ex.location.contains("Core.code"));
+            continue;
+        }
+        throw new Exception("missed catch");
+    }
+}
+let child = new Child(40);
+Root parent = child;
+check(parent is Child && (Child)parent == child && Core.invoke(child) == 42);
+let diamond = new Diamond();
+Root first = diamond.left;
+Root second = diamond.right;
+check(first == second && first.value == 10 && second.value == 20);
+check(diamond.right.readValue() == 22 && through(diamond) == 30);
+check(Core.capture(() => { throw new AppFault("callback"); }) == "callback");
+check(Core.capture(() => { Core.raiseFault("nested"); }) == "nested");
+check(Core.worker(8) == 8);
+check(Core.compute((int n) => n + 2) == 42);
+check(Core.asLeft(child) == 40 && Core.callbackTest(40) == 42);
+check(Core.boxed(42).get() == 42 && createRight(3).repeat(42) == 42);
+check(new Box<int>(42).get() == echo(42) && child.copy(5) == 5);
+check(new Wrap<string>("ok").unwrap() == identity("ok"));
+check(diamond.right.repeat(10) == 10 && requireRoot(child) == 42);
+let one = new Thread(() => { runCheck(1, child); });
+let two = new Thread(() => { runCheck(2, child); });
+one.start();
+two.start();
+one.join();
+two.join();
+Terminal.sendLine("abi2-ok");

@@ -77,6 +77,8 @@ public sealed partial class Compilation
     bool Accessible(string name, string caller)
     {
         if (name == "" || !policies.TryGetValue(name, out var rule)) return true;
+        if (hiddenDependencies.Count != 0 && hiddenDependencies.TryGetValue(name.Split('#')[0],out var origin) && binding && activeSource != origin)
+            return false;
         var parent = Parent(name);
         if (rule.Own == Access.Global) return true;
         if (rule.Own == Access.Public) return Accessible(parent, caller);
@@ -89,6 +91,8 @@ public sealed partial class Compilation
     }
     void Check(string name, string caller, Location at)
     {
+        if (hiddenDependencies.Count != 0 && hiddenDependencies.TryGetValue(name.Split('#')[0], out var origin) && origin != at.File)
+            throw new BindingError(new(at, "Inaccessible template dependency " + name));
         if (!Accessible(name, caller)) throw new BindingError(new(at, $"Inaccessible declaration {name} from {caller}"));
     }
 

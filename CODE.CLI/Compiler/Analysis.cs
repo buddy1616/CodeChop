@@ -34,6 +34,7 @@ public sealed partial class Compilation
     readonly HashSet<Function> library = [];
     internal bool IsLibrary(Function f) => library.Contains(f);
     string file = "";
+    string activeSource = "";
     Location At(ParserRuleContext node) => new(file, node.Start.Line, node.Start.Column + 1);
     void Error(ParserRuleContext node, string message) => Errors.Add(new(At(node), message));
 
@@ -141,7 +142,8 @@ public sealed partial class Compilation
 
         Entry = new(defaultSpace + ".#entry", start, Kind.Void, [], null, null);
         mode ??= top.Length > 0 ? "Freeball" : "Standard";
-        if (modules != null) BindModules(modules);
+        try { if (modules != null) BindModules(modules); }
+        catch (BindingError error) { Errors.Add(error.Diagnostic); return; }
         if (modules?.Building == true) Entry.Calls.UnionWith(modules.Boundaries);
         else if (!target.Hosted) NativeRoots(mode, exports, start);
         else if (mode == "Standard")
@@ -179,7 +181,8 @@ public sealed partial class Compilation
             foreach (var cls in fields)
             {
                 initialized.Add(cls);
-                if (Imported(cls.Initialize.At.File)) continue;
+                if (Shared.Contains(cls) && Imported(cls.Initialize.At.File)) continue;
+                activeSource = cls.Initialize.At.File;
                 bodyDepth = classDepth.GetValueOrDefault(cls);
                 environment = classArguments.GetValueOrDefault(cls) ?? [];
                 try { new Binder(this, cls.Initialize).Initialize(cls, initializers[cls]); }
@@ -188,7 +191,8 @@ public sealed partial class Compilation
             foreach (var fn in pending)
             {
                 bound.Add(fn);
-                if (Imported(fn.At.File)) continue;
+                if (fn.Symbol != null && Imported(fn.At.File)) continue;
+                activeSource = fn.At.File;
                 bodyDepth = functionDepth.GetValueOrDefault(fn, fn.Owner == null ? 0 : classDepth.GetValueOrDefault(fn.Owner));
                 environment = functionArguments.GetValueOrDefault(fn) ?? (fn.Owner == null ? [] : classArguments.GetValueOrDefault(fn.Owner) ?? []);
                 try { new Binder(this, fn).Bind(definitions[fn]); }

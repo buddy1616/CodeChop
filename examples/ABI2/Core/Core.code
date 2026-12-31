@@ -1,0 +1,58 @@
+namespace Core {
+    class Root {
+        int value;
+        protected int bias;
+        private string secret;
+        Root(int seed) {
+            value = seed;
+            bias = 2;
+            secret = "allocated " + seed;
+        }
+        int readValue() { return value; }
+        int dispatch() { return readValue(); }
+        T copy<T>(T item) { return item; }
+    }
+    class Left : Root { Left(int x) : Root(x) {} }
+    class Fault : Exception { Fault(string text) : Exception(text) {} }
+    int invoke(Root obj) {
+        if (!(obj is Root)) { return -1; }
+        return obj.dispatch();
+    }
+    void raiseFault(string text) { throw new Fault(text); }
+    int compute((int) -> int callback) { return callback(40); }
+    string capture(() -> void action) {
+        try { action(); }
+        catch (Exception error) { return error.message; }
+        return "missed";
+    }
+    int probe(int seed) {
+        try { raiseFault("thread " + seed); }
+        catch (Fault error) {
+            if (error.message == "thread " + seed) { return seed; }
+        }
+        return -1;
+    }
+    int worker(int n) {
+        int result = 0;
+        let t = new Thread(() => { result = probe(n); });
+        t.start();
+        t.join();
+        return result;
+    }
+    class Box<T> {
+        T item;
+        Box(T value) { item = value; }
+        T get() { return item; }
+    }
+    Box<int> boxed(int value) { return new Box<int>(value); }
+    int asLeft(Root view) {
+        if (view is Left) { return ((Left)view).value; }
+        return -1;
+    }
+    int callbackTest(int seed) {
+        let registered = nativeCallback<native cdecl (int)->int>((int x) => x + seed);
+        try { return registered(2); }
+        finally { releaseCallback(registered); }
+    }
+    T echo<T>(T item) { return item; }
+}

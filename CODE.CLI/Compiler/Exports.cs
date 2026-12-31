@@ -6,7 +6,7 @@ sealed partial class LLVM
 {
     // Reverse the import ABI lowering. Keep CODE calls on their existing
     // convention, including their borrowed receiver and owned return value.
-    void ExportWrapper(Function f, string name, bool native)
+    void ExportWrapper(Function f, string name, bool native, bool localBridge = false)
     {
         var parameters = new List<string>();
         var arguments = new List<string>();
@@ -33,6 +33,14 @@ sealed partial class LLVM
             else returned = parts.Length == 1 ? parts[0] : "{" + string.Join(", ",parts) + "}";
         }
         int start = code.Length;
+        string? previous = null;
+        if (CrossModule)
+        {
+            previous = Temp("call ptr @code.state()");
+            var context = native ? Temp("alloca [2 x ptr], align 8") : Param("ptr");
+            if (native) Line($"store [2 x ptr] zeroinitializer, ptr {context}");
+            Line($"call void @code.bind(ptr {context})");
+        }
         if (f.Owner != null) arguments.Add("ptr " + Param("ptr"));
         foreach (var p in f.Parameters)
         {
@@ -63,11 +71,10 @@ sealed partial class LLVM
             }
             arguments.Add(ir + " " + Temp($"load {ir}, ptr {local}, align 1"));
         }
-        code.Insert(start,$"define {returned} @{name}({string.Join(", ",parameters)}){(target.Hosted ? "" : " noredzone nounwind")} {{\n");
+        code.Insert(start,$"define {(localBridge ? "internal " : "")}{returned} @{name}({string.Join(", ",parameters)}){(target.Hosted ? "" : " noredzone nounwind")} {{\n");
         var call = $"call {result} @{Name(f)}({string.Join(", ",arguments)})";
         string value = "";
         if (result == "void") Line(call); else value = Temp(call);
-        Unhandled();
         if (native && f.Result.Record != null)
         {
             var buffer = destination ?? Temp($"alloca {result}, align 16");
@@ -80,6 +87,8 @@ sealed partial class LLVM
                 value = parts.Length == 1 ? part : Temp($"insertvalue {returned} {value}, {parts[i]} {part}, {i}");
             }
         }
+        if (native) Unhandled();
+        if (previous != null) Line($"call void @code.bind(ptr {previous})");
         Line(returned == "void" ? "ret void" : $"ret {(parts.Length > 0 ? returned : result)} {value}");
         code.AppendLine("}");
     }

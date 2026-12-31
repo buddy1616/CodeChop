@@ -88,6 +88,7 @@ sealed partial class LLVM
                 Mark("invoke");
                 var (function, receiver) = Dispatch(callback, "1");
                 var args = "ptr " + receiver + (parameters == "" ? "" : ", " + parameters);
+                if (CrossModule) args = ContextArgument() + ", " + args;
                 var invoke = $"call {result} {function}({args})";
                 // A throwing CODE call returns zero. Its pending exception is
                 // inspected only after control returns through the native API.
