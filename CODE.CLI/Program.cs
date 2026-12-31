@@ -3,8 +3,8 @@ using CODE.Deployment;
 
 const string usage = """
     codec [build|rebuild|run] file.code [more.code ...] [-o output]
-    codec build|run    Use the single .codesln in the current directory, otherwise the single .codeproj.
-    codec build|rebuild|clean|run|dependencies file.codeproj|file.codesln
+    codec build|rebuild|clean|run|dependencies [file.codeproj|file.codesln]
+    Without arguments, use the single .codesln in the current directory, otherwise the single .codeproj.
     Append -- args... to run to pass program arguments.
     Build options: --emit-ir  --stdlib DIR | --no-stdlib
     --target win-x64 | linux-x64 | uefi-x64 | freestanding-x64
@@ -47,7 +47,7 @@ try
     int separator = action == "run" ? Array.IndexOf(args, "--") : -1;
     string[] arguments = separator < 0 ? [] : args[(separator + 1)..];
     if (separator >= 0) args = args[..separator];
-    if (args.Length == 0 && action is "build" or "run")
+    if (args.Length == 0)
     {
         string[] Find(string extension) =>
             Directory.EnumerateFiles(Environment.CurrentDirectory, "*." + extension).Take(2).ToArray();
