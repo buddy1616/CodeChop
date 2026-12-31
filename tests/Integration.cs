@@ -54,9 +54,22 @@ try
           "build prefers a local solution over a project");
     var solutionRun = await Codec("run");
     Check(solutionRun.Exit == 0 && solutionRun.Output.Trim() == "123", "run prefers the solution startup project");
+    async Task CheckProjectCommands(string name, string executable)
+    {
+        var graph = await Codec("dependencies");
+        Check(graph.Exit == 0 && graph.Output.Contains("[Project] " + name + " "), "dependencies discovers " + name);
+        var rebuilt = await Codec("rebuild");
+        Check(rebuilt.Exit == 0 && rebuilt.Output.Contains("[Built]") &&
+              rebuilt.Output.Trim().Split('\n')[^1] == executable && File.Exists(executable), "rebuild forces compilation of " + name);
+        var cleaned = await Codec("clean");
+        Check(cleaned.Exit == 0 && !File.Exists(executable), "clean removes outputs for " + name);
+    }
+    var localExe = discovered.Output.Trim().Split('\n')[^1];
+    await CheckProjectCommands("Startup", solutionBuild.Output.Trim().Split('\n')[^1]);
+    Check(File.Exists(localExe), "solution clean leaves the unrelated local project intact");
     var second = Path.Combine(loose, "Second.codesln");
     File.Copy(localSolution, second);
-    foreach (var command in new[] { "build", "run" })
+    foreach (var command in new[] { "build", "run", "rebuild", "clean", "dependencies" })
     {
         var ambiguous = await Codec(command);
         Check(ambiguous.Exit != 0 && ambiguous.Output.Contains($"codec {command} <file.codesln>"),
@@ -66,6 +79,7 @@ try
     Check(explicitRun.Exit == 0 && explicitRun.Output.Trim() == "Hello, World!", "explicit project overrides discovery");
     File.Delete(second);
     File.Delete(localSolution);
+    await CheckProjectCommands("Discovered", localExe);
     Project.Save(Path.Combine(loose, "Other.codeproj"), new Project("Other"));
     var ambiguousProject = await Codec("build");
     Check(ambiguousProject.Exit != 0 && ambiguousProject.Output.Contains("Multiple .codeproj"),

@@ -92,10 +92,13 @@ codec run Demo.codesln -- "one argument"
 codec clean Demo.codesln
 ```
 
-The same commands accept a .codeproj. Bare build and run select the only
+The same commands accept a .codeproj. With no arguments, build, rebuild,
+clean, run and dependencies select the only
 .codesln in the current directory, even when projects are present. Run launches
 its startup project. Without a solution they select the only local .codeproj.
-Multiple solutions require an explicit path. dependencies prints names, versions, targets and kinds without
+Multiple solutions require an explicit path.
+
+The dependencies command prints names, versions, targets and kinds without
 building, deploying or executing anything. It can inspect unbuilt projects.
 Precompiled references require their metadata and binaries to be present.
 Build and rebuild print per-project status followed by the selected path.
