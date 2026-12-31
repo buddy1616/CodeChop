@@ -137,7 +137,12 @@ public sealed partial class Compilation
             layout.Add($"{id} slot {f.Slot} contract {f.Contract}");
             if (f.Contract) return;
             var symbol = "CODE_2_" + Modules.Hash(m.Name + "/" + id)[..32];
-            if (path != null) f.Symbol = symbol;
+            if (path != null)
+            {
+                f.Symbol = symbol;
+                if (Modules!.Output != null && Modules.Embedded.GetValueOrDefault(m.Name) == Modules.Output.Name)
+                    Modules.Forwarded.Add(symbol);
+            }
             else
             {
                 f.Boundary = symbol;

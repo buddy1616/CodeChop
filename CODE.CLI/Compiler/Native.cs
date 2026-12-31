@@ -103,8 +103,18 @@ static class Native
                 }
             if (libraries?.Static == true)
             {
-                if (windows) await Tool(linker, "/lib", "/machine:x64", "/out:archive.lib", "app.o");
-                else await Tool(FindLlvmTool("llvm-ar"), "rcs", "archive.lib", "app.o");
+                if (windows)
+                    await Tool(linker, ["/lib", "/machine:x64", "/out:archive.lib", "app.o", ..plan.ArchiveObjects]);
+                else
+                {
+                    var member = "app.o";
+                    if (plan.ArchiveObjects.Count > 0)
+                    {
+                        member = "combined.o";
+                        await Tool(FindLlvmTool("ld.lld"), ["-r", "-o", member, "app.o", "--whole-archive", ..plan.ArchiveObjects]);
+                    }
+                    await Tool(FindLlvmTool("llvm-ar"), "rcs", "archive.lib", member);
+                }
                 File.Copy(Path.Combine(dir,"archive.lib"),output,true);
                 return;
             }
@@ -174,6 +184,7 @@ static class Native
                     args.Add(prefix + ".lib");
                 }
                 args.AddRange(plan.Paths.Select(path => "/libpath:" + path));
+                args.AddRange(plan.Whole.Select(path => "/wholearchive:" + path));
                 args.AddRange(plan.Inputs);
                 await Tool(linker, args.ToArray());
                 if (libraries.Building)
@@ -185,7 +196,7 @@ static class Native
             }
             else await Tool(linker, ["app.o", "-o", "app.exe",
                 ..(libraries?.Building == true ? new[]{"-shared","-Wl,-z,defs","-Wl,-soname," + Path.GetFileName(output)} : Array.Empty<string>()),
-                "-Wl,--start-group", ..plan.Inputs, "-Wl,--end-group",
+                "-Wl,--start-group", "-Wl,--whole-archive", ..plan.Whole, "-Wl,--no-whole-archive", ..plan.Inputs, "-Wl,--end-group",
                 ..plan.Paths.Distinct().Select(path=>"-L"+path),
                 ..(plan.Copies.Count>0 ? new[]{"-Wl,-rpath,$ORIGIN"} : Array.Empty<string>()),
                 ..libraries!.SystemImports.Keys.Concat(plan.Libraries).Distinct().Select(name=>"-l:"+name)]);

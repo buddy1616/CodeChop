@@ -1,0 +1,5 @@
+{
+  "outputName": "App",
+  "entryPoint": "Freeball",
+  "projectReferences": ["../Graphics/Graphics.codeproj", "../Metrics/Metrics.codeproj"]
+}

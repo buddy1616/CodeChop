@@ -10,7 +10,7 @@ sealed class LinkPlan
         path == root || path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar,
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
 
-    internal readonly List<string> Paths = [], Inputs = [], Sources = [], Copies = [], Libraries = [];
+    internal readonly List<string> ArchiveObjects = [], Whole = [], NativeFiles = [], Paths = [], Inputs = [], Sources = [], Copies = [], Libraries = [];
 
     internal LinkPlan(string directory, NativeTarget target, LibraryReference[]? references)
     {
@@ -74,9 +74,11 @@ sealed class LinkPlan
         for (int i = 0; i < Libraries.Count; i++)
         {
             var library = Resolve(Libraries[i]);
+            NativeFiles.Add(library);
             Paths.Add(Path.GetDirectoryName(library)!);
             Libraries[i] = Path.GetFileName(library);
         }
+        ArchiveObjects.AddRange(Inputs);
         foreach (var input in Inputs) if (!File.Exists(input)) throw new FileNotFoundException("Missing linker input " + input);
     }
 
@@ -86,7 +88,7 @@ sealed class LinkPlan
         {
             var destination = Path.Combine(Path.GetDirectoryName(output)!, Path.GetFileName(file));
             if (destination == output) throw new InvalidDataException("Library conflicts with executable " + output);
-            if (file != destination) File.Copy(file, destination, true);
+            if (!ProjectGraph.Paths.Equals(file,destination)) File.Copy(file, destination, true);
         }
     }
 }

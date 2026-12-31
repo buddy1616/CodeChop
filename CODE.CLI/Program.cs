@@ -4,7 +4,7 @@ using CODE.Deployment;
 const string usage = """
     codec [build|rebuild|run] file.code [more.code ...] [-o output]
     codec build|run    Build or run the single .codeproj in the current directory.
-    codec build|rebuild|clean|run file.codeproj|file.codesln
+    codec build|rebuild|clean|run|dependencies file.codeproj|file.codesln
     Append -- args... to run to pass program arguments.
     Build options: --emit-ir  --stdlib DIR | --no-stdlib
     --target win-x64 | linux-x64 | uefi-x64 | freestanding-x64
@@ -38,7 +38,7 @@ try
 
     if (args.Length == 0) throw new ArgumentException(usage);
     var action = "build";
-    if (args[0] is "build" or "run" or "rebuild" or "clean")
+    if (args[0] is "build" or "run" or "rebuild" or "clean" or "dependencies")
     {
         action = args[0];
         args = args[1..];
@@ -90,7 +90,7 @@ try
     }
     if (options.NoStdlib && options.Stdlib != null) throw new ArgumentException(usage);
     args = inputs.ToArray();
-    options = options with { Output = output };
+    options = options with { Output = output, Status = action == "run" ? null : Console.WriteLine };
     UsbDeployment? deployment = null;
     if (usb != null)
     {
@@ -104,7 +104,7 @@ try
         exe = await Project.Build(args[0], action, options);
     else
     {
-        if (args.Length == 0 || action == "clean") throw new ArgumentException(usage);
+        if (args.Length == 0 || action is "clean" or "dependencies") throw new ArgumentException(usage);
         NativeTarget.Select(options.Target, action == "run");
         var files = new List<string>();
         for (int i = 0; i < args.Length; i++)
@@ -137,7 +137,7 @@ try
         await process.WaitForExitAsync();
         return process.ExitCode;
     }
-    Console.WriteLine(exe);
+    if (action != "dependencies") Console.WriteLine(exe);
     deployment?.Deploy(exe);
     return 0;
 }

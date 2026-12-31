@@ -1,0 +1,6 @@
+{
+  "outputName": "Metrics",
+  "outputType": "StaticLibrary",
+  "projectReferences": ["../MathTools/MathTools.codeproj"],
+  "exports": ["Metrics.width"]
+}
