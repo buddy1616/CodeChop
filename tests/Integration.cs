@@ -31,8 +31,8 @@ try
     File.WriteAllText(hello, Project.Hello);
     Project.Save(Path.Combine(loose, "My Project.codeproj"), new Project("Discovered", "Freeball"));
     var discovered = await Codec("build");
-    Check(discovered.Exit == 0 && File.Exists(discovered.Output.Trim()) &&
-          (await Processes.Run(loose, discovered.Output.Trim())).Output.Trim() == "Hello, World!",
+    Check(discovered.Exit == 0 && File.Exists(discovered.Output.Trim().Split('\n')[^1]) &&
+          (await Processes.Run(loose, discovered.Output.Trim().Split('\n')[^1])).Output.Trim() == "Hello, World!",
           "build discovers and compiles the only local project");
     File.WriteAllText(hello, "Terminal.sendLine(42); Environment.exit(7);");
     var localRun = await Codec("run");

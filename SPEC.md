@@ -1,8 +1,23 @@
-# CODE language specification · Phase 10.0.1
+# CODE language specification · Phase 10.1
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
 See the [original 8-bit BDSM reference](docs/BDSM.md) and [x64 BDSM-86/64 dialect](docs/BDSM-x86.md).
+
+## Project graphs
+
+Use `projectReferences` for local library projects and `compiledReferences`
+for prebuilt metadata. Both accept a path string or an object containing
+`path` and an optional exact numeric `version`. Dependencies inherit the
+consumer target unless explicitly pinned to a compatible target. Project
+and solution builds resolve transitive exports in dependency order. Cycles
+are errors. No remote lookup occurs.
+
+Build and run verify persistent content fingerprints and output hashes.
+Rebuild forces compilation of the graph. Clean removes verified compiler
+products. Dependencies inspects the graph without executing the application.
+See [project configuration, lookup and cleanup](docs/projects.md) and
+[Windows CLI examples](examples/Projects/README.md).
 
 ## Compiled libraries
 
@@ -36,14 +51,14 @@ Use `specializations` for closed generic exports or `exportGenericTemplates`
 to distribute bodies of generic declarations for native specialization.
 See [ABI 2 contracts, options and limitations](docs/library-abi.md).
 
-List project-relative paths in `compiledReferences`, including transitive
-dependencies. Use the normal qualified, suffix or scoped def lookup rules.
+List direct precompiled metadata paths in `compiledReferences`. Distribute transitive
+metadata and binaries alongside them or configure `librarySearchPaths`. Use the normal qualified, suffix or scoped def lookup rules.
 Conflicting qualified identities are errors. Qualify ambiguous short names.
 An application can continue to supply source and native inputs via `references`.
 Dynamic modules are copied beside the consumer. Keep them loaded for the full
 lifetime of every value. Linux uses a SONAME and an origin-relative search
-path. Static consumers link archive members at final link time. Supply any
-additional third-party linker inputs and deployment files at final link too.
+path. Static consumers link archive members at final link time. Dynamic libraries re-export embedded CODE archive entries. Conflicting
+providers for one static dependency are rejected.
 
 ### Metadata and ABI 2
 

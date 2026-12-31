@@ -1,0 +1,4 @@
+{
+  "projects": ["App/App.codeproj", "Metrics/Metrics.codeproj", "Graphics/Graphics.codeproj"],
+  "startupProject": "App/App.codeproj"
+}

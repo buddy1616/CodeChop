@@ -1,0 +1,1 @@
+namespace Graphics { string caption() { return "pixels " + MathTools.unit() * 3; } }

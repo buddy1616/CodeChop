@@ -1,0 +1,1 @@
+Terminal.sendLine(Graphics.caption() + ", width " + Metrics.width() + ", unit " + MathTools.unit());

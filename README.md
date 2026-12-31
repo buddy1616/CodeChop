@@ -42,6 +42,12 @@ Deploy the entire fresh publish folder. Self-contained publishing includes the .
 
 The compiler is written in C#. ANTLR parses CODE with Code.g4, the binder resolves CODE declarations, and LLVM.cs emits LLVM IR. LLVM turns that IR into a native object and the linker creates an executable. The resulting CODE program can run without codec, LLVM or .NET. For example, the instance method `void main()` in the Standard template is called by CODE's implicit bootstrap. C# requires a static Main for a conventional entry point.
 
+## Phase 10.1 projects and dependencies
+
+Add `"projectReferences": ["../MathTools/MathTools.codeproj"]` to a project to build and link an independent local library and its dependencies. Use `codec dependencies App.codeproj` to inspect the graph. Build and run reuse verified outputs. Rebuild forces compilation, and clean removes tracked products. No package download is performed.
+
+See [project configuration](docs/projects.md) and the [Windows and Linux example](examples/Projects/README.md). Run `python3 scripts/test-projects.py` on Linux for graph and incremental build tests.
+
 ## Phase 10.0.1 native libraries
 
 Rebuild ABI 1 libraries and applications together. [ABI 2](docs/library-abi.md) adds downstream inheritance, cross-module exceptions, per-thread contexts and native generic specializations. See the [multi-library QA projects and Windows commands](examples/ABI2/README.md).

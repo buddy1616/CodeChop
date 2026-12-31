@@ -6,6 +6,8 @@ namespace CODE.Compiler;
 public record BuildOptions(bool EmitIr = false, bool NoStdlib = false, string? Stdlib = null,
     string? Target = null, string? BootDirectory = null, string? Output = null)
 {
+    internal Action<string>? Status { get; init; }
+    internal Action<string[]>? Resolved { get; init; }
     internal Action<NativeTarget, IEnumerable<string>>? BeforeCompile { get; init; }
 
     public IEnumerable<string> LibraryFiles()
@@ -26,9 +28,10 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
     string[]? Exclude = null, string[]? AdditionalSources = null, bool Optimize = false,
     string OutputType = "Exe", string DefaultNamespace = "main", LibraryReference[]? References = null,
     string? BootDirectory = null, string[]? Exports = null, ulong? LoadAddress = null,
-    string[]? CompiledReferences = null, Dictionary<string,string>? NativeExports = null,
+    Dependency[]? CompiledReferences = null, Dictionary<string,string>? NativeExports = null,
     bool GenerateHeader = false, string Version = "1.0.0",
-    bool ExportGenericTemplates = false, string[]? Specializations = null, string[]? TemplateDependencies = null)
+    bool ExportGenericTemplates = false, string[]? Specializations = null, string[]? TemplateDependencies = null,
+    Dependency[]? ProjectReferences = null, string[]? LibrarySearchPaths = null)
 {
     public const string Hello = "Terminal.sendLine(\"Hello, World!\");";
     public const string Template = "class Program {\n    void main() {\n        " + Hello + "\n    }\n}\n";
@@ -71,29 +74,14 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
             .Where(p => !excluded.Contains(p)).Distinct().Order();
     }
 
-    public static async Task<string> Build(string file, string action = "build", BuildOptions? options = null)
+    public static Task<string> Build(string file, string action = "build", BuildOptions? options = null) =>
+        new ProjectGraph(action, options ?? new()).Build(Path.GetFullPath(file));
+
+    internal async Task<string> BuildNode(string file, string action, BuildOptions options, string[] roots)
     {
-        options ??= new();
-        file = Path.GetFullPath(file);
+        var p = this;
         var dir = Path.GetDirectoryName(file)!;
-        if (file.EndsWith(".codesln"))
-        {
-            var solution = Read<Solution>(file);
-            if (!solution.Projects.Contains(solution.StartupProject)) throw new InvalidDataException("Invalid startup project");
-            string startup = "";
-            foreach (var item in solution.Projects)
-            {
-                if (!item.EndsWith(".codeproj")) throw new InvalidDataException(item);
-                bool selected = item == solution.StartupProject;
-                var result = await Build(Path.GetFullPath(item, dir), !selected && action == "run" ? "build" : action,
-                    selected ? options : options with { Output = null, BootDirectory = null });
-                if (item == solution.StartupProject) startup = result;
-            }
-            return startup;
-        }
-        if (!file.EndsWith(".codeproj")) throw new InvalidDataException("Expected a CODE project or solution");
-        var p = Read<Project>(file);
-        var target = NativeTarget.Select(options.Target ?? p.Target, action == "run");
+        var target = NativeTarget.Select(options.Target, action == "run");
         bool library = p.OutputType is "StaticLibrary" or "DynamicLibrary";
         if (library)
         {
@@ -117,20 +105,16 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         }
         if (options.BootDirectory == null && target.Firmware && p.BootDirectory != null)
             options = options with { BootDirectory = Path.GetFullPath(p.BootDirectory, dir) };
-        if (action == "clean" && File.Exists(output)) File.Delete(output);
+        var cache = new BuildCache(file, output, target, p, options, action);
         if (action == "clean")
         {
-            if (library)
-            {
-                File.Delete(Path.ChangeExtension(output, ".codemeta"));
-                if (p.GenerateHeader) File.Delete(Path.ChangeExtension(output, ".h"));
-                if (target.Windows) File.Delete(Path.ChangeExtension(output, ".lib"));
-            }
+            cache.Clean();
             return output;
         }
+        var files = Sources(dir).Where(path => !roots.Any(root => ProjectGraph.Inside(path, root)));
         var entry = kernel && p.EntryPoint == "Standard" ? "kernelMain" : p.EntryPoint;
-        return await Compile(p.Sources(dir), output, target, p.Optimize, entry, file, options, p.DefaultNamespace,
-            p.References, kernel ? p.Exports ?? [] : p.Exports, kernel ? p.LoadAddress ?? 0x2000000UL : null, p);
+        return await Compile(files, output, target, p.Optimize, entry, file, options, p.DefaultNamespace,
+            p.References, kernel ? p.Exports ?? [] : p.Exports, kernel ? p.LoadAddress ?? 0x2000000UL : null, p, cache);
     }
 
     public static Task<string> BuildSources(IReadOnlyList<string> files, string? destination = null, BuildOptions? options = null)
@@ -163,7 +147,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
     }
 
     static async Task<string> Compile(IEnumerable<string> files, string output, NativeTarget target, bool optimize,
-        string? mode, string context, BuildOptions options, string defaultNamespace = "main", LibraryReference[]? references = null, string[]? exports = null, ulong? kernelAddress = null, Project? project = null)
+        string? mode, string context, BuildOptions options, string defaultNamespace = "main", LibraryReference[]? references = null, string[]? exports = null, ulong? kernelAddress = null, Project? project = null, BuildCache? cache = null)
     {
         // A published compiler may itself be under the project directory.
         // Exclude both variants from recursive application discovery.
@@ -171,6 +155,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         var allLibrary = options.LibraryFiles().ToArray();
         var plan = new LinkPlan(Path.GetDirectoryName(context)!, target, references);
         var modules = new Modules(project, target, Path.GetDirectoryName(context)!, plan);
+        options.Resolved?.Invoke(modules.Imports.Keys.ToArray());
         var app = files.Where(plan.ApplicationFile).Concat(plan.Sources).Except(allLibrary, OperatingSystem.IsWindows()
             ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
         bool IncludeLibrary(string path)
@@ -185,6 +170,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         options.BeforeCompile?.Invoke(target, app.Concat(library).Concat(plan.Inputs)
             .Concat([context, output, output + ".ll", options.BootDirectory == null ? output :
                 Path.Combine(options.BootDirectory, "EFI", "BOOT", "BOOTX64.EFI")]));
+        if (cache?.Current(app.Concat(library), plan, modules) == true) return output;
         static (string, string) ReadSource(string path) => (path, File.ReadAllText(path));
         var c = new Compilation(app.Select(ReadSource), mode, context, library.Select(ReadSource), defaultNamespace, target.Name, exports, modules);
         if (c.Errors.Count > 0)
@@ -214,6 +200,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
                 File.Copy(output, staged, true);
             }
         }
+        cache?.Complete();
         return output;
     }
 }

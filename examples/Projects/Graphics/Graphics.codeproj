@@ -1,0 +1,6 @@
+{
+  "outputName": "Graphics",
+  "outputType": "DynamicLibrary",
+  "projectReferences": [{"path": "../MathTools/MathTools.codeproj", "version": "1.2.0"}],
+  "exports": ["Graphics.caption"]
+}

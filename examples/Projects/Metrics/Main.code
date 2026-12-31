@@ -1,0 +1,1 @@
+namespace Metrics { int width() { return MathTools.unit() + 1; } }
