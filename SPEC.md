@@ -1,8 +1,25 @@
-# CODE language specification · Phase 10.1
+# CODE language specification · Phase 10.2
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
 See the [original 8-bit BDSM reference](docs/BDSM.md) and [x64 BDSM-86/64 dialect](docs/BDSM-x86.md).
+
+## Binary packages
+
+A project may declare named `packageSources` and `packageReferences` with
+`id`, `version` and optional `source`. Package IDs are ASCII and case
+insensitive. Package versions use exactly three numeric components. An
+exact version, inclusive minimum or inclusive minimum with exclusive upper
+bound constrains selection. Each target in a solution resolves one version
+and origin per package ID. ABI 2, target and exact compiled dependency
+fingerprints must still match. Existing non-package references keep their
+own version rules.
+
+`codec restore` records the selection in a sibling `.codelock`. Build,
+rebuild and run consume verified cached binaries and never query package
+repositories. Package exports follow compiled-library visibility and generic
+template rules. Optional archive sources are documentation only.
+See [the package and repository formats](docs/packages.md).
 
 ## Project graphs
 

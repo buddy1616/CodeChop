@@ -1,0 +1,7 @@
+{
+  "outputName": "Display",
+  "outputType": "DynamicLibrary",
+  "packageId": "buddy.display",
+  "projectReferences": ["../Numbers/Numbers.codeproj"],
+  "exports": ["Display.label"]
+}

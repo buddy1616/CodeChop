@@ -1,0 +1,8 @@
+{
+  "outputName": "Numbers",
+  "outputType": "StaticLibrary",
+  "packageId": "buddy.numbers",
+  "version": "1.0.0",
+  "description": "Integer utilities",
+  "exports": ["Numbers.offset"]
+}

@@ -4,6 +4,16 @@ CODE (C-based Omni-Directional Envisionizer) is an experimental native language.
 
 See the [original 8-bit BDSM reference](docs/BDSM.md) and [x64 BDSM-86/64 dialect](docs/BDSM-x86.md).
 
+## Binary packages
+
+Use `codec pack` to distribute compiled libraries and `codec restore` to
+resolve project package references. Commit the generated `.codelock` and
+run `codec restore --locked` on other machines. Builds use the verified
+cache offline. See [package management](docs/packages.md) and the
+[Windows walkthrough](examples/Packages/README.md). Run
+`python3 scripts/test-packages.py` on Linux with OpenSSL installed for
+the local and HTTPS regression suite.
+
 ## Start
 
 With no arguments, `codec build`, `codec rebuild`, `codec clean`, `codec run` and `codec dependencies` look only in the current directory. A single `.codesln` takes priority over any `.codeproj` files. If there is no solution, the compiler looks for a single project. For multiple solutions or multiple projects without a solution, specify a path explicitly. Use `codec run -- arg1 arg2` to pass arguments to the discovered application.

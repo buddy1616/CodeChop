@@ -23,8 +23,7 @@ See [the four-project example](../examples/Projects/README.md).
 
 Both arrays accept strings or objects with a path and an optional exact numeric
 version. Use the same number of components as the producer (1.2 and 1.2.0
-are different). A reference never triggers a download. Package repositories,
-version ranges and automatic selection between versions are outside this phase.
+are different). A reference never triggers a download. See [packages](packages.md) for version ranges and explicit restoration.
 
 Use projectReferences for independently built StaticLibrary and DynamicLibrary
 projects. No project entry point is needed for a library. Its exports, version

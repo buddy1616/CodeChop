@@ -46,7 +46,7 @@ public sealed class Modules
     internal IEnumerable<string> Symbols => Native.Keys.Concat(Forwarded).Append(Marker).Concat(Boundaries.Select(f => f.Boundary!));
     internal readonly List<Function> Boundaries = [];
 
-    static void Validate(Interface m, NativeTarget t)
+    internal static void Validate(Interface m, NativeTarget t)
     {
         if (m.Specializations == null || m.TemplateDependencies == null ||
             m.TemplateDependencies.Length > 0 && !m.ExportGenericTemplates ||

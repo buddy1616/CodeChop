@@ -40,10 +40,11 @@ sealed class ProjectGraph(string action, BuildOptions options)
         path.StartsWith(Path.TrimEndingDirectorySeparator(dir) + Path.DirectorySeparatorChar,
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-    sealed class Node(string path, Project project, string target)
+    internal sealed class Node(string path, Project project, string target)
     {
         internal readonly string File = path, Dir = Path.GetDirectoryName(path)!, Target = target;
-        internal readonly Project Config = project;
+        internal Project Config = project;
+        internal Locked[] Packages = [];
         internal readonly List<Node> Children = [];
         internal string[] Imports = [];
         internal readonly HashSet<Node> Closure = [];
@@ -137,6 +138,28 @@ sealed class ProjectGraph(string action, BuildOptions options)
         foreach (var root in roots)
             if (!order.Any(n => Paths.Equals(n.File,root))) Visit(root);
 
+        bool Library(Node n) => n.Config.OutputType is "StaticLibrary" or "DynamicLibrary";
+        if (action == "pack")
+        {
+            order.RemoveAll(n => !Library(n));
+            if (order.Count == 0) throw new InvalidDataException("Pack requires a library project");
+            var duplicate = order.GroupBy(n => (Id:Packages.Id(n.Config.PackageId ?? n.Config.OutputName),n.Target))
+                .FirstOrDefault(g => g.Count() > 1);
+            if (duplicate != null) throw new InvalidDataException("Duplicate package identity " + duplicate.Key.Id);
+        }
+        if (action != "clean")
+            foreach (var group in order.GroupBy(n => n.Target))
+                new PackageResolver(group.Key, options.Packages, action == "restore").Resolve(group.ToArray());
+        foreach (var node in order)
+        {
+            var graph = node.Closure.Append(node).ToArray();
+            var libraries = graph.Where(Library).Select(n => n.Config.OutputName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in graph.SelectMany(n => n.Packages))
+                if (libraries.Contains(item.Manifest.Library))
+                    throw new InvalidDataException($"Duplicate library identity {item.Manifest.Library} from project and package {item.Manifest.Id}");
+        }
+        if (action == "restore") return "";
+
         if (action == "dependencies")
         {
             var shown = new HashSet<Node>();
@@ -144,6 +167,8 @@ sealed class ProjectGraph(string action, BuildOptions options)
             {
                 options.Status?.Invoke(indent + "[Project] " + n.Label);
                 if (!shown.Add(n)) return;
+                foreach (var pkg in n.Packages)
+                    options.Status?.Invoke($"{indent}  [Package] {pkg.Manifest.Id} {pkg.Manifest.Version} ({pkg.Source})");
                 foreach (var child in n.Children) Show(child,indent + "  ");
                 if (n.Config.CompiledReferences?.Length > 0)
                 {
@@ -164,7 +189,9 @@ sealed class ProjectGraph(string action, BuildOptions options)
         string result = "";
         foreach (var n in order)
         {
-            var settings = options with { Resolved = refs => n.Imports = refs, Target = n.Target, Output = n == selected ? options.Output : null,
+            var settings = options with { PackageFingerprint = Modules.Hash(JsonSerializer.Serialize(
+                n.Closure.Append(n).SelectMany(d => d.Packages).DistinctBy(p => p.Manifest.Id).OrderBy(p => p.Manifest.Id,StringComparer.Ordinal))),
+                Resolved = refs => n.Imports = refs, Target = n.Target, Output = n == selected ? options.Output : null,
                 BootDirectory = n == selected ? options.BootDirectory : null };
             try
             {
@@ -173,6 +200,7 @@ sealed class ProjectGraph(string action, BuildOptions options)
                 var config = n.Config with { CompiledReferences = [..n.Config.CompiledReferences ?? [], ..inherited] };
                 var nested = n.Closure.Select(d => d.Dir).Where(d => Inside(d,n.Dir)).ToArray();
                 var output = await config.BuildNode(n.File, n != selected && action == "run" ? "build" : action, settings, nested);
+                if (action == "pack") Packages.Pack(n, options.Packages.Output);
                 if (n == selected) result = output;
             }
             catch (Exception e)
