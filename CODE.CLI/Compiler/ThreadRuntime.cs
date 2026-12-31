@@ -6,7 +6,9 @@ namespace CODE.Compiler;
 sealed partial class LLVM
 {
     bool workers;
-    bool Concurrent => workers || callbackTables.Count != 0;
+    bool CrossModule => target.Hosted && (program.Modules?.Building == true || program.Modules?.Imports.Count > 0);
+    string ContextArgument() => "ptr " + Temp("call ptr @code.state()");
+    bool Concurrent => CrossModule || workers || callbackTables.Count != 0;
     string Pending() => Temp($"load ptr, ptr {Temp("call ptr @code.state()")}");
     void SetPending(string value) => Line($"store ptr {value}, ptr {Temp("call ptr @code.state()")}");
     void Host(string name, string result, string args) =>
@@ -14,6 +16,7 @@ sealed partial class LLVM
 
     void AttachMain()
     {
+        if (CrossModule) { AttachCallback(); return; }
         module.AppendLine("@code.key = internal global i32 0");
         var frame = Temp("alloca [2 x ptr], align 8");
         if (target.Windows)
@@ -81,16 +84,17 @@ sealed partial class LLVM
         if (!Concurrent && exception == null && !tracksCaller && !needsDiagnostics) return;
         if (Concurrent)
         {
+            if (CrossModule) EmitModuleKey();
             var get = target.Windows ? "TlsGetValue" : "pthread_getspecific";
             var set = target.Windows ? "TlsSetValue" : "pthread_setspecific";
             code.AppendLine($$"""
                 define internal ptr @code.state() {
-                  %key = load i32, ptr @code.key
+                  %key = {{(CrossModule ? "call i32 @code.key.get()" : "load i32, ptr @code.key")}}
                   %state = call ptr @{{get}}(i32 %key)
                   ret ptr %state
                 }
                 define internal void @code.bind(ptr %state) {
-                  %key = load i32, ptr @code.key
+                  %key = {{(CrossModule ? "call i32 @code.key.get()" : "load i32, ptr @code.key")}}
                   %status = call i32 @{{set}}(i32 %key, ptr %state)
                 """);
             RequireTls(Temp($"icmp {(target.Windows ? "ne" : "eq")} i32 %status, 0"));
@@ -117,7 +121,8 @@ sealed partial class LLVM
         code.AppendLine("define internal ptr @code.worker(ptr %job) {");
         var fresh = AttachCallback();
         var (method, receiver) = Dispatch("%job", "1");
-        Line($"call void {method}(ptr {receiver})");
+        var prefix = CrossModule ? ContextArgument() + ", " : "";
+        Line($"call void {method}({prefix}ptr {receiver})");
         Release(Kind.Object, "%job");
         DetachCallback(fresh);
         Line("ret ptr null");

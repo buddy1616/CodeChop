@@ -8,8 +8,9 @@ namespace CODE.Compiler;
 internal record Interface(string Name, string Version, string Target, string Profile, string OutputType,
     string DefaultNamespace, string[] Exports, Dictionary<string,string> NativeExports,
     List<string> Declarations, List<string> Layout, Dictionary<string,string> Dependencies,
+    bool ExportGenericTemplates, string[] Specializations, string[] TemplateDependencies,
     [property: System.Text.Json.Serialization.JsonRequired] int Format = 1,
-    [property: System.Text.Json.Serialization.JsonRequired] int Abi = 1,
+    [property: System.Text.Json.Serialization.JsonRequired] int Abi = 2,
     [property: System.Text.Json.Serialization.JsonRequired] string Architecture = "x86_64",
     string Ownership = "borrow arguments, transfer result, shared CRT ARC", string Convention = "platform-x64")
 {
@@ -35,14 +36,17 @@ public sealed class Modules
     internal bool Static => Output?.OutputType == "StaticLibrary";
     internal string? Header;
     internal readonly bool GenerateHeader;
-    internal string Marker => "CODE_ABI1_" + Output!.Fingerprint;
+    internal string Marker => "CODE_ABI2_" + Output!.Fingerprint;
     internal IEnumerable<string> Symbols => Native.Keys.Append(Marker).Concat(Boundaries.Select(f => f.Boundary!));
     internal readonly List<Function> Boundaries = [];
 
     static void Validate(Interface m, NativeTarget t)
     {
-        if (m.NativeExports == null || m.Layout == null || m.Declarations == null || m.Dependencies == null ||
-            m.Format != 1 || m.Abi != 1 || m.Target != t.Name || m.Architecture != "x86_64" ||
+        if (m.Specializations == null || m.TemplateDependencies == null ||
+            m.TemplateDependencies.Length > 0 && !m.ExportGenericTemplates ||
+            m.Specializations.Distinct().Count() != m.Specializations.Length ||
+            m.NativeExports == null || m.Layout == null || m.Declarations == null || m.Dependencies == null ||
+            m.Format != 1 || m.Abi != 2 || m.Target != t.Name || m.Architecture != "x86_64" ||
             m.Profile != t.Profile.ToString() || t.Firmware || m.OutputType is not ("StaticLibrary" or "DynamicLibrary") ||
             !t.Hosted && m.OutputType != "StaticLibrary" || !Version.TryParse(m.Version, out _) ||
             string.IsNullOrEmpty(m.Name) || !Regex.IsMatch(m.Name, @"\A[A-Za-z_][A-Za-z0-9_.-]*\z") || m.Exports is not { Length: > 0 } ||
@@ -60,11 +64,12 @@ public sealed class Modules
             if (!File.Exists(path) || !path.EndsWith(".codemeta")) throw new InvalidDataException("Missing library metadata " + path);
             var data = Project.Read<Metadata>(path);
             var m = data.Interface ?? throw new InvalidDataException("Missing library interface");
+            if (m.Abi != 2) throw new InvalidDataException($"Incompatible library ABI {m.Abi} in {path}. Rebuild with ABI 2.");
             Validate(m,t);
             if (data.NativeDependencies == null || m.Declarations.Count == 0)
                 throw new InvalidDataException("Incomplete library metadata " + path);
             if (!dependencies.TryAdd(m.Name, m.Fingerprint)) throw new InvalidDataException("Duplicate library " + m.Name);
-            foreach (var key in m.Exports)
+            foreach (var key in m.Exports.Concat(m.TemplateDependencies))
                 if (!Identities.Add(key)) throw new InvalidDataException("Duplicate imported symbol " + key);
             Imports.Add(path,m);
             bool dynamic = m.OutputType == "DynamicLibrary";
@@ -76,7 +81,7 @@ public sealed class Modules
                 if (!File.Exists(file)) throw new InvalidDataException("Missing library artifact " + file);
                 if (data.Artifacts == null || Digest(file) != data.Artifacts.GetValueOrDefault(name))
                     throw new InvalidDataException("Library SHA-256 mismatch " + file);
-                if (name == primary && File.ReadAllBytes(file).AsSpan().IndexOf(Encoding.ASCII.GetBytes("CODE_ABI1_" + m.Fingerprint)) < 0)
+                if (name == primary && File.ReadAllBytes(file).AsSpan().IndexOf(Encoding.ASCII.GetBytes("CODE_ABI2_" + m.Fingerprint)) < 0)
                     throw new InvalidDataException("Metadata does not match binary interface " + file);
                 if (dynamic && name == primary) plan.Copies.Add(file);
                 if (name == link) inputs.Add(file);
@@ -97,7 +102,7 @@ public sealed class Modules
         if (p?.OutputType is not ("StaticLibrary" or "DynamicLibrary")) return;
         if (dependencies.ContainsKey(p.OutputName)) throw new InvalidDataException("Library references itself");
         Output = new(p.OutputName,p.Version,t.Name,t.Profile.ToString(),p.OutputType,p.DefaultNamespace,
-            p.Exports ?? [],p.NativeExports ?? [],[],[],dependencies);
+            p.Exports ?? [],p.NativeExports ?? [],[],[],dependencies, p.ExportGenericTemplates, p.Specializations ?? [], p.TemplateDependencies ?? []);
         Validate(Output,t);
         GenerateHeader = p.GenerateHeader;
     }

@@ -67,11 +67,13 @@ sealed partial class LLVM(NativeTarget target)
         program = compilation;
         var reachable = compilation.Reachable().ToArray();
         var libraries = compilation.Modules;
+        if (CrossModule)
+        {
+            foreach (var f in reachable.Where(f => f.Owner != null && f.Symbol == null && f.Boundary == null && f.Slot > 0))
+                f.Boundary = "bridge." + Name(f);
+        }
         if (libraries?.Building == true)
         {
-            foreach (var cls in reachable.SelectMany(f => f.Allocations))
-                if (!compilation.Shared.Contains(cls) && cls.Root.Tree().Any(v => compilation.Shared.Contains(v.Class)))
-                    throw new InvalidDataException("Export all concrete subclasses of shared classes including " + cls.Name);
             code.AppendLine($"define void @{libraries.Marker}() {{ ret void }}");
         }
         allocated.UnionWith(reachable.SelectMany(f => f.Allocations));
@@ -122,9 +124,9 @@ sealed partial class LLVM(NativeTarget target)
             }
             var inputs = f.Parameters.Select(p => p.Type).ToList();
             if (f.Owner != null) inputs.Insert(0, f.Owner.Type);
-            if (compilation.Imported(f.At.File))
+            if (f.Symbol != null && compilation.Imported(f.At.File))
             {
-                module.AppendLine($"declare {result} @{Name(f)}({string.Join(", ", inputs.Select(TypeOf))})");
+                module.AppendLine($"declare {result} @{Name(f)}({string.Join(", ", CrossModule ? inputs.Select(TypeOf).Prepend("ptr") : inputs.Select(TypeOf))})");
                 continue;
             }
             var args = inputs.Select((t, i) => $"{TypeOf(t)} %p{i}");
@@ -145,10 +147,11 @@ sealed partial class LLVM(NativeTarget target)
             live.Clear();
             code.AppendLine("}");
         }
+        if (CrossModule)
+            foreach (var f in reachable.Where(f => f.Boundary?.StartsWith("bridge.") == true))
+                ExportWrapper(f, f.Boundary!, false, true);
         if (libraries?.Building == true)
         {
-            if (Concurrent)
-                throw new InvalidDataException("Worker creation and managed callback registration are unsupported inside libraries");
             foreach (var f in libraries.Boundaries) ExportWrapper(f,f.Boundary!,false);
             foreach (var (name,f) in libraries.Native) ExportWrapper(f,name,true);
         }
@@ -434,6 +437,7 @@ sealed partial class LLVM(NativeTarget target)
             if (dynamicCall) (callee, receiver) = Dispatch(receiver, slot ?? f.Slot.ToString());
             arguments.Add("ptr " + receiver);
         }
+        if (CrossModule && (dynamicCall || f.Symbol != null)) arguments.Insert(0, ContextArgument());
         bool native = f.Import != null && !AggregateImport(f);
         arguments.AddRange(f.Parameters.Select((p, i) => (native ? AbiParameter(p.Type) : TypeOf(p.Type)) + " " + values[i]));
         string call = $"call {(native ? AbiResult(f.Result) : TypeOf(f.Result))} {callee}({string.Join(", ", arguments)})";

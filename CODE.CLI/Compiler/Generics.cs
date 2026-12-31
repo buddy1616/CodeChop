@@ -175,9 +175,10 @@ public sealed partial class Compilation
                 finally { resolvingAliases.Remove(key); }
             }
             var template = templates[key];
+            RequireAvailable(template.File, id, at);
             var decl = template.Syntax;
             file = template.File;
-            var concrete = key + "$" + serial++;
+            var concrete = key + "$" + (Modular ? Modules.Hash(id)[..24] : (serial++).ToString());
             Declare(decl, Parent(key), template.Library, concrete);
             var cls = classes[concrete];
             instances[id] = cls.Type;
@@ -203,6 +204,7 @@ public sealed partial class Compilation
         var args = explicitArgs ?? Infer(f.parameters(), f.param(), values) ?? throw Problem(at, "Cannot infer type arguments for " + key);
         var id = key + "<" + Key(args) + ">";
         if (specialized.TryGetValue(id, out var cached)) return cached;
+        RequireAvailable(template.File, id, at);
         if (bodyDepth >= 48 || id.Length > 8192) throw Problem(at, "Recursive generic specialization " + key);
         var saved = environment;
         try
@@ -214,7 +216,7 @@ public sealed partial class Compilation
                 throw Problem(at, "Invalid generic function " + key);
             var location = new Location(template.File, f.Start.Line, f.Start.Column + 1);
             if (!methodSuffixes.TryGetValue(Key(args), out int suffix)) methodSuffixes.Add(Key(args), suffix = serial++);
-            var fn = new Function(key + "$g" + suffix, location, ResolveType(f.spec(), template.Scope, at), parameters, null, template.Owner);
+            var fn = new Function(key + "$g" + (Modular ? Modules.Hash(Key(args))[..24] : suffix.ToString()), location, ResolveType(f.spec(), template.Scope, at), parameters, null, template.Owner);
             functionDepth[fn] = bodyDepth + 1;
             if (template.Owner != null)
             {
@@ -272,6 +274,16 @@ public sealed partial class Compilation
             var target = index.Specialize(key, template, types, values, At(node));
             if (target.Parameters.Length != values.Length) throw Fail(node, "Wrong argument count for " + key);
             bool dynamic = receiver != null && !direct;
+            // Only distributed method instantiations have slots in already
+            // allocated objects. Open methods are compiled in the caller.
+            if (dynamic && template.Owner is { } owner && index.Shared.Contains(owner) &&
+                !index.closedMethods.Contains(target))
+            {
+                if (index.classes.Values.Any(c => c != owner && c.Root.Tree().Any(v => v.Class == owner) &&
+                    index.genericFunctions.ContainsKey(Join(c.Name, name))))
+                    throw Fail(node, "Cross-module generic overrides require a closed method specialization: " + key);
+                dynamic = false;
+            }
             if (dynamic)
             {
                 fn.VirtualCalls.Add(target);

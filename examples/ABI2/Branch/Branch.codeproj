@@ -1,0 +1,7 @@
+{
+  "outputName": "Branch", "target": "linux-x64", "outputType": "DynamicLibrary",
+  "compiledReferences": ["../Core/bin/linux-x64/Core.codemeta"],
+  "exports": ["Branch.Right","Branch.forward","Branch.through","Branch.Wrap","Branch.identity","Branch.requireRoot","Branch.createRight"],
+  "exportGenericTemplates": true,
+  "templateDependencies": ["Branch.touch"]
+}

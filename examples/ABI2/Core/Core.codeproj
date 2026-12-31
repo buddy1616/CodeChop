@@ -1,0 +1,7 @@
+{
+  "outputName": "Core", "target": "linux-x64", "outputType": "DynamicLibrary",
+  "exports": ["Core.Root", "Core.Left", "Core.Fault", "Core.invoke", "Core.raiseFault",
+              "Core.capture", "Core.probe", "Core.Box", "Core.echo", "Core.worker", "Core.boxed", "Core.callbackTest", "Core.asLeft", "Core.compute"],
+  "nativeExports": {"Core.probe": "probe"},
+  "specializations": ["Core.Box<int>", "Core.echo<int>", "Core.Root.copy<int>"]
+}

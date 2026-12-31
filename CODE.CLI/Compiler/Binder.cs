@@ -517,6 +517,7 @@ public sealed partial class Compilation
             string[] names = canonical ? [name] : index.LookupNames(scopeName, name, At(node), k => index.groups.ContainsKey(k) && !index.classes.ContainsKey(Parent(k)));
             if (names.Length == 0) throw Fail(node, "Unknown symbol " + name);
             if (names.Length > 1 && names.Any(n => index.policies[n].Own != Access.Global)) throw Fail(node, "Ambiguous " + name);
+            foreach (var candidate in names) index.Check(candidate, scopeName, At(node));
             var functions = names.SelectMany(n => index.groups[n]).Where(f => index.Accessible(index.AccessKey(f), scopeName)).ToArray();
             if (functions.Length == 0) throw Fail(node, "Inaccessible function " + name);
             if (functions.Length == 1) return functions[0];

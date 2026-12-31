@@ -28,7 +28,7 @@ sealed partial class LLVM
 
     void SetupExceptions(IEnumerable<Function> reachable)
     {
-        if (!reachable.Any(f => f.HandlesExceptions)) return;
+        if (!CrossModule && !reachable.Any(f => f.HandlesExceptions)) return;
         exception = program.ExceptionClass("Exception")!;
         foreach (var (error, type) in new Dictionary<string, string>
         {
@@ -122,15 +122,16 @@ sealed partial class LLVM
         {
             var hit = Label();
             var next = Label();
-            string candidate = "null";
-            foreach (var cls in allocated)
-            {
-                var path = cls.Root.Tree().FirstOrDefault(p => p.Class == clause.Class);
-                if (path == null) continue;
-                var same = SameClass(table, cls);
-                var address = AdjustAddress(root, cls, path);
-                candidate = Temp($"select i1 {same}, ptr {address}, ptr {candidate}");
-            }
+            string candidate = CrossModule ? Query(root, table, clause.Class) : "null";
+            if (!CrossModule)
+                foreach (var cls in allocated)
+                {
+                    var path = cls.Root.Tree().FirstOrDefault(p => p.Class == clause.Class);
+                    if (path == null) continue;
+                    var same = SameClass(table, cls);
+                    var address = AdjustAddress(root, cls, path);
+                    candidate = Temp($"select i1 {same}, ptr {address}, ptr {candidate}");
+                }
             Test(Temp($"icmp ne ptr {candidate}, null"), hit, next);
             Mark(hit);
             SetPending("null");
@@ -173,8 +174,8 @@ sealed partial class LLVM
         Test(Temp($"icmp ne ptr {value}, null"), failed, ok);
         Mark(failed);
         var table = Table(Owner(value));
-        var name = Literal("Unhandled Exception: ");
-        foreach (var cls in allocated.Where(c => c.Root.Tree().Any(v => v.Class == exception)))
+        var name = CrossModule ? Query("null", table, null) : Literal("Unhandled Exception: ");
+        if (!CrossModule) foreach (var cls in allocated.Where(c => c.Root.Tree().Any(v => v.Class == exception)))
         {
             var same = SameClass(table, cls);
             name = Temp($"select i1 {same}, ptr {Literal("Unhandled " + cls.Name.Split('.').Last() + ": ")}, ptr {name}");

@@ -13,8 +13,14 @@ public sealed partial class Compilation
 
     // Serialize only the declaration grammar. Empty blocks distinguish implementations
     // from abstract slots. Constructor chains and field initializers live in the binary.
-    static string Declaration(IParseTree node)
+    static string Declaration(IParseTree node, bool open)
     {
+        if (open && (node is DeclContext { } d && d.parameters() != null ||
+            node is FunctionContext f && f.parameters() != null))
+        {
+            var syntax = (Antlr4.Runtime.ParserRuleContext)node;
+            return syntax.Start.InputStream.GetText(new Antlr4.Runtime.Misc.Interval(syntax.Start.StartIndex,syntax.Stop.StopIndex));
+        }
         if (node is BlockContext) return "{}";
         if (node is ITerminalNode) return node.GetText();
         var parts = new List<string>();
@@ -23,7 +29,7 @@ public sealed partial class Compilation
             var child = node.GetChild(i);
             if (node is FieldContext && child.GetText() == "=") return string.Join(" ",parts) + ";";
             if (node is ConstructorContext && child.GetText() == ":") return string.Join(" ",parts) + "{}";
-            parts.Add(Declaration(child));
+            parts.Add(Declaration(child, open));
         }
         return string.Join(" ", parts);
     }
@@ -42,14 +48,14 @@ public sealed partial class Compilation
         if (id == null) return;
         string key = Join(d.shape?.Text == "struct" ? "struct" : scope,id.GetText());
         if (Modules.Identities.Contains(key)) throw new InvalidDataException("Conflicting imported identity " + key);
-        if (m == null || !m.Exports.Contains(key)) return;
-        if (d.parameters() != null || d.function().Any(f => f.parameters() != null || f.external() != null) ||
+        if (m == null || !m.Exports.Contains(key) && !m.TemplateDependencies.Contains(key)) return;
+        if (d.function().Any(f => f.external() != null) ||
             d.macro().Any(a => a.parameters() != null || a.DATA_BLOCK() != null))
-            throw new InvalidDataException("Generic, inline data and external exports are unsupported for " + key);
+            throw new InvalidDataException("Inline data and external exports are unsupported for " + key);
         if (d.ID() == null && d.function().Length == 1 && groups.ContainsKey(key) &&
-            !Accessible(overloadKeys[(key,d.function(0))],"")) return;
+            !m.TemplateDependencies.Contains(key) && !Accessible(overloadKeys[(key,d.function(0))],"")) return;
         collected.Add(key);
-        string text = Declaration(d);
+        string text = Declaration(d, m.ExportGenericTemplates);
         for (string current = scope; current != ""; current = Parent(current))
         {
             var rule = policies[current];
@@ -62,10 +68,9 @@ public sealed partial class Compilation
 
     void BindModules(Modules modules)
     {
+        foreach (var (path,m) in modules.Imports)
+            foreach (var key in m.TemplateDependencies) hiddenDependencies.Add(key, path);
         foreach (var (path,m) in modules.Imports) BindInterface(m,path);
-        foreach (var cls in classes.Values)
-            if (!Imported(cls.Initialize.At.File) && cls.Bases.Any(b => Imported(b.Class.Initialize.At.File)))
-                throw new InvalidDataException("Subclassing imported classes is unsupported in ABI 1");
         if (modules.Output is { } output)
         {
             BindInterface(output,null);
@@ -83,12 +88,17 @@ public sealed partial class Compilation
             }
             if (modules.GenerateHeader) modules.Header = NativeHeader.Generate(modules.Native);
         }
+        interfacesBound = true;
+        foreach (var (id, type) in instances)
+            if (type.Class is { } cls && origins.ContainsKey(cls))
+                RequireAvailable(cls.Initialize.At.File, id, cls.Initialize.At);
     }
 
     void BindInterface(Interface m, string? path)
     {
         bool Local(string source) => path == null ? !Imported(source) : path == source;
         var layout = new List<string>();
+        var closed = PrepareSpecializations(m, path);
         void CheckType(CodeType type)
         {
             if (type.Signature is { } callback)
@@ -98,6 +108,22 @@ public sealed partial class Compilation
             }
             if (type.Element != null) CheckType(type.Element.Element);
             if (type.Array != null) CheckType(type.Array.Element);
+            if (type.Class?.Callable is { } contract)
+            {
+                // A callback can be invoked exclusively by another module.
+                Entry.VirtualCalls.Add(contract);
+                CheckType(contract.Result);
+                foreach (var arg in contract.Parameters) CheckType(arg.Type);
+                return;
+            }
+            if (type.Class is { } standard && library.Contains(standard.Initialize) && standard.Name.StartsWith("Exceptions.")) return;
+            if (type.Class is { } instance && origins.TryGetValue(instance, out var origin) &&
+                (m.Exports.Contains(origin) || Modules!.Identities.Contains(origin)))
+            {
+                if (!closed.Contains(instance.Name) && !Shared.Contains(instance))
+                    throw new InvalidDataException("List generic interface types as explicit specializations: " + origin);
+                return;
+            }
             var name = type.Class?.Name ?? type.Record?.Name ?? type.Enum?.Name;
             if (type.Constraint != null || name != null && !m.Exports.Contains(name) && !Modules!.Identities.Contains(name))
                 throw new InvalidDataException("Unsupported generic, constrained or unlisted interface type " + type);
@@ -110,7 +136,7 @@ public sealed partial class Compilation
             string id = $"{f.Name} {f.Signature} -> {f.Result}";
             layout.Add($"{id} slot {f.Slot} contract {f.Contract}");
             if (f.Contract) return;
-            var symbol = "CODE_1_" + Modules.Hash(m.Name + "/" + id)[..32];
+            var symbol = "CODE_2_" + Modules.Hash(m.Name + "/" + id)[..32];
             if (path != null) f.Symbol = symbol;
             else
             {
@@ -118,10 +144,14 @@ public sealed partial class Compilation
                 Modules!.Boundaries.Add(f);
             }
         }
-        foreach (var key in m.Exports)
+        foreach (var key in m.Exports.Concat(m.TemplateDependencies).Concat(closed))
         {
-            if (!policies.ContainsKey(key) || !Accessible(key,"") || path == null && !collected.Contains(key))
+            bool dependency = m.TemplateDependencies.Contains(key);
+            if (dependency && (!groups.ContainsKey(key) || classes.ContainsKey(Parent(key)) || m.Exports.Contains(key)))
+                throw new InvalidDataException("Template dependencies must be separate namespace functions " + key);
+            if (!policies.ContainsKey(key) || !dependency && !Accessible(key,"") || path == null && !collected.Contains(key) && !closed.Contains(key))
                 throw new InvalidDataException("Unknown, inaccessible or unsupported export " + key);
+            if (templates.ContainsKey(key)) continue;
             if (classes.TryGetValue(key,out var cls))
             {
                 Shared.Add(cls);
@@ -136,6 +166,7 @@ public sealed partial class Compilation
                     layout.Add($"{key} field {field.Index} {field.Name} {field.Type}");
                 }
                 foreach (var f in cls.Constructors.Concat(cls.Methods)) Bind(f);
+                Entry.VirtualCalls.UnionWith(cls.Methods);
                 if (cls.Missing.Count == 0)
                 {
                     Entry.Allocations.Add(cls);
@@ -144,7 +175,7 @@ public sealed partial class Compilation
             }
             else if (groups.TryGetValue(key,out var functions))
             {
-                foreach (var f in functions.Where(f => Accessible(AccessKey(f),""))) Bind(f);
+                foreach (var f in functions.Where(f => dependency || Accessible(AccessKey(f),""))) Bind(f);
             }
             else if (records.TryGetValue(key,out var record))
             {

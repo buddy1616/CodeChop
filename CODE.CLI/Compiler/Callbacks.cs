@@ -20,7 +20,12 @@ public sealed partial class Compilation
         if (inputs.Any(t => t.Referent == Kind.Void)) throw Problem(at, "Void callback parameter");
         var key = "(" + Key(inputs) + ")->" + result;
         if (signaturesByType.TryGetValue(key, out var existing)) return existing;
-        var cls = Synthetic("signature", at);
+        var cls = Modular ? new ClassDef("$signature" + Modules.Hash(key)[..24], at) : Synthetic("signature", at);
+        if (Modular)
+        {
+            cls.Root = new View(cls);
+            classes.Add(cls.Name, cls);
+        }
         var parameters = inputs.Select((t, i) => new Parameter("arg" + i, t)).ToArray();
         cls.Callable = new Function(cls.Name + ".$call", at, result, parameters, null, cls) { Contract = true, Slot = 1 };
         cls.Methods.Add(cls.Callable);

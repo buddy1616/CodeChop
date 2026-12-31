@@ -49,7 +49,7 @@ public sealed partial class Compilation
                     var paths = cls.Root.Tree().Where(p => p.Class == target.Class).ToArray();
                     if (paths.Length != 1) throw Ambiguous(at, "cast to " + target, paths.Select(p => p.Label));
                 }
-                if (!possible) throw Problem(at, $"Impossible cast from {source} to {target}");
+                if (!possible && !index.Modular) throw Problem(at, $"Impossible cast from {source} to {target}");
             });
             fn.HandlesExceptions |= index.ExceptionClass("InvalidCastException") != null;
             return new CheckedCast(value, target);

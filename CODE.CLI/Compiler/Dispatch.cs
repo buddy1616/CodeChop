@@ -69,10 +69,25 @@ sealed partial class LLVM
         return obj;
     }
 
-    static ulong TypeId(ClassDef cls) => Convert.ToUInt64(Modules.Hash(cls.Name)[..16],16);
+    ulong TypeId(ClassDef cls)
+    {
+        // Unlisted producer types can share a spelling with unrelated types
+        // in a consumer. Only public ABI identities cross that boundary.
+        var name = cls.Name;
+        if (CrossModule && !program.Shared.Contains(cls) && !program.IsLibrary(cls.Initialize)
+            && cls.Callable == null)
+            name = (program.Modules!.Output?.Name ?? "<application>") + "/" + name;
+        return Convert.ToUInt64(Modules.Hash(name)[..16],16);
+    }
     string SameClass(string table, ClassDef cls)
     {
         var address = Temp($"getelementptr i64, ptr {table}, i64 1");
+        if (CrossModule)
+        {
+            var lookup = Temp($"load ptr, ptr {address}");
+            var match = Temp($"call ptr {lookup}(ptr {table}, i64 {TypeId(cls)}, i32 2)");
+            return Temp($"icmp ne ptr {match}, null");
+        }
         var id = Temp($"load i64, ptr {address}");
         return Temp($"icmp eq i64 {id}, {TypeId(cls)}");
     }
@@ -102,9 +117,11 @@ sealed partial class LLVM
                 """);
         foreach (var cls in allocated)
         {
+            if (CrossModule) EmitLookup(cls);
+            var identity = CrossModule ? $"ptrtoint (ptr @lookup.{cls.Name} to i64)" : TypeId(cls).ToString();
             foreach (var path in cls.Root.Tree())
             {
-                var slots = new List<string> { $"{{ptr,i64}} {{ptr @destroy.{cls.Name}, i64 {TypeId(cls)}}}" };
+                var slots = new List<string> { $"{{ptr,i64}} {{ptr @destroy.{cls.Name}, i64 {identity}}}" };
                 foreach (var method in path.Class.Methods)
                 {
                     if (!usedSlots.Contains(method))

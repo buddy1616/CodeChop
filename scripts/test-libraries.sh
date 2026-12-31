@@ -60,7 +60,7 @@ done
 meta=$dir/MathTools.codemeta
 mv "$meta" saved
 reject "$app" 'Missing library metadata'
-for pair in 'x86_64/arm64' '"abi": 1/"abi": 2' 'secret/changed'; do
+for pair in 'x86_64/arm64' '"abi": 2/"abi": 1' 'secret/changed'; do
     sed "s/$pair/g" saved >"$meta"
     reject "$app" 'incompatible|interface'
 done
