@@ -134,9 +134,11 @@ sealed partial class LLVM(NativeTarget target)
             var args = inputs.Select((t, i) => $"{TypeOf(t)} %p{i}");
             var linkage = f.Symbol == null ? "internal " : "";
             var attributes = target.Hosted ? "" : " noredzone nounwind";
+            if (Debug) attributes += DebugFunction(f);
             code.AppendLine($"define {linkage}{result} @{Name(f)}({string.Join(", ", args)}){attributes} {{");
             frameStart = code.Length;
             foreach (var slot in f.Slots) Line($"%s{slot.Id} = alloca {TypeOf(slot.Storage)}, align 8");
+            if (Debug) DebugSlots(f,inputs.Count);
             for (int i = 0; i < inputs.Count; i++)
             {
                 Retain(inputs[i], $"%p{i}");
@@ -148,6 +150,7 @@ sealed partial class LLVM(NativeTarget target)
                 Line("ret void");
             }
             live.Clear();
+            debugScope = null;
             code.AppendLine("}");
         }
         if (CrossModule)
@@ -163,6 +166,7 @@ sealed partial class LLVM(NativeTarget target)
             // A retained absolute pointer gives even position-independent EFI code
             // a real DIR64 relocation for firmware loaders moving the image.
             if (target.Firmware) module.AppendLine($"@code.anchor = constant ptr @{compilation.FirmwareEntry}");
+            if (Debug) FinishDebug();
             return module.Append(code).ToString();
         }
         if (libraries?.Building != true)
@@ -187,10 +191,17 @@ sealed partial class LLVM(NativeTarget target)
         EmitFormatters();
         EmitLifetimeHelpers();
         EmitDiagnostics();
+        EmitTrace();
+        if (Debug) FinishDebug();
         return module.Append(code).ToString();
     }
 
-    void Line(string text) => code.Append("  ").AppendLine(text);
+    void Line(string text)
+    {
+        code.Append("  ").Append(text);
+        if (debugScope != null) code.Append(", !dbg ").Append(DebugLocation());
+        code.AppendLine();
+    }
     string Temp(string instruction)
     {
         var name = "%t" + serial++;

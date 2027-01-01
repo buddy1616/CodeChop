@@ -66,6 +66,7 @@ public sealed class Function(string name, Location at, CodeType result, Paramete
 }
 public sealed class Slot(int id, CodeType type)
 {
+    public string? DebugName;
     public int Id => id;
     public bool IsRef => type.Tag == Kind.Ref;
     public CodeType Type => type.Referent;

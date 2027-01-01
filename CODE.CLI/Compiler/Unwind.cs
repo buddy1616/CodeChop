@@ -61,7 +61,7 @@ sealed partial class LLVM
             var location = ExceptionField(pointer, "location");
             // A shared task can rethrow the same failure to several waiters.
             // Publish the original location once, before handing it off.
-            var origin = Literal("  Location: " + Position(at) + "\n");
+            var origin = Literal("  Location: " + Position(at) + " in " + current.Name + "\n");
             Temp($"cmpxchg ptr {location}, ptr {Literal("")}, ptr {origin} monotonic monotonic");
         }
         SetPending(pointer);
@@ -82,6 +82,11 @@ sealed partial class LLVM
         var pending = Pending();
         Test(Temp($"icmp ne ptr {pending}, null"), bad, ok);
         Mark(bad);
+        if (TraceField() is { } trace)
+        {
+            var frame = Literal($"  at {current.Name} ({Position(site)})\n");
+            Line($"call void @code.trace(ptr {FieldAddress(trace,pending)}, ptr {frame})");
+        }
         Propagate();
         Mark(ok);
     }
@@ -164,6 +169,33 @@ sealed partial class LLVM
         return Block(step.Final);
     }
 
+    Field? TraceField() => exception?.Fields.FirstOrDefault(f => f.Name == "traceFrames" &&
+        f.Type.Record?.Name == "Exceptions.TraceFrames" && f.Type.Size() == 24*8);
+
+    void EmitTrace()
+    {
+        if (TraceField() == null) return;
+        // Exception objects may be shared by multiple worker waiters. Each frame
+        // is immutable module storage, published once into a bounded slot.
+        code.AppendLine("""
+            define internal void @code.trace(ptr %frames, ptr %frame) {
+            entry:
+              br label %scan
+            scan:
+              %i = phi i64 [0, %entry], [%next, %scan]
+              %slot = getelementptr ptr, ptr %frames, i64 %i
+              %attempt = cmpxchg ptr %slot, ptr null, ptr %frame release monotonic
+              %stored = extractvalue {ptr,i1} %attempt, 1
+              %next = add i64 %i, 1
+              %full = icmp eq i64 %next, 24
+              %done = or i1 %stored, %full
+              br i1 %done, label %end, label %scan
+            end:
+              ret void
+            }
+            """);
+    }
+
     void Unhandled()
     {
         if (exception == null) return;
@@ -187,6 +219,22 @@ sealed partial class LLVM
         var location = Temp($"load ptr, ptr {ExceptionField(value, "location")}");
         Line($"call void @code.stderr(ptr {Literal("\n")})");
         Line($"call void @code.stderr(ptr {location})");
+        if (TraceField() is { } trace)
+        {
+            var start = FieldAddress(trace,value);
+            var done = Label();
+            for (int i=0; i<24; i++)
+            {
+                var show = Label();
+                var slot = Temp($"getelementptr ptr, ptr {start}, i64 {i}");
+                var frame = Temp($"load atomic ptr, ptr {slot} acquire, align 8");
+                Test(Temp($"icmp eq ptr {frame}, null"),done,show);
+                Mark(show);
+                Line($"call void @code.stderr(ptr {frame})");
+            }
+            Jump(done);
+            Mark(done);
+        }
         Release(exception.Type, value);
         Line("call void @exit(i32 1)");
         Line("unreachable");

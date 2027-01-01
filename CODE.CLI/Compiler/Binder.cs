@@ -52,7 +52,7 @@ public sealed partial class Compilation
 
         Slot DeclareSlot(string name, CodeType type)
         {
-            var slot = new Slot(fn.Slots.Count, type);
+            var slot = new Slot(fn.Slots.Count, type) { DebugName = name };
             fn.Slots.Add(slot);
             locals.Add(name, slot);
             return slot;

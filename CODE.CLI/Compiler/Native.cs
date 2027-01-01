@@ -63,7 +63,7 @@ static class Native
             "Install LLVM with Clang and LLD, then set CODE_LLVM_BIN to its bin directory or add it to PATH.");
     }
 
-    public static async Task Build(Compilation c, string output, NativeTarget target, bool optimize, bool emitIr, LinkPlan plan, ulong? kernelAddress = null, string? entry = null)
+    public static async Task Build(Compilation c, string output, NativeTarget target, bool optimize, bool emitIr, LinkPlan plan, ulong? kernelAddress = null, string? entry = null, bool debug = false)
     {
         var compiler = FindLlvmTool("llc", "clang");
         bool windows = target.Windows;
@@ -84,7 +84,7 @@ static class Native
             if (target.Sysroot is { } path && !Directory.Exists(path))
                 throw new InvalidDataException("Missing CODE_ARM64_SYSROOT " + path);
             var libraries = c.Modules;
-            var backend = new LLVM(target);
+            var backend = new LLVM(target) { Debug = debug, Optimized = optimize };
             var ir = backend.Emit(c);
             File.WriteAllText(Path.Combine(dir, "app.ll"), ir);
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -156,7 +156,7 @@ static class Native
                           /DISCARD/ : { *(.comment .eh_frame* .note.GNU-stack .llvm_addrsig) }
                         }
                         """);
-                    await Tool(FindLlvmTool("ld.lld"), ["-static", "-s", "--no-undefined", "--fatal-warnings",
+                    await Tool(FindLlvmTool("ld.lld"), ["-static", ..(debug ? Array.Empty<string>() : new[]{"-s"}), "--no-undefined", "--fatal-warnings",
                         "-z", "max-page-size=4096", "-T", "kernel.ld", "-e", entry!.Split('.').Last(),
                         "-o", artifact, plan.Inputs.Count == 0 ? "app.o" : "combined.o"]);
                     ImageValidation.Kernel(Path.Combine(dir, artifact), kernelAddress);
@@ -190,10 +190,12 @@ static class Native
                     await Tool(linker, "/lib", "/machine:x64", "/def:" + prefix + ".def", "/out:" + prefix + ".lib");
                     args.Add(prefix + ".lib");
                 }
+                if (debug) args.AddRange(["/debug:full", "/pdb:app.pdb", "/pdbaltpath:" + Path.GetFileName(output) + ".pdb"]);
                 args.AddRange(plan.Paths.Select(path => "/libpath:" + path));
                 args.AddRange(plan.Whole.Select(path => "/wholearchive:" + path));
                 args.AddRange(plan.Inputs);
                 await Tool(linker, args.ToArray());
+                if (debug) File.Copy(Path.Combine(dir,"app.pdb"),output+".pdb",true);
                 if (libraries.Building)
                 {
                     File.Copy(Path.Combine(dir,Path.GetFileName(output)),output,true);

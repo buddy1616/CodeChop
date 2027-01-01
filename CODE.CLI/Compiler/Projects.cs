@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace CODE.Compiler;
 
 public record BuildOptions(bool EmitIr = false, bool NoStdlib = false, string? Stdlib = null,
-    string? Target = null, string? BootDirectory = null, string? Output = null)
+    string? Target = null, string? BootDirectory = null, string? Output = null, bool Debug = false)
 {
     internal PackageOptions Packages { get; init; } = new();
     internal string? PackageFingerprint { get; init; }
@@ -35,7 +35,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
     bool ExportGenericTemplates = false, string[]? Specializations = null, string[]? TemplateDependencies = null,
     Dependency[]? ProjectReferences = null, string[]? LibrarySearchPaths = null,
     string? PackageId = null, string? Description = null, string[]? PackageFiles = null,
-    Dictionary<string,string>? PackageSources = null, PackageReference[]? PackageReferences = null)
+    Dictionary<string,string>? PackageSources = null, PackageReference[]? PackageReferences = null, bool Debug = false)
 {
     public const string Hello = "Terminal.sendLine(\"Hello, World!\");";
     public const string Template = "class Program {\n    void main() {\n        " + Hello + "\n    }\n}\n";
@@ -109,6 +109,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         }
         if (options.BootDirectory == null && target.Firmware && p.BootDirectory != null)
             options = options with { BootDirectory = Path.GetFullPath(p.BootDirectory, dir) };
+        options = options with { Debug = p.Debug || options.Debug };
         var cache = new BuildCache(file, output, target, p, options, action);
         if (action == "clean")
         {
@@ -192,7 +193,7 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
             if (kernelAddress < 0x100000 || kernelAddress >= 0x100000000 || kernelAddress % 4096 != 0)
                 throw new InvalidDataException("Kernel loadAddress must be page aligned in [1 MiB, 4 GiB)");
         }
-        await Native.Build(c, output, target, optimize, options.EmitIr, plan, kernelAddress, mode);
+        await Native.Build(c, output, target, optimize, options.EmitIr, plan, kernelAddress, mode, options.Debug);
         modules.Save(output);
         plan.Deploy(output);
         if (options.BootDirectory != null)

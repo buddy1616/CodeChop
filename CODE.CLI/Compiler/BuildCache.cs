@@ -46,7 +46,7 @@ sealed class BuildCache(string project, string output, NativeTarget target, Proj
         var root = Path.GetDirectoryName(project)!;
         for (var d = new DirectoryInfo(DirectoryName); d != null && !ProjectGraph.Paths.Equals(d.FullName,root); d = d.Parent)
             if (d.LinkTarget != null) throw new IOException("Refusing to clean through a symbolic link: " + d.FullName);
-        var allowed = Primary().Append(output+".ll").ToHashSet(ProjectGraph.Paths);
+        var allowed = Primary().Append(output+".ll").Append(output+".pdb").ToHashSet(ProjectGraph.Paths);
         foreach (var name in saved.Copies)
             if (!string.IsNullOrWhiteSpace(name) && name == Path.GetFileName(name) &&
                 (name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase) || name.EndsWith(".so") || name.Contains(".so.")))
@@ -88,6 +88,7 @@ sealed class BuildCache(string project, string output, NativeTarget target, Proj
     internal bool Current(IEnumerable<string> sources, LinkPlan plan, Modules modules)
     {
         products.UnionWith(Primary());
+        if (options.Debug && target.Windows && !modules.Static) products.Add(output+".pdb");
         if (options.EmitIr) products.Add(output+".ll");
         if (options.BootDirectory != null) products.Add(Path.Combine(options.BootDirectory,"EFI","BOOT","BOOTX64.EFI"));
         copies = plan.Copies.Where(f => !ProjectGraph.Paths.Equals(Path.GetDirectoryName(f), DirectoryName))

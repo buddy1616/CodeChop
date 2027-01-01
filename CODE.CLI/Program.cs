@@ -7,7 +7,7 @@ const string usage = """
     Without arguments, look in the current directory for a single .codesln, then a single .codeproj.
     Build, rebuild and run also accept a single .code when neither is present.
     Append -- args... to run to pass program arguments.
-    Build options: --emit-ir  --stdlib DIR | --no-stdlib
+    Build options: --debug  --emit-ir  --stdlib DIR | --no-stdlib
     --target win-x64 | linux-x64 | linux-arm64 | uefi-x64 | freestanding-x64
       Overrides project target, then defaults to the host. Only host executables can run.
       win-x64: PE .exe    linux-x64: ELF executable
@@ -92,6 +92,7 @@ try
                     throw new ArgumentException("Specify -o once with an output path.");
                 output = Path.GetFullPath(args[i]);
                 break;
+            case "--debug": options = options with { Debug = true }; break;
             case "--emit-ir": options = options with { EmitIr = true }; break;
             case "--no-stdlib": options = options with { NoStdlib = true }; break;
             case "--stdlib":
@@ -102,7 +103,7 @@ try
         }
     }
     if (options.NoStdlib && options.Stdlib != null) throw new ArgumentException(usage);
-    args = inputs.ToArray();
+    args = inputs.Count == 0 && options.Debug ? [Packages.Discover(action)] : inputs.ToArray();
     options = options with { Output = output, Status = action == "run" ? null : Console.WriteLine };
     UsbDeployment? deployment = null;
     if (usb != null)
