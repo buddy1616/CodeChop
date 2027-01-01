@@ -1,0 +1,71 @@
+namespace Unicode {
+    bool validUtf8(byte[] data) { return NativeString.validText(data); }
+    Pointer toUtf8(string value) { return NativeString.toUtf8(value); }
+    Pointer toUtf16(string value) { return NativeString.toUtf16(value); }
+    string fromUtf8(Pointer data, int bytes) { return NativeString.fromUtf8(data, bytes); }
+    string fromUtf16(Pointer data, int units) { return NativeString.fromUtf16(data, units); }
+
+    private int decode(string value, ref int offset, int end) {
+        if (offset < 0 || offset >= end) { throw new IndexOutOfBoundsException("Missing Unicode scalar"); }
+        int n = value[offset++];
+        if (n < 128) { return n; }
+        int count = 1;
+        int minimum = 128;
+        if (n < 194 || n > 244) { throw new InvalidArgumentException("Invalid UTF-8 lead byte"); }
+        if (n >= 240) { n %= 8; count = 3; minimum = 65536; }
+        else {
+            if (n >= 224) { n %= 16; count = 2; minimum = 2048; }
+            else { n %= 32; }
+        }
+        while (count > 0) {
+            if (offset >= end) { throw new InvalidArgumentException("Truncated UTF-8"); }
+            int next = value[offset++];
+            if (next < 128 || next > 191) { throw new InvalidArgumentException("Invalid UTF-8 continuation"); }
+            n = n * 64 + next % 64;
+            count--;
+        }
+        if (n < minimum || n > 0x10FFFF || (n >= 0xD800 && n <= 0xDFFF)) {
+            throw new InvalidArgumentException("Invalid Unicode scalar");
+        }
+        return n;
+    }
+    int codePointCount(string value) {
+        int offset = 0;
+        int count = 0;
+        let end = value.length;
+        while (offset < end) { decode(value, ref offset, end); count++; }
+        return count;
+    }
+    private int skip(string value, int offset, int count, int end) {
+        if (count < 0) { throw new IndexOutOfBoundsException("Negative scalar index"); }
+        while (count > 0) { decode(value, ref offset, end); count--; }
+        return offset;
+    }
+    uint codePointAt(string value, int index) {
+        let end = value.length;
+        int offset = skip(value, 0, index, end);
+        return (uint)decode(value, ref offset, end);
+    }
+    string slice(string value, int start, int count) {
+        let end = value.length;
+        let first = skip(value, 0, start, end);
+        let last = skip(value, first, count, end);
+        return value.substring(first, last - first);
+    }
+    string fromCodePoint(uint value) {
+        if (value == 0u || value > 0x10FFFFu || (value >= 0xD800u && value <= 0xDFFFu)) {
+            throw new InvalidArgumentException("Invalid scalar or embedded NUL");
+        }
+        let raw = NativeMemory.allocate(4);
+        defer { NativeMemory.free(raw); }
+        let words = (Pointer<ushort>)raw;
+        if (value < 65536u) {
+            words[0] = (ushort)value;
+            return NativeString.fromUtf16(raw, 1);
+        }
+        let n = value - 65536u;
+        words[0] = (ushort)(0xD800u + n / 1024u);
+        words[1] = (ushort)(0xDC00u + n % 1024u);
+        return NativeString.fromUtf16(raw, 2);
+    }
+}

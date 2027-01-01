@@ -1,0 +1,35 @@
+class Node { Node next; int id; }
+class Other { int marker; }
+class Both : Other, Node {}
+Weak<Node> make() {
+    Node n = new Both();
+    n.id = 73;
+    let weak = new Weak<Node>(n);
+    Terminal.sendLine(weak.lock().id);
+    return weak;
+}
+void chain() {
+    Node last = null;
+    for (int i = 0; i < 100000; i++) {
+        let n = new Node();
+        n.next = last;
+        last = n;
+    }
+}
+int test(bool fail) {
+    let n = new Node();
+    defer { Terminal.sendLine(n.id); }
+    n.id = 71;
+    if (fail) { throw new Exception("exit"); }
+    defer { Terminal.sendLine("second"); }
+    return 72;
+}
+Terminal.sendLine(make().lock() == null);
+chain();
+Terminal.sendLine(test(false));
+try { test(true); } catch (Exception ex) { Terminal.sendLine(ex.message); }
+for (int i = 0; i < 2; i++) {
+    defer { Terminal.sendLine(i); }
+    if (i == 0) { continue; }
+    break;
+}

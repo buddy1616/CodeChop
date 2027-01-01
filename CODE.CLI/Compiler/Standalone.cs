@@ -19,7 +19,7 @@ public sealed partial class Compilation
         {
             DeclContext { shape: not null } => "Managed classes and ordinary structs",
             ArrayNewContext or ArrayLiteralContext or DimensionsContext => "Managed arrays",
-            AttemptContext or RaiseContext or FailureContext => "Exceptions and hosted diagnostics",
+            DeferredContext or AttemptContext or RaiseContext or FailureContext => "Exceptions and hosted diagnostics",
             AnonymousContext => "Managed closures",
             ExternalContext => "Hosted external imports",
             AtomContext a when a.callback() != null && a.nativeConvention() == null => "Managed function references",
@@ -78,7 +78,7 @@ public sealed partial class Compilation
                 try
                 {
                     StaticExports.Add(symbol, alias.Raw != null ? new Constant(Kind.String, alias.Raw)
-                        : new Binder(this, Entry).Literal(alias.Literal!));
+                        : alias.Literal!);
                 }
                 catch (BindingError e) { Errors.Add(e.Diagnostic); }
                 return;

@@ -1,0 +1,18 @@
+def Pixels as (Width * Height);
+def Width as 1_920;
+def Height as 0x438;
+def Title as "Phase" + "12";
+def Correct as (Pixels == 2_073_600 && 1.25e6 > 2.5e-3);
+def Count as (0b1111 & 0x0D);
+native struct Packet { byte payload[Count + 1]; }
+enum Sample { size = sizeof(Packet), mask = 0xFF }
+def Bits as Count | Width;
+def Pick as Sample.mask;
+def Negative as !Correct;
+if (Bits != 1933 || Pick != Sample.mask || Negative) { throw new Exception("constant aliases"); }
+Terminal.sendLine(Title);
+Terminal.sendLine(Correct);
+Terminal.sendLine(Pixels);
+Terminal.sendLine((int)Sample.size);
+Terminal.sendLine(0xFFul + 0b1U);
+Terminal.sendLine(100l + (long)1.0F + (long)1.0d);

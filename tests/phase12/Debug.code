@@ -1,0 +1,6 @@
+int compute(int seed) {
+    int answer = seed + 11;
+    Terminal.sendLine(answer);
+    return answer + 1;
+}
+Terminal.sendLine(compute(31));

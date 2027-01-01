@@ -1,11 +1,11 @@
-# CODE library ABI 2
+# CODE library ABI 3
 
 ## Rebuilding
 
 Rebuild all libraries in dependency order, then rebuild each application.
-Remove stale deployed binaries. Metadata format 1 now requires ABI 2, a
-CODE_ABI2_ interface marker and CODE_2_ entry names. The compiler rejects
-ABI 1 metadata. Foreign C symbol names and platform conventions remain
+Remove stale deployed binaries. Metadata format 1 now requires ABI 3, a
+CODE_ABI3_ interface marker and CODE_3_ entry names. The compiler rejects
+ABI 1 and 2 metadata. Foreign C symbol names and platform conventions remain
 unchanged. Recompile import libraries and regenerate headers with their DLL.
 
 ## Calls and ownership
@@ -86,3 +86,23 @@ exports, Boolean constraint types directly in binary signatures and automatic
 package resolution remain unsupported. Constraints on generic parameters
 continue to work. Freestanding archives have no hosted TLS, object or
 exception runtime.
+
+## ABI 3 object and descriptor layout
+
+The object root now has three preceding 64-bit words. The destruction
+worklist link is at -24, the atomic weak count at -16 and the atomic strong
+count at -8. String and array headers retain their earlier layouts.
+One implicit weak reference lasts through field destruction. Weak handles
+store the original branch view. Its first word remains the root address
+until the final weak release. A compare-exchange increments the strong
+count only when it is nonzero. The thread that decrements the count to
+zero owns destruction and passes a worklist pointer as the second argument
+of the field destructor. Only the last weak release frees the allocation.
+
+The word immediately before each hosted dispatch table is reserved for
+a descriptor pointer. Modular builds populate it with an immortal UTF-8
+description produced in the allocating module. Branch offsets and positive
+method indices retain their meaning. The exception base includes private
+space for 24 immutable source frame pointers, shared across module calls.
+Do not load ABI 2 artifacts into this runtime. Rebuild packages from source,
+including their dependencies. Foreign C names retain their existing ABI.

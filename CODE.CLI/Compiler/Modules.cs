@@ -10,7 +10,7 @@ internal record Interface(string Name, string Version, string Target, string Pro
     List<string> Declarations, List<string> Layout, Dictionary<string,string> Dependencies,
     bool ExportGenericTemplates, string[] Specializations, string[] TemplateDependencies,
     [property: System.Text.Json.Serialization.JsonRequired] int Format = 1,
-    [property: System.Text.Json.Serialization.JsonRequired] int Abi = 2,
+    [property: System.Text.Json.Serialization.JsonRequired] int Abi = 3,
     [property: System.Text.Json.Serialization.JsonRequired] string Architecture = "x86_64",
     string Ownership = "borrow arguments, transfer result, shared CRT ARC", string Convention = "platform-x64")
 {
@@ -42,7 +42,7 @@ public sealed class Modules
     internal bool Static => Output?.OutputType == "StaticLibrary";
     internal string? Header;
     internal readonly bool GenerateHeader;
-    internal string Marker => "CODE_ABI2_" + Output!.Fingerprint;
+    internal string Marker => "CODE_ABI3_" + Output!.Fingerprint;
     internal IEnumerable<string> Symbols => Native.Keys.Concat(Forwarded).Append(Marker).Concat(Boundaries.Select(f => f.Boundary!));
     internal readonly List<Function> Boundaries = [];
 
@@ -52,7 +52,7 @@ public sealed class Modules
             m.TemplateDependencies.Length > 0 && !m.ExportGenericTemplates ||
             m.Specializations.Distinct().Count() != m.Specializations.Length ||
             m.NativeExports == null || m.Layout == null || m.Declarations == null || m.Dependencies == null ||
-            m.Format != 1 || m.Abi != 2 || m.Target != t.Name || m.Architecture != t.Architecture || m.Convention != (t.Arm ? "aapcs64" : "platform-x64") ||
+            m.Format != 1 || m.Abi != 3 || m.Target != t.Name || m.Architecture != t.Architecture || m.Convention != (t.Arm ? "aapcs64" : "platform-x64") ||
             m.Profile != t.Profile.ToString() || t.Firmware || m.OutputType is not ("StaticLibrary" or "DynamicLibrary") ||
             !t.Hosted && m.OutputType != "StaticLibrary" || !Version.TryParse(m.Version, out _) ||
             string.IsNullOrEmpty(m.Name) || !Regex.IsMatch(m.Name, @"\A[A-Za-z_][A-Za-z0-9_.-]*\z") || m.Exports is not { Length: > 0 } ||
@@ -79,7 +79,7 @@ public sealed class Modules
             if (!path.EndsWith(".codemeta") || !File.Exists(path)) throw new InvalidDataException("Missing library metadata " + path);
             var data = Project.Read<Metadata>(path);
             var m = data.Interface ?? throw new InvalidDataException("Missing library interface " + path);
-            if (m.Abi != 2) throw new InvalidDataException($"Incompatible library ABI {m.Abi} in {path}. Rebuild with ABI 2.");
+            if (m.Abi != 3) throw new InvalidDataException($"Incompatible library ABI {m.Abi} in {path}. Rebuild with ABI 3.");
             if (m.Target != t.Name) throw new InvalidDataException($"Incompatible target {m.Target} in {path}, expected {t.Name}");
             Validate(m,t);
             request?.Check($"{p?.OutputName} ({dir})",m.Version);
@@ -153,7 +153,7 @@ public sealed class Modules
                 if (!File.Exists(file)) throw new InvalidDataException("Missing library artifact " + file);
                 if (data.Artifacts == null || Digest(file) != data.Artifacts.GetValueOrDefault(artifact))
                     throw new InvalidDataException("Library SHA-256 mismatch " + file);
-                if (artifact == primary && File.ReadAllBytes(file).AsSpan().IndexOf(Encoding.ASCII.GetBytes("CODE_ABI2_" + m.Fingerprint)) < 0)
+                if (artifact == primary && File.ReadAllBytes(file).AsSpan().IndexOf(Encoding.ASCII.GetBytes("CODE_ABI3_" + m.Fingerprint)) < 0)
                     throw new InvalidDataException("Metadata does not match binary interface " + file);
                 if (dynamic && artifact == primary) plan.Copies.Add(file);
                 if (artifact == link) inputs.Add(m.Name,file);

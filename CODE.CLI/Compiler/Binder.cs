@@ -43,6 +43,7 @@ public sealed partial class Compilation
 
         public void Bind(StatementContext[] statements)
         {
+            statements = index.ReflectionBody(fn, statements);
             Parameters();
             if (index.chains.TryGetValue(fn, out var chain)) Chain(fn.Owner!, chain);
             if (!Block(statements, fn.Body) && fn.Result != Kind.Void)
@@ -51,7 +52,7 @@ public sealed partial class Compilation
 
         Slot DeclareSlot(string name, CodeType type)
         {
-            var slot = new Slot(fn.Slots.Count, type);
+            var slot = new Slot(fn.Slots.Count, type) { DebugName = name };
             fn.Slots.Add(slot);
             locals.Add(name, slot);
             return slot;
@@ -176,7 +177,7 @@ public sealed partial class Compilation
             if (Captured(name) is { } captured) return captured;
             index.ExpandName(scopeName, name, At(node), out var alias);
             if (alias?.Raw is { } raw) return new Constant(Kind.String, raw);
-            if (alias?.Literal != null) return Literal(alias.Literal);
+            if (alias?.Literal != null) return alias.Literal;
             if (outer != null)
             {
                 if (LexicalClass is { } cls && (cls.Root.Fields(name).Any() || cls.Bases.Any(b => b.Alias == name)))
@@ -322,11 +323,25 @@ public sealed partial class Compilation
             }
             var names = new List<string>();
             bool returned = false;
-            foreach (var s in statements)
+            for (int position = 0; position < statements.Length; position++)
             {
+                var s = statements[position];
                 if (returned) throw Fail(s, "Unreachable statement");
                 switch (s)
                 {
+                    case DeferredContext cleanup:
+                        // The protected suffix starts here, after registration. Bind cleanup
+                        // against just the slots that are already in scope.
+                        fn.HandlesExceptions = true;
+                        var region = new TryBlock([], [], [], Temporary(index.ExceptionType(At(s)).Type));
+                        body.Add(region);
+                        facts.Clear();
+                        bool finalExit = Block(cleanup.block().statement(), region.Final);
+                        facts.Clear();
+                        returned = Block(statements[(position+1)..].Where(x => x is not AliasStatementContext).ToArray(), region.Body) || finalExit;
+                        facts.Clear();
+                        position = statements.Length;
+                        break;
                     case HardwareContext hw: body.Add(BindHardware(hw)); break;
                     case AttemptContext attempt: returned = BindTry(attempt, body); break;
                     case RaiseContext raise:
@@ -404,6 +419,25 @@ public sealed partial class Compilation
         Value Call(ParserRuleContext node, string name, ArgumentsContext? args, Value? receiver = null, Value[]? supplied = null)
         {
             var typeArgs = node switch { InvokeContext i => i.typeArgs(), MemberContext m => m.typeArgs(), _ => null };
+            if (receiver == null && args != null && name is "nativeWeakView" or "nativeWeakLock" &&
+                fn.Owner is { } weak && index.IsWeak(weak))
+            {
+                var subject = index.classArguments[weak]["T"];
+                if (subject.Class == null) throw Fail(node,"Weak requires a class reference");
+                var input = Expr(args.expr(0));
+                return new WeakOperation(input, name == "nativeWeakView" ? Kind.Ptr : subject);
+            }
+            if (receiver == null && args != null && name == "nativeDescriptor" && index.IsReflectionLibrary(fn))
+            {
+                if (typeArgs?.spec().Length == 1 && args.expr().Length == 0)
+                    return new Descriptor(index.ResolveType(typeArgs.spec(0),scopeName,At(node)), null);
+                if (typeArgs == null && args.expr().Length == 1)
+                {
+                    var subject = Expr(args.expr(0));
+                    return new Descriptor(subject.Type, subject);
+                }
+                throw Fail(node,"Invalid descriptor request");
+            }
             if (receiver == null && args != null && name == "nativeStartWorker" && index.IsLibrary(fn))
             {
                 if (args.expr().Length != 1) throw Fail(node, "Expected worker callback");
@@ -495,7 +529,10 @@ public sealed partial class Compilation
                 if (methods.Length == 0) throw Fail(node, $"Unknown method {name} on {cls.Name}");
                 var chosen = Select(At(node), "method " + name, methods, values);
                 index.Check(index.AccessKey(chosen.Method), scopeName, At(node));
-                bool direct = inherited || receiver is Adjust { Qualified: true };
+                // A freshly constructed receiver has an exact class. A method
+                // declared on that class needs no virtual table lookup.
+                bool direct = inherited || receiver is Adjust { Qualified: true } ||
+                    receiver is Construct && chosen.Path.Parent == null;
                 if (direct && chosen.Method.Contract) throw Fail(node, "No direct implementation of " + name);
                 if (direct) fn.Calls.Add(chosen.Method);
                 else fn.VirtualCalls.Add(chosen.Method);
@@ -557,20 +594,26 @@ public sealed partial class Compilation
                 if (ch > 255) throw Fail(l, "Character exceeds byte range");
                 return new Constant(Kind.Char, ((int)ch).ToString());
             }
-            if (text.Contains('u') || text.Contains('U'))
+            text = text.Replace("_", "").ToLowerInvariant();
+            int radix = text.StartsWith("0x") ? 16 : text.StartsWith("0b") ? 2 : 10;
+            bool single = text.EndsWith('f');
+            if (radix == 10 && (single || text.EndsWith('d') || text.Contains('.') || text.Contains('e')))
             {
-                if (!ulong.TryParse(text.TrimEnd('U', 'u', 'L', 'l'), out var unsigned)) throw Fail(l, "Invalid unsigned literal");
-                return new Constant(unsigned > uint.MaxValue || text[^1] is 'L' or 'l' ? Kind.Ulong : Kind.Uint, unsigned.ToString());
-            }
-            bool single = text[^1] is 'f' or 'F';
-            if (single || text.Contains('.'))
-            {
-                if (!double.TryParse(text.TrimEnd('f', 'F'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n)
-                    || !double.IsFinite(n) || single && !float.IsFinite((float)n)) throw Fail(l, "Invalid floating literal");
+                string digits = text.TrimEnd('f', 'd');
+                if (!double.TryParse(digits, NumberStyles.Float, CultureInfo.InvariantCulture, out var n)
+                    || !double.IsFinite(n) || single && !float.IsFinite((float)n)
+                    || (single ? (float)n : n) == 0 && digits.Split('e')[0].Any(c => c is >= '1' and <= '9'))
+                    throw Fail(l, "Invalid floating literal");
                 return new Constant(single ? Kind.Float : Kind.Double, $"0x{BitConverter.DoubleToInt64Bits(single ? (float)n : n):X16}");
             }
-            if (!long.TryParse(text.TrimEnd('L'), out var number)) throw Fail(l, "Integer out of range");
-            return new Constant(text.EndsWith('L') || number > int.MaxValue ? Kind.Long : Kind.Int, number.ToString());
+            bool wide = text.EndsWith('l'), unsigned = text.Contains('u');
+            ulong number;
+            try { number = Convert.ToUInt64(text[(radix == 10 ? 0 : 2)..].TrimEnd('l','u'), radix); }
+            catch (OverflowException) { throw Fail(l, "Integer out of range"); }
+            if (!unsigned && number > long.MaxValue) throw Fail(l, "Integer out of range");
+            var kind = unsigned ? wide || number > uint.MaxValue ? Kind.Ulong : Kind.Uint
+                                : wide || number > int.MaxValue ? Kind.Long : Kind.Int;
+            return new Constant(kind, number.ToString(CultureInfo.InvariantCulture));
         }
 
         Value Expr(ExprContext c) => BindExpression(c) with { Site = At(c) };
@@ -612,12 +655,12 @@ public sealed partial class Compilation
                     {
                         if (Enumeration(m.expr().GetText(), At(m)) is { } enumeration)
                         {
-                            if (!enumeration.Values.TryGetValue(m.ID().GetText(), out var ordinal)) throw Fail(m, "Unknown enum member " + m.GetText());
+                            int ordinal = index.EnumValue(enumeration,m.ID().GetText(),At(m));
                             return new Constant(enumeration.Type, ordinal.ToString());
                         }
                         index.ExpandName(scopeName, m.GetText(), At(m), out var constant);
                         if (constant?.Raw is { } raw) return new Constant(Kind.String, raw);
-                        if (constant?.Literal is { } literal) return Literal(literal);
+                        if (constant?.Literal is { } literal) return literal;
                         if (Reference(m, m.GetText(), expected: expectedCallback) is { } symbol) return symbol;
                     }
                     if (m.expr().GetText() == "base" && fn.Owner != null)
@@ -674,6 +717,13 @@ public sealed partial class Compilation
                             throw Fail(u, "Expected volatile pointer dereference or indexed native scalar");
                         return memory with { Volatile = true };
                     }
+                    if (u.op.Text == "~")
+                    {
+                        if (operand.Type.Tag is < Kind.Char or > Kind.Nuint) throw Fail(u,"Expected integer operand");
+                        var kind = operand.Type.Tag < Kind.Int ? Kind.Int : operand.Type.Tag;
+                        var mask = kind.Unsigned() ? kind == Kind.Uint ? uint.MaxValue.ToString() : ulong.MaxValue.ToString() : "-1";
+                        return Binary(u,"^",operand,new Constant(kind,mask));
+                    }
                     if (u.op.Text == "@") return Address(u, operand);
                     if (u.op.Text == "!") return new Operation(Kind.Bool, "==", Require(u, operand, Kind.Bool), new Constant(Kind.Bool, "false"));
                     if (!Numeric(operand.Type)) throw Fail(u, "Expected numeric operand");
@@ -686,7 +736,7 @@ public sealed partial class Compilation
                     var right = Expr(b.expr(1));
                     foreach (var slot in saved.Keys.Where(k => !facts.ContainsKey(k)).ToArray()) saved.Remove(slot);
                     facts = saved;
-                    return Binary(b, b.op.Text, left, right);
+                    return Binary(b, b.ChildCount == 4 ? b.op.Text + b.op.Text : b.op.Text, left, right);
                 default: throw Fail(c, "Expected value or method call");
             }
         }
@@ -728,7 +778,7 @@ public sealed partial class Compilation
                     Value Promote(Value v) => v.Type == k ? v : new ConvertValue(k, v);
                     a = Promote(a); b = Promote(b);
                 }
-                if (op == "%" && k >= Kind.Float) throw Fail(node, "Expected integer operands");
+                if (op is "%" or "<<" or ">>" or "&" or "|" or "^" && k >= Kind.Float) throw Fail(node, "Expected integer operands");
                 bool comparison = op is "==" or "!=" or "<" or ">" or "<=" or ">=";
                 return new Operation(comparison ? Kind.Bool : k, op, Require(node, a, k), Require(node, b, k));
             }

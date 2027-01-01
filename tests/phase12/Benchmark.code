@@ -1,0 +1,46 @@
+class Root { int n; int readValue() { return n; } }
+class Tag { int ordinal; }
+class Derived : Tag, Root { int readValue() { return n + 1; } }
+T echo<T>(T item) { return item; }
+int bump(int i) { return i + 1; }
+int measure(string mode) {
+    int total = 0;
+    Root r = new Derived();
+    r.n = 7;
+    let array = new int[32];
+    let list = new List<int>();
+    list.add(3);
+    if (mode == "threads") {
+        let count = new Atomic<int>(0);
+        let one = new Thread(() => { for (int j = 0; j < 100000; j++) { count.increment(); } });
+        let two = new Thread(() => { for (int j = 0; j < 100000; j++) { count.increment(); } });
+        one.start(); two.start(); one.join(); two.join();
+        return count.load();
+    }
+    if (mode == "reflection") {
+        for (int i = 0; i < 5000; i++) { total += Reflection.read(r, "n").get<int>(); }
+        return total;
+    }
+    switch (mode) {
+        case "arithmetic":
+            for (int i = 0; i < 200000; i++) { total += i % 17; }
+        case "call":
+            for (int i = 0; i < 200000; i++) { total += bump(i % 19); }
+        case "object":
+            for (int i = 0; i < 200000; i++) { let item = new Derived(); item.n = 9; total += item.n; }
+        case "arc":
+            for (int i = 0; i < 200000; i++) { Root local = r; total += local.n; }
+        case "dispatch":
+            for (int i = 0; i < 200000; i++) { total += r.readValue(); }
+        case "generic":
+            for (int i = 0; i < 200000; i++) { total += echo(5); }
+        case "arrays":
+            for (int i = 0; i < 200000; i++) { array[i % 32] = 4; total += array[i % 32]; }
+        case "list":
+            for (int i = 0; i < 200000; i++) { total += list.get(0); }
+        case "library":
+            for (int i = 0; i < 200000; i++) { total += Data.tick(5); }
+    }
+    return total;
+}
+Terminal.sendLine(measure(Environment.getArguments()[0]));

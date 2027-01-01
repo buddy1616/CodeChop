@@ -46,7 +46,7 @@ sealed class BuildCache(string project, string output, NativeTarget target, Proj
         var root = Path.GetDirectoryName(project)!;
         for (var d = new DirectoryInfo(DirectoryName); d != null && !ProjectGraph.Paths.Equals(d.FullName,root); d = d.Parent)
             if (d.LinkTarget != null) throw new IOException("Refusing to clean through a symbolic link: " + d.FullName);
-        var allowed = Primary().Append(output+".ll").ToHashSet(ProjectGraph.Paths);
+        var allowed = Primary().Append(output+".ll").Append(output+".pdb").ToHashSet(ProjectGraph.Paths);
         foreach (var name in saved.Copies)
             if (!string.IsNullOrWhiteSpace(name) && name == Path.GetFileName(name) &&
                 (name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase) || name.EndsWith(".so") || name.Contains(".so.")))
@@ -88,6 +88,7 @@ sealed class BuildCache(string project, string output, NativeTarget target, Proj
     internal bool Current(IEnumerable<string> sources, LinkPlan plan, Modules modules)
     {
         products.UnionWith(Primary());
+        if (options.Debug && target.Windows && !modules.Static) products.Add(output+".pdb");
         if (options.EmitIr) products.Add(output+".ll");
         if (options.BootDirectory != null) products.Add(Path.Combine(options.BootDirectory,"EFI","BOOT","BOOTX64.EFI"));
         copies = plan.Copies.Where(f => !ProjectGraph.Paths.Equals(Path.GetDirectoryName(f), DirectoryName))
@@ -106,7 +107,7 @@ sealed class BuildCache(string project, string output, NativeTarget target, Proj
         fingerprint = Modules.Hash(JsonSerializer.Serialize(new
         {
             compiler = typeof(Project).Assembly.ManifestModule.ModuleVersionId,
-            version = typeof(Project).Assembly.GetName().Version, abi = 2, target, output, options,
+            version = typeof(Project).Assembly.GetName().Version, abi = 3, target, output, options,
             config, options.PackageFingerprint, tools, inputs = inputs.Select(i => new {i.Path,i.Digest}),
             environment = new[]{"PATH","LIB","LIBRARY_PATH","COMPILER_PATH","GCC_EXEC_PREFIX","LD_LIBRARY_PATH"}
                 .Select(Environment.GetEnvironmentVariable)
@@ -124,10 +125,11 @@ sealed class BuildCache(string project, string output, NativeTarget target, Proj
     internal void Complete()
     {
         var hashes = products.ToDictionary(f => f,Modules.Digest,ProjectGraph.Paths);
-        // An earlier --emit-ir build can still own the sidecar after a normal build.
-        var ir = output + ".ll";
-        if (!options.EmitIr && previous != null && previous.Products.TryGetValue(ir, out var priorHash))
-            hashes.TryAdd(ir, priorHash);
+        // Preserve receipt ownership of optional outputs across a normal build.
+        if (previous != null)
+            foreach (var sidecar in new[] { output+".ll", output+".pdb" })
+                if (previous.Products.TryGetValue(sidecar, out var priorHash))
+                    hashes.TryAdd(sidecar, priorHash);
         var receipt = new Receipt(project,fingerprint!,hashes,copies);
         string temp = ReceiptPath + "." + Guid.NewGuid().ToString("N");
         try

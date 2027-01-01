@@ -257,6 +257,17 @@ public sealed partial class Compilation
             }
             else
             {
+                // An ordinary declaration in lexical scope shadows unrelated namespace templates.
+                for (var scope = scopeName; ; scope = Parent(scope))
+                {
+                    string local = Join(scope, name);
+                    if (index.groups.ContainsKey(local))
+                    {
+                        if (!index.genericFunctions.ContainsKey(local)) return null;
+                        break;
+                    }
+                    if (scope == "") break;
+                }
                 var keys = index.LookupNames(scopeName, name, At(node), k => index.genericFunctions.TryGetValue(k, out var g) && g.Owner == null);
                 if (keys.Length == 0) return null;
                 if (keys.Length > 1) throw Fail(node, "Ambiguous generic function " + name);

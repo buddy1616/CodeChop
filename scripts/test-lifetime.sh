@@ -68,3 +68,12 @@ for op in 'store atomic' cmpxchg 'acq_rel acquire' 'fence seq_cst' 'load atomic'
 done
 if grep -q '^declare ' "$work/atomic.ll"; then exit 1; fi
 echo 'PASS local atomic instructions without runtime imports'
+
+# Exercise worklist destruction, weak acquisition, boxed values and defer.
+for fixture in Lifetime WeakRace Reflection Unicode; do
+    base="$work/phase12-$fixture"
+    dotnet run --project CODE.CLI -- "tests/phase12/$fixture.code" --emit-ir -o "$base"
+    instrument_native_test "$base"
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 "$base-check" > "$base-result"
+    echo "PASS Phase 12 $fixture under ASan and LSan"
+done

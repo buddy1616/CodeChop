@@ -41,7 +41,7 @@ for target in linux-x64 win-x64; do
                 reject 'let x = requireRoot(1);' 'constraint'
                 reject 'let x = new Box<string>("bad");' 'unavailable'
                 reject 'Branch.touch();' 'Inaccessible'
-                sed -i 's/"abi": 2/"abi": 1/' Core/bin/$target/Core.codemeta
+                sed -i 's/"abi": 3/"abi": 1/' Core/bin/$target/Core.codemeta
                 reject 'int x = 0;' 'incompatible library ABI 1'
             fi
         elif [[ -n ${CODE_WINE:-} ]]; then

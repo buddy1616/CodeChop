@@ -311,7 +311,7 @@ recoverable exceptions inside an exported operation before returning a status.
 See the [ABI and restrictions](../SPEC.md#compiled-libraries) and
 [CODE and C clients](../examples/Libraries/README.md).
 
-### ABI 2 library use
+### ABI 3 library use
 
 The standard Exceptions hierarchy has the same type identities across hosted
 modules. CODE callers can catch custom exported subclasses or their standard
@@ -319,7 +319,7 @@ bases. Rethrow retains the original location. Concurrent CODE calls use separate
 thread contexts. Thread, managed closures and registered callbacks can run
 inside libraries. Join workers and release callback registrations before their
 code or data can become unavailable. Protect shared fields with normal locks
-or atomics. See the [ABI 2 contracts](../docs/library-abi.md).
+or atomics. See the [ABI 3 contracts](../docs/library-abi.md).
 
 ## Random and entropy
 
@@ -376,3 +376,95 @@ Call close in finally. Close is idempotent. CODE reference counting does
 not automatically release the underlying COM interface. Keep calls in
 the appropriate apartment and obey each interface's threading rules.
 See [the typed vtable test](../tests/phase11/COM.code).
+
+## Phase 12 hosted APIs
+
+### Reflection
+
+```code
+class Meter {
+    int ticks;
+    int add(int n) { ticks += n; return ticks; }
+}
+
+let meter = new Meter();
+let info = Reflection.inspect(meter);
+Terminal.sendLine(info.fullName());
+Reflection.write(meter, "ticks", Reflection.box(4));
+Reflection.Value[] args = [Reflection.box(3)];
+let result = Reflection.invoke(meter, "add", args);
+Terminal.sendLine(result.get<int>());
+```
+
+`Reflection.typeOf<T>()` describes a static specialization.
+`Reflection.inspect(value)` evaluates the argument once and uses the actual
+allocation type for class views. Inspecting a null object raises a null
+reference error. `TypeInfo` exposes `name()`, `fullName()`, `kind()`,
+`visibility()`, `library()`, `fields()`, `methods()`, `bases()` and `aliases()`.
+Compare library identity and qualified name across modules. An enum provides
+parallel `enumNames()` and decimal `enumValues()` string arrays.
+Native records report `size()` and `alignment()` in bytes. A FieldInfo has
+`name`, `typeName`, `branch`, `visibility`, byte `offset` and bit `width` and
+`shift`. Managed fields have offset -1. A MethodInfo includes `name`,
+`returnType`, `parameters` (type names), `branch` and `visibility`.
+Constructors use the name #ctor. Lookup with `field(name)` or
+`method(name, parameterTypes)` takes a string and, for methods, a TypeInfo
+array. Missing members return null. Resolve ambiguous paths by qualifying
+the name with the branch, for example `main.Combo.left.value`.
+
+`Reflection.box<T>(value)` stores a strong typed value. Use `holds<T>()`
+or `get<T>()` on the returned Value. Retrieval requires the exact boxed
+type and a mismatch throws InvalidCastException. Boxing a reference retains
+its identity. Use `Reflection.read(receiver, name)` to get a box and
+`Reflection.construct<T>(arguments)` for a checked constructor call.
+Invocation selects exact parameter types. A void result returns null.
+
+The compiler specializes operations for the receiver's static class. Virtual
+calls still dispatch normally. Obtain a checked derived view to call members
+unique to a subclass. Only publicly accessible members are exposed, including
+when the caller has private access. Unsupported ref parameters, native
+signatures, callbacks and open generic methods are excluded from dispatch.
+Unknown, ambiguous and unsupported requests raise InvalidArgumentException.
+There is no arbitrary address access. Reflection on a native record describes
+layout only. A modular build retains descriptions for allocated classes so
+other modules can inspect them. A standalone program with no runtime
+inspection omits those descriptions. Reflective invocation can retain all
+eligible overloads of the selected class.
+
+### Weak ownership and cleanup
+
+```code
+class Node { Node next; Weak<Node> previous; }
+let first = new Node();
+first.next = new Node();
+first.next.previous = new Weak<Node>(first);
+let owner = first.next.previous.lock();
+```
+
+In a debug build, inspect module-local 64-bit counters
+`code_debug_allocations` and `code_debug_destructions` in a debugger. They
+count class allocations and entry into field destruction in the allocating
+module. Arrays, strings and expired weak storage are excluded.
+
+The recovered view is strong and owned if the target is alive. Expiry
+returns null. Hold that result throughout the operation. The lock synchronizes
+ownership only. Protect mutable fields separately. Weak handles can prolong
+the storage of a destroyed object until the last handle is released.
+Use `defer { resource.close(); }` after acquisition for lexical cleanup. An
+unconditional strong cycle still leaks. Use the Linux sanitizer and bounded
+memory checks in `scripts/test-lifetime.sh` during development.
+
+### Unicode
+
+String length, indexing, substring offsets and char remain byte-oriented.
+`Unicode.codePointCount(s)`, `Unicode.codePointAt(s, index)` and
+`Unicode.slice(s, start, count)` operate on zero-based Unicode scalar
+values. A base letter plus a combining accent counts as two scalars even
+when displayed as a single grapheme. These scans are linear.
+`Unicode.fromCodePoint(uint)` rejects surrogates, out-of-range values
+and U+0000, reserved by the string ABI. `Unicode.validUtf8(byte[])`
+validates CODE-compatible UTF-8 including the NUL restriction.
+`Unicode.toUtf8(s)` and `Unicode.toUtf16(s)` return owned, terminated
+native buffers. Release them with NativeMemory.free. The corresponding
+`fromUtf8(pointer, byteCount)` and `fromUtf16(pointer, unitCount)`
+borrow input and exclude the terminator from the count.

@@ -1,0 +1,123 @@
+namespace Reflection {
+    TypeInfo typeOf<T>() { return new TypeInfo(nativeDescriptor<T>()); }
+    TypeInfo inspect<T>(T value) { return new TypeInfo(nativeDescriptor(value)); }
+
+    class Value {
+        bool holds<T>() { return this is Stored<T>; }
+        T get<T>() { return ((Stored<T>)this).item; }
+    }
+    private class Stored<T> : Value {
+        T item;
+        Stored(T value) { item = value; }
+    }
+    Value box<T>(T value) { return new Stored<T>(value); }
+
+    Value read<T>(T subject, string key) { throw new InvalidArgumentException("Unknown or unsupported field"); }
+    void write<T>(T subject, string key, Value input) { throw new InvalidArgumentException("Unknown or unsupported field"); }
+    Value invoke<T>(T subject, string key, Value[] inputs) { throw new InvalidArgumentException("Unknown or unsupported overload"); }
+    T construct<T>(Value[] inputs) { throw new InvalidArgumentException("Unknown or unsupported constructor"); }
+
+    class FieldInfo {
+        string name;
+        string typeName;
+        string branch;
+        string visibility;
+        int offset;
+        int width;
+        int shift;
+        FieldInfo(string[] row) {
+            name = row[1]; typeName = row[2]; branch = row[3];
+            offset = (int)row[4]; width = (int)row[5]; shift = (int)row[6]; visibility = row[7];
+        }
+    }
+    class MethodInfo {
+        string name;
+        string returnType;
+        string branch;
+        string visibility;
+        string[] parameters;
+        MethodInfo(string[] row) {
+            name = row[1]; returnType = row[2]; branch = row[3];
+            visibility = row[4];
+            parameters = new string[row.length - 5];
+            for (int i = 5; i < row.length; i++) { parameters[i-5] = row[i]; }
+        }
+        bool matches(TypeInfo[] types) {
+            if (types.length != parameters.length) { return false; }
+            for (int i = 0; i < types.length; i++) {
+                if (types[i].fullName() != parameters[i]) { return false; }
+            }
+            return true;
+        }
+    }
+    class TypeInfo {
+        private string[] rows;
+        private string[] header;
+        TypeInfo(string data) {
+            rows = data.split(";");
+            header = rows[0].split("|");
+        }
+        string name() { return header[0]; }
+        string fullName() { return header[1]; }
+        string library() { return header[2]; }
+        string visibility() { return header[6]; }
+        string kind() { return header[3]; }
+        int size() { return (int)header[4]; }
+        int alignment() { return (int)header[5]; }
+        private int countRows(string tag) {
+            int count = 0;
+            for (int i = 1; i < rows.length; i++) {
+                if (rows[i].startsWith(tag)) { count++; }
+            }
+            return count;
+        }
+        FieldInfo[] fields() {
+            let result = new FieldInfo[countRows("F|")];
+            int n = 0;
+            for (int i = 1; i < rows.length; i++) {
+                if (rows[i].startsWith("F|")) { result[n++] = new FieldInfo(rows[i].split("|")); }
+            }
+            return result;
+        }
+        MethodInfo[] methods() {
+            let result = new MethodInfo[countRows("M|")];
+            int n = 0;
+            for (int i = 1; i < rows.length; i++) {
+                if (rows[i].startsWith("M|")) { result[n++] = new MethodInfo(rows[i].split("|")); }
+            }
+            return result;
+        }
+        private string[] column(string tag, int index) {
+            let result = new string[countRows(tag)];
+            int n = 0;
+            for (int i = 1; i < rows.length; i++) {
+                if (rows[i].startsWith(tag)) { result[n++] = rows[i].split("|")[index]; }
+            }
+            return result;
+        }
+        string[] bases() { return column("B|", 2); }
+        string[] aliases() { return column("B|", 1); }
+        string[] enumNames() { return column("E|", 1); }
+        string[] enumValues() { return column("E|", 2); }
+        FieldInfo field(string key) {
+            FieldInfo found = null;
+            foreach (f in fields()) {
+                if (key == f.name || key == f.branch + "." + f.name) {
+                    if (found != null) { throw new InvalidArgumentException("Ambiguous field"); }
+                    found = f;
+                }
+            }
+            return found;
+        }
+        MethodInfo method(string key, TypeInfo[] types) {
+            MethodInfo found = null;
+            foreach (m in methods()) {
+                if ((key == m.name || key == m.branch + "." + m.name) && m.matches(types)) {
+                    if (found != null) { throw new InvalidArgumentException("Ambiguous method"); }
+                    found = m;
+                }
+            }
+            return found;
+        }
+    }
+}

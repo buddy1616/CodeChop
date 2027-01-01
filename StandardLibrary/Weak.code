@@ -1,0 +1,7 @@
+namespace Memory {
+    class Weak<T> {
+        private Pointer view;
+        Weak(T target) { view = nativeWeakView(target); }
+        T lock() { return nativeWeakLock(view); }
+    }
+}

@@ -81,7 +81,7 @@ internal static partial class Packages
         }
         var hashes = new SortedDictionary<string,string>(StringComparer.Ordinal);
         foreach (var (name,path) in inputs) hashes.Add(name,Modules.Digest(path));
-        var manifest = new Manifest(id,p.Version,node.Target,2,p.OutputName,meta.Interface.Fingerprint,dependencies,hashes,p.Description);
+        var manifest = new Manifest(id,p.Version,node.Target,3,p.OutputName,meta.Interface.Fingerprint,dependencies,hashes,p.Description);
         var destination = Directory.CreateDirectory(output ?? folder).FullName;
         var fileName = Path.Combine(destination,manifest.Filename);
         var temp = fileName + "." + Guid.NewGuid().ToString("N");
@@ -172,7 +172,7 @@ internal static partial class Packages
         Number(m.Version);
         Safe(m.Library);
         Safe(m.Filename);
-        if (m.Format != 1 || Id(m.Id) != m.Id || m.Abi != 2 || m.Dependencies.Length > 512 ||
+        if (m.Format != 1 || Id(m.Id) != m.Id || m.Abi != 3 || m.Dependencies.Length > 512 ||
             m.Dependencies.DistinctBy(d => d.Id).Count() != m.Dependencies.Length)
             throw new InvalidDataException("Invalid package identity, dependencies, format or ABI " + m.Id);
         foreach (var dep in m.Dependencies)
@@ -214,7 +214,7 @@ internal static partial class Packages
         bool dynamic = api.OutputType == "DynamicLibrary";
         var primary = api.Name + (dynamic ? target.Windows ? ".dll" : ".so" : target.Windows ? ".lib" : ".a");
         if (!data.Artifacts.ContainsKey(primary) || target.Windows && !data.Artifacts.ContainsKey(api.Name + ".lib") ||
-            File.ReadAllBytes(Path.Combine(folder,primary)).AsSpan().IndexOf(Encoding.ASCII.GetBytes("CODE_ABI2_" + api.Fingerprint)) < 0)
+            File.ReadAllBytes(Path.Combine(folder,primary)).AsSpan().IndexOf(Encoding.ASCII.GetBytes("CODE_ABI3_" + api.Fingerprint)) < 0)
             throw new InvalidDataException("Invalid package binary " + primary);
     }
 }

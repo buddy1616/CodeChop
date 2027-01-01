@@ -27,7 +27,7 @@ are different). A reference never triggers a download. See [packages](packages.m
 
 Use projectReferences for independently built StaticLibrary and DynamicLibrary
 projects. No project entry point is needed for a library. Its exports, version
-(default 1.0.0) and ABI 2 metadata determine what consumers can use. The
+(default 1.0.0) and ABI 3 metadata determine what consumers can use. The
 compiler excludes nested referenced project directories from recursive
 application source discovery. Keep projects in separate directories. Use
 additionalSources or a references group's sources only when files really
@@ -126,3 +126,13 @@ files, sources, external precompiled distributions, boot staging copies and
 custom -o destinations are left alone. Clean before renaming a project,
 changing its output name or removing references to avoid orphaned artifacts.
 Select the original target to clean a cross-build.
+
+## Debug and optimization options
+
+`"debug": true` enables source debug metadata in a .codeproj. Pass
+`--debug` to enable it for one command, including a discovered input.
+The independent Boolean `optimize` selects LLVM code generation at O2
+instead of the default O0. Keep it off for predictable stepping.
+Project cache fingerprints include these flags. PDBs from linked Windows
+outputs are tracked alongside the executable or DLL as `output.exe.pdb`
+or `output.dll.pdb`. Clean removes owned, unchanged sidecars.

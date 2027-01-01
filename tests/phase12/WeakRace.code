@@ -1,0 +1,17 @@
+class Payload { int number = 97; Weak<Payload> back; }
+let strong = new Payload();
+let weak = new Weak<Payload>(strong);
+strong.back = weak;
+let ready = new Semaphore(0);
+let worker = new Thread(() => {
+    ready.release();
+    for (int i = 0; i < 50000; i++) {
+        let acquired = weak.lock();
+        if (acquired != null && acquired.number != 97) { throw new Exception("invalid acquisition"); }
+    }
+});
+worker.start();
+ready.wait(5000);
+strong = null;
+worker.join();
+Terminal.sendLine(weak.lock() == null);

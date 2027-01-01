@@ -39,7 +39,7 @@ when the path is omitted. Pack visits all reachable static and dynamic
 libraries in dependency order and skips executables. Publish every required
 package, including local project dependencies. An unrepresented compiled
 dependency fails packing. Convert it to a project or package reference first.
-Generic library metadata follows [ABI 2](../SPEC.md), including the existing
+Generic library metadata follows [ABI 3](../SPEC.md), including the existing
 opt-in requirement for exported templates. Bundling source changes no exports.
 
 ## Consume
@@ -122,7 +122,7 @@ unique and portable. The reader rejects directories, traversal, absolute
 paths, links, case collisions, oversized archives and unlisted files. Limits
 are 512 entries, a 4 MiB manifest and 256 MiB each for archive and total extracted bytes.
 
-The manifest records format 1, id, version, target, abi 2, library,
+The manifest records format 1, id, version, target, abi 3, library,
 fingerprint, optional description, dependencies and files. Each dependency
 has id, version, library and fingerprint. The files object maps each payload
 basename to uppercase SHA-256. The archive hash covers the manifest too.

@@ -1,0 +1,3 @@
+void leaf() { throw new Exception("phase12-failure"); }
+void middle() { leaf(); }
+middle();

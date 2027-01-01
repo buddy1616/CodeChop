@@ -1,0 +1,14 @@
+namespace Data {
+    private def Scale as 0x10;
+    def Answer as (Scale * 3 + 5);
+    class Item {
+        int value;
+        Weak<Item> link;
+        Item(int n) { value = n; link = new Weak<Item>(this); }
+        int readValue() { return value; }
+    }
+    Item makeItem() { return new Item(Answer); }
+    string identify(Item value) { return Reflection.inspect(value).fullName(); }
+    void failHere() { throw new Exception("from Data"); }
+    int tick(int n) { return n + 3; }
+}

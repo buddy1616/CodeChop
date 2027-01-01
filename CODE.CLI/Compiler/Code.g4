@@ -21,15 +21,15 @@ decl: access ('namespace' path '{' decl* '}'
     | 'enum' ID '{' enumItem (',' enumItem)* ','? '}'
     | shape=('class'|'struct') ID parameters? (':' superclass (',' superclass)*)? '{' (field | constructor | function | macro)* '}'
     | function | macro);
-nativeDecl: 'native' ('(' NUMBER ')')? nativeShape ID '{' nativeField+ '}';
+nativeDecl: 'native' ('(' expr ')')? nativeShape ID '{' nativeField+ '}';
 nativeShape: 'struct' | {TokenStream.LT(1).Text == "union"}? ID;
-nativeField: spec ID ('[' NUMBER ']' | ':' width=NUMBER)? ';';
-enumItem: ID ('=' '-'? NUMBER)?;
+nativeField: spec ID ('[' expr ']' | ':' width=expr)? ';';
+enumItem: ID ('=' expr)?;
 parameters: '<' parameter (',' parameter)* '>';
 parameter: ID {TypeNames.Add($ID.text);} (':' (spec | category=('enum'|'native')))?;
 typeArgs: '<' spec (',' spec)* '>';
 access: ('public'|'private'|'protected'|'global')*;
-macro: access ('def' ID parameters? 'as' (spec | literalValue) ';' | DATA_BLOCK);
+macro: access ('def' ID parameters? 'as' (spec | expr) ';' | DATA_BLOCK);
 literalValue: STRING | CHARACTER | NUMBER | 'true' | 'false' | 'null';
 spec: term ('|' term)*;
 term: atom ('&' atom)*;
@@ -50,7 +50,8 @@ param: modifier='ref'? spec ID;
 path: (ID | 'struct') ('.' ID)*;
 block: '{' statement* '}';
 arm: ('case' expr (',' expr)* | 'default') ':' statement*;
-statement: 'try' block (handler+ ('finally' block)? | 'finally' block) # attempt
+statement: {TokenStream.LT(1).Text == "defer"}? ID block # deferred
+    | 'try' block (handler+ ('finally' block)? | 'finally' block) # attempt
          | 'throw' expr? ';' # raise
          | 'foreach' '(' spec? ID 'in' expr ')' block # each
          | 'runtimeError' '(' STRING ',' STRING (',' STRING ',' expr)? (',' STRING ',' expr)? ')' ';' # failure
@@ -87,12 +88,16 @@ expr: measure=('sizeof'|'alignof'|'offsetof') '(' spec (',' ID)? ')' # layout
     | {StartsCast()}? '(' spec ')' expr # cast
     | '(' expr ')' # paren
     | 'ref' expr # referenceArg
-    | op=('-'|'!'|'++'|'--'|'@'|'volatile') expr                      # unary
+    | op=('-'|'!'|'~'|'++'|'--'|'@'|'volatile') expr                      # unary
     | expr op=('*'|'/'|'%') expr                       # binary
     | expr op=('+'|'-') expr                           # binary
+    | expr (op='<' '<' | op='>' '>') expr # binary
     | expr 'is' spec # inspection
     | expr op=('<'|'<='|'>'|'>=') expr                 # binary
     | expr op=('=='|'!=') expr                         # binary
+    | expr op='&' expr # binary
+    | expr op='^' expr # binary
+    | expr op='|' expr # binary
     | expr op='&&' expr                                # binary
     | expr op='||' expr                                # binary
     ;
@@ -104,7 +109,13 @@ BDSM_BLOCK: {Column == 0}? [ \t]* '<<BDSM' ~[\n]*
 DATA_BLOCK: {Column == 0}? [ \t]* '<<DATA' ~[\n]*
     ('\n' (~[\n]* '\n')*? ([ \t]* '<<EOF' [ \t]* '\r'? ('\n' | EOF) | ~[\n]* EOF) | EOF);
 ID: [a-zA-Z_] [a-zA-Z_0-9]*;
-NUMBER: [0-9]+ ('.' [0-9]+)? ([fFL]|[uU][lL]?)?;
+fragment DIGITS: [0-9] ('_'? [0-9])*;
+fragment INTEGER_SUFFIX: [uU] [lL]? | [lL];
+NUMBER: '0' [xX] [0-9a-fA-F] ('_'? [0-9a-fA-F])* INTEGER_SUFFIX?
+      | '0' [bB] [01] ('_'? [01])* INTEGER_SUFFIX?
+      | DIGITS INTEGER_SUFFIX?
+      | DIGITS ('.' DIGITS)? ([eE] [+-]? DIGITS)? [fFdD]?
+      ;
 fragment ESC: '\\' ["\\nrt];
 STRING: '"' (~["\\\r\n\u0000] | ESC)* '"';
 CHARACTER: '\'' (~['\\\r\n\u0000] | ESC | '\\\'') '\'';

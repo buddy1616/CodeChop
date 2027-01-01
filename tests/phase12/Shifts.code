@@ -1,0 +1,11 @@
+def high as (1u << 31);
+def mask as ~0x0fu;
+def Small as 0b0010;
+native(Small) struct Packed { uint bit : Small + 1; byte bytes[Small]; }
+enum Later { Key = (int)Other.Key + 3 }
+enum Other { Key = 7 }
+let n = 2;
+if (high >> 31 != 1u || mask != 0xFFFFFFF0u || (n << 3) != 16 || (int)Later.Key != 10 || alignof(Packed) != 2) {
+    throw new Exception("constant QA");
+}
+Terminal.sendLine("shifts");
