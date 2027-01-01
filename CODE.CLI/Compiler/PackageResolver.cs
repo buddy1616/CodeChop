@@ -131,7 +131,7 @@ internal sealed class PackageResolver(string target,PackageOptions options,bool 
     {
         var m = item.Manifest;
         var source = explicitSources.GetValueOrDefault(r.Id) ?? r.Source;
-        return m.Id == r.Id && m.Target == target && m.Abi == 2 && Range(r.Version)(Number(m.Version)) &&
+        return m.Id == r.Id && m.Target == target && m.Abi == 3 && Range(r.Version)(Number(m.Version)) &&
             (source == null || source == repo.Name) &&
             repositories[r.Owner].TryGetValue(repo.Name,out var local) && local.Location == repo.Location &&
             (r.Required == null || r.Required.Library == m.Library && r.Required.Fingerprint == m.Fingerprint);
@@ -148,7 +148,7 @@ internal sealed class PackageResolver(string target,PackageOptions options,bool 
             }
         var next = requests.FirstOrDefault(r => !selected.ContainsKey(r.Id));
         if (next == null) return true;
-        failure = $"{next.Owner.File} requires {next.Id} {next.Version} from {next.Source ?? "configured repositories"} (ABI 2)";
+        failure = $"{next.Owner.File} requires {next.Id} {next.Version} from {next.Source ?? "configured repositories"} (ABI 3)";
         foreach (var (candidate,repo) in Candidates(next))
         {
             var m = candidate.Manifest;

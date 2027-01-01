@@ -1,0 +1,18 @@
+class Parent { int number; private int hidden; }
+class Child : Parent { int plus(int n) { return number + n; } }
+Parent item = new Child();
+item.number = 47;
+let info = Reflection.inspect(item);
+Terminal.sendLine(info.fullName());
+Terminal.sendLine(info.field("number").typeName);
+Terminal.sendLine(info.field("hidden") == null);
+Terminal.sendLine(info.method("plus", [Reflection.typeOf<int>()]).returnType);
+let boxed = Reflection.box(item);
+Terminal.sendLine(boxed.get<Parent>().number);
+try { boxed.get<int>(); } catch (InvalidCastException e) { Terminal.sendLine("checked"); }
+Reflection.Value[] empty = new Reflection.Value[0];
+let child = Reflection.construct<Child>(empty);
+Reflection.write(child, "number", Reflection.box(29));
+Terminal.sendLine(Reflection.read(child, "number").get<int>());
+Reflection.Value[] arguments = [Reflection.box(5)];
+Terminal.sendLine(Reflection.invoke(child, "plus", arguments).get<int>());

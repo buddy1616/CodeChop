@@ -43,6 +43,7 @@ public sealed partial class Compilation
 
         public void Bind(StatementContext[] statements)
         {
+            statements = index.ReflectionBody(fn, statements);
             Parameters();
             if (index.chains.TryGetValue(fn, out var chain)) Chain(fn.Owner!, chain);
             if (!Block(statements, fn.Body) && fn.Result != Kind.Void)
@@ -404,6 +405,17 @@ public sealed partial class Compilation
         Value Call(ParserRuleContext node, string name, ArgumentsContext? args, Value? receiver = null, Value[]? supplied = null)
         {
             var typeArgs = node switch { InvokeContext i => i.typeArgs(), MemberContext m => m.typeArgs(), _ => null };
+            if (receiver == null && args != null && name == "nativeDescriptor" && fn.Name.StartsWith("Reflection.", StringComparison.Ordinal))
+            {
+                if (typeArgs?.spec().Length == 1 && args.expr().Length == 0)
+                    return new Descriptor(index.ResolveType(typeArgs.spec(0),scopeName,At(node)), null);
+                if (typeArgs == null && args.expr().Length == 1)
+                {
+                    var subject = Expr(args.expr(0));
+                    return new Descriptor(subject.Type, subject);
+                }
+                throw Fail(node,"Invalid descriptor request");
+            }
             if (receiver == null && args != null && name == "nativeStartWorker" && index.IsLibrary(fn))
             {
                 if (args.expr().Length != 1) throw Fail(node, "Expected worker callback");

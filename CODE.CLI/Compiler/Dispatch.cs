@@ -59,7 +59,7 @@ sealed partial class LLVM
             var view = AdjustAddress(obj, cls, path);
             Line($"store ptr {obj}, ptr {view}");
             var cell = Temp($"getelementptr ptr, ptr {view}, i64 1");
-            Line($"store ptr @table.{path.Id}, ptr {cell}");
+            Line($"store ptr getelementptr (i8, ptr @table.{path.Id}, i64 8), ptr {cell}");
             foreach (var field in path.Class.Fields)
             {
                 string value = field.Type == Kind.String ? Literal("") : "zeroinitializer";
@@ -133,7 +133,9 @@ sealed partial class LLVM
                     var offset = $"ptrtoint (ptr getelementptr ({ViewType(cls)}, ptr null, i32 0{Indices(impl.Path)}) to i64)";
                     slots.Add($"{{ptr,i64}} {{ptr @{impl.Method.Boundary ?? Name(impl.Method)}, i64 {offset}}}");
                 }
-                module.AppendLine($"@table.{path.Id} = private constant [{slots.Count} x {{ptr,i64}}] [{string.Join(", ", slots)}]");
+                var description = descriptors || CrossModule ? Literal(program.Describe(cls.Type)) : "null";
+                var array = $"[{slots.Count} x {{ptr,i64}}]";
+                module.AppendLine($"@table.{path.Id} = private constant {{ptr, {array}}} {{ptr {description}, {array} [{string.Join(", ", slots)}]}}");
             }
             code.AppendLine($"define internal void @destroy.{cls.Name}(ptr %root) {{");
             DestroyFields(cls, cls.Root);

@@ -106,7 +106,7 @@ sealed class BuildCache(string project, string output, NativeTarget target, Proj
         fingerprint = Modules.Hash(JsonSerializer.Serialize(new
         {
             compiler = typeof(Project).Assembly.ManifestModule.ModuleVersionId,
-            version = typeof(Project).Assembly.GetName().Version, abi = 2, target, output, options,
+            version = typeof(Project).Assembly.GetName().Version, abi = 3, target, output, options,
             config, options.PackageFingerprint, tools, inputs = inputs.Select(i => new {i.Path,i.Digest}),
             environment = new[]{"PATH","LIB","LIBRARY_PATH","COMPILER_PATH","GCC_EXEC_PREFIX","LD_LIBRARY_PATH"}
                 .Select(Environment.GetEnvironmentVariable)

@@ -485,6 +485,7 @@ sealed partial class LLVM(NativeTarget target)
         string type = TypeOf(v.Type);
         switch (v)
         {
+            case Descriptor descriptor: return Describe(descriptor);
             case NativeCall call: return InvokeNative(call);
             case RegisterCallback registration: return ChangeCallback(registration.Managed, registration.Type.Signature!, true);
             case ReleaseCallback release: return ChangeCallback(release.Native, release.Native.Type.Signature!, false);
