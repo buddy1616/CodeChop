@@ -1,0 +1,15 @@
+namespace Entropy {
+    private extern "libc.so.6" cdecl "getrandom" long readRandom(Pointer<byte> buffer, nuint length, uint flags);
+    bool fill(Pointer<byte> destination, nuint length) {
+        if (length == (nuint)0) { return true; }
+        if (destination == null) { return false; }
+        while (length != (nuint)0) {
+            let count = readRandom(destination, length, 0u);
+            if (count < 0 && Platform.errorNumber()[0] == 4) { continue; }
+            if (count <= 0) { return false; }
+            destination = destination + count;
+            length = length - (nuint)count;
+        }
+        return true;
+    }
+}

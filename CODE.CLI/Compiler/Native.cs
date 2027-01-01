@@ -67,15 +67,22 @@ static class Native
     {
         var compiler = FindLlvmTool("llc", "clang");
         bool windows = target.Windows;
-        var linker = target.Microsoft ? FindLlvmTool("lld-link") : "cc";
+        var linker = target.Microsoft ? FindLlvmTool("lld-link") : target.Compiler;
         string dir = Directory.CreateTempSubdirectory("codec-").FullName;
         async Task Tool(string tool, params string[] args)
         {
-            var result = await Processes.Run(dir, tool, args);
+            (int Exit,string Output) result;
+            try { result = await Processes.Run(dir,tool,args); }
+            catch (System.ComponentModel.Win32Exception ex) when (target.Arm && tool == linker)
+            {
+                throw new InvalidDataException($"Linux ARM64 linker unavailable ({linker}). Set CODE_ARM64_CC and CODE_ARM64_SYSROOT. {ex.Message}");
+            }
             if (result.Exit != 0) throw new Exception($"{tool}: {result.Output}");
         }
         try
         {
+            if (target.Sysroot is { } path && !Directory.Exists(path))
+                throw new InvalidDataException("Missing CODE_ARM64_SYSROOT " + path);
             var libraries = c.Modules;
             var backend = new LLVM(target);
             var ir = backend.Emit(c);
@@ -87,7 +94,7 @@ static class Native
             {
                 // The Windows LLVM installer can ship Clang without the standalone llc driver.
                 await Tool(compiler, ["--target=" + target.Triple, "-x", "ir", "-c",
-                    ..(target.Name == "linux-x64" ? new[]{"-fPIC"} : Array.Empty<string>()),
+                    ..(target.Hosted && !target.Windows ? new[]{"-fPIC"} : Array.Empty<string>()),
                     level, "app.ll", "-o", "app.o"]);
             }
             else
@@ -194,12 +201,21 @@ static class Native
                     return;
                 }
             }
-            else await Tool(linker, ["app.o", "-o", "app.exe",
+            else await Tool(linker, [..(target.Sysroot is { } root ? new[]{"--sysroot="+Path.GetFullPath(root)} : Array.Empty<string>()),
+                ..(target.Arm && Path.GetFileNameWithoutExtension(linker) == "clang" ? new[]{"--target="+target.Triple} : Array.Empty<string>()), "app.o", "-o", "app.exe",
                 ..(libraries?.Building == true ? new[]{"-shared","-Wl,-z,defs","-Wl,-soname," + Path.GetFileName(output)} : Array.Empty<string>()),
                 "-Wl,--start-group", "-Wl,--whole-archive", ..plan.Whole, "-Wl,--no-whole-archive", ..plan.Inputs, "-Wl,--end-group",
                 ..plan.Paths.Distinct().Select(path=>"-L"+path),
                 ..(plan.Copies.Count>0 ? new[]{"-Wl,-rpath,$ORIGIN"} : Array.Empty<string>()),
                 ..libraries!.SystemImports.Keys.Concat(plan.Libraries).Distinct().Select(name=>"-l:"+name)]);
+            if (target.Arm)
+            {
+                using var image = File.OpenRead(Path.Combine(dir,"app.exe"));
+                Span<byte> header = stackalloc byte[20];
+                image.ReadExactly(header);
+                if (!header[..6].SequenceEqual(new byte[]{127,69,76,70,2,1}) || header[18] != 183 || header[19] != 0)
+                    throw new InvalidDataException("Expected little-endian AArch64 ELF from CODE_ARM64_CC");
+            }
             File.Copy(Path.Combine(dir, "app.exe"), output, true);
         }
         finally { Directory.Delete(dir, true); }

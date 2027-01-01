@@ -21,8 +21,9 @@ decl: access ('namespace' path '{' decl* '}'
     | 'enum' ID '{' enumItem (',' enumItem)* ','? '}'
     | shape=('class'|'struct') ID parameters? (':' superclass (',' superclass)*)? '{' (field | constructor | function | macro)* '}'
     | function | macro);
-nativeDecl: 'native' ('(' NUMBER ')')? 'struct' ID '{' nativeField+ '}';
-nativeField: spec ID ('[' NUMBER ']')? ';';
+nativeDecl: 'native' ('(' NUMBER ')')? nativeShape ID '{' nativeField+ '}';
+nativeShape: 'struct' | {TokenStream.LT(1).Text == "union"}? ID;
+nativeField: spec ID ('[' NUMBER ']' | ':' width=NUMBER)? ';';
 enumItem: ID ('=' '-'? NUMBER)?;
 parameters: '<' parameter (',' parameter)* '>';
 parameter: ID {TypeNames.Add($ID.text);} (':' (spec | category=('enum'|'native')))?;
@@ -43,7 +44,7 @@ field: access spec ID ('=' expr)? ';';
 superclass: path typeArgs? ('as' ID)?;
 chain: path typeArgs? arguments;
 constructor: access ID '(' (param (',' param)*)? ')' (':' chain (',' chain)*)? block;
-function: access external? spec ID parameters? '(' (param (',' param)*)? ')' (block | ';');
+function: access external? spec ID parameters? '(' (param (',' param)* (',' variadic='...')?)? ')' (block | ';');
 external: 'extern' STRING STRING? convention=('cdecl'|'stdcall'|'win64'|'&') STRING;
 param: modifier='ref'? spec ID;
 path: (ID | 'struct') ('.' ID)*;

@@ -1,4 +1,4 @@
-// Linux x86-64 glibc ABI. stat.st_mode is at byte 24, dirent.d_name at 19.
+// glibc stat.st_mode differs by architecture. dirent.d_name is at byte 19.
 namespace Platform {
     extern "libc.so.6" cdecl "stat" int status(string path, Pointer info);
     extern "libc.so.6" cdecl "fopen" Pointer open(string path, string mode);
@@ -21,7 +21,7 @@ namespace Platform {
     int kind(string path) {
         let info = Buffers.reserve(256);
         int result = 0;
-        if (status(path, info) == 0) { result = ((Pointer<byte>)info)[25] / 16; }
+        if (status(path, info) == 0) { result = ((Pointer<byte>)info)[LinuxAbi.modeOffset() + 1] / 16; }
         Buffers.release(info);
         return result;
     }

@@ -41,7 +41,7 @@ public sealed class ClassDef
 }
 public record Field(ClassDef Owner, int Index, string Name, CodeType Type);
 public record Parameter(string Name, CodeType Type);
-public record Import(string Windows, string Linux, string Convention, string Export);
+public record Import(string Windows, string Linux, string Convention, string Export, bool Variadic = false);
 public sealed class Function(string name, Location at, CodeType result, Parameter[] parameters,
     Import? import, ClassDef? owner)
 {

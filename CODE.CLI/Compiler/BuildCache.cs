@@ -76,7 +76,7 @@ sealed class BuildCache(string project, string output, NativeTarget target, Proj
         }
         else
         {
-            foreach (var tool in new[]{"cc","ld","as"})
+            foreach (var tool in new[]{target.Compiler,"ld","as"})
             {
                 var file = Environment.GetEnvironmentVariable("PATH")?.Split(Path.PathSeparator)
                     .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir,tool)).FirstOrDefault(File.Exists);

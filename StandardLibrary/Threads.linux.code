@@ -21,18 +21,18 @@ namespace ThreadHost {
         let t = duration(ms);
         while (pauseFor(@t, @t) != 0) {}
     }
-    // x86-64 SYS_futex, private wait/wake. A changed word prevents sleeping.
+    // Architecture-specific SYS_futex, private wait/wake. A changed word prevents sleeping.
     void park(ref int word, int expected, int ms) {
-        if (ms < 0) { futex(202, ref word, 128, expected, null, null, 0); }
+        if (ms < 0) { futex(LinuxAbi.futexNumber(), ref word, 128, expected, null, null, 0); }
         else {
             let t = duration(ms);
-            futex(202, ref word, 128, expected, @t, null, 0);
+            futex(LinuxAbi.futexNumber(), ref word, 128, expected, @t, null, 0);
         }
     }
     void wake(ref int word, bool all) {
         int n = 1;
         if (all) { n = 2147483647; }
-        futex(202, ref word, 129, n, null, null, 0);
+        futex(LinuxAbi.futexNumber(), ref word, 129, n, null, null, 0);
     }
     bool joinHandle(Pointer handle) { return finish(handle, null) == 0; }
 }

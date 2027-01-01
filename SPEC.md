@@ -1,4 +1,4 @@
-# CODE language specification · Phase 10.2
+# CODE language specification · Phase 11
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
@@ -47,7 +47,7 @@ existing target rules.
 | Target | StaticLibrary | DynamicLibrary |
 |---|---|---|
 | win-x64 | COFF .lib | .dll and import .lib |
-| linux-x64 | .a | .so |
+| linux-x64, linux-arm64 | .a | .so |
 | freestanding-x64 | .a | unsupported |
 | uefi-x64 | unsupported | unsupported |
 
@@ -632,7 +632,7 @@ Lambda parameters require explicit types. Expression bodies return the expressio
 
 ## Phase 8 native interop
 
-Hosted CODE targets little-endian Windows x64 and Linux x86-64. Fixed-width integers have the sizes listed in [Types and execution](#types-and-execution). The default alignment is the width in bytes, including 8 for pointers and 1 for bool. A bool occupies one byte in memory and maps to C `_Bool`. Use int for a Win32 BOOL. C long is 32 bits on Windows and 64 bits on Linux. CODE long is always 64 bits. Signedness selects extension, division, remainder, comparison and formatting. Integer overflow wraps at the operation's width except for the existing checked division failures. A byte is numeric in Phase 8. Cast with `(char)value` for the previous character display.
+Hosted CODE targets little-endian Windows x64, Linux x86-64 and Linux AArch64. Fixed-width integers have the sizes listed in [Types and execution](#types-and-execution). The default alignment is the width in bytes, including 8 for pointers and 1 for bool. A bool occupies one byte in memory and maps to C `_Bool`. Use int for a Win32 BOOL. C long is 32 bits on Windows and 64 bits on Linux. CODE long is always 64 bits. Signedness selects extension, division, remainder, comparison and formatting. Integer overflow wraps at the operation's width except for the existing checked division failures. A byte is numeric in Phase 8. Cast with `(char)value` for the previous character display.
 
 ### Addresses and layouts
 
@@ -653,13 +653,59 @@ Terminal.sendLine(offsetof(Packet, readings));
 
 Native declarations use their enclosing namespace. Ordinary CODE classes and structs retain reference semantics. Native structs are values. Assignment and parameter passing copy the bytes, including any pointer values. Native locals without an initializer are zero initialized. Use `new Point { x = 3, y = 4 }` for named initialization. Native records contain fields only. Managed strings, arrays, objects and ordinary function references are forbidden. A positive literal after a field name declares inline storage. Inline arrays have no count header or runtime bounds checks. Recursive layouts require pointer indirection.
 
-Fields follow declaration order with natural x64 alignment. The optional pack maximum in `native(N) struct` is 1, 2, 4 or 8. The default is 8. Each offset rounds up to the smaller of the pack and field alignment. Final size rounds up to the largest effective alignment. Inline arrays repeat the entire element layout. The compiler limits individual native layouts to 1 MiB. Large stack frames may exceed the Windows toolchain's stack-probe support. Use native allocations for large buffers. The expressions `sizeof(T)`, `alignof(T)` and `offsetof(T, field)` produce int constants in bytes.
+Fields follow declaration order with natural target alignment. The optional pack maximum in `native(N) struct` is 1, 2, 4 or 8. The default is 8. Each offset rounds up to the smaller of the pack and field alignment. Final size rounds up to the largest effective alignment. Inline arrays repeat the entire element layout. The compiler limits individual native layouts to 1 MiB. Large stack frames may exceed the Windows toolchain's stack-probe support. Use native allocations for large buffers. The expressions `sizeof(T)`, `alignof(T)` and `offsetof(T, field)` produce int constants in bytes.
 
 Both `Pointer` and `Pointer<T>` are primitive machine addresses with no allocation, wrapper or reference count. T must have unmanaged storage. Use `@local`, `@record.field` or `@p[i]` to obtain an address. Assigning `p = @other` changes the address. Assigning `p.value = other` writes the referenced storage. Access native fields through `p.value.field`. The expression `p[i]` denotes `(p + i).value`.
 
 Integer offsets, increments and decrements scale by the element size for typed pointers and by one byte for untyped addresses. Subtracting same-type pointers gives an nint distance in those units. Compare same-type addresses or null. An untyped address requires an explicit cast such as `(Pointer<byte>)raw` before indexing or reading or writing a value. Multiplication and the `&` type intersection keep their existing meanings.
 
 Only uncaptured native stack locals, their native fields and native memory are addressable. Taking addresses into managed arrays, objects, strings or captured cells is rejected. A stack address borrows the current frame. Direct returns, captures and common stores of tracked stack aliases are rejected. The compiler cannot track all paths through foreign calls, casts, other functions or native memory. Never retain a local address beyond its call frame. For longer lifetimes use an explicitly owned `NativeMemory` buffer. Only dereference live, correctly sized storage. Pointer arithmetic, indexing, casts and native calls are unsafe. Null checks do not detect arbitrary invalid addresses, bounds violations or use after free.
+
+### Native unions and bitfields
+
+```code
+native union Number { uint bits; float value; }
+native struct Flags { uint mode : 3; int delta : 5; uint category : 12; }
+let word = new Number { bits = 1065353216u };
+let flags = new Flags { mode = 3u, delta = -6 };
+flags.category = 12u;
+```
+
+Native unions overlay their alternatives at offset zero. Size rounds the
+largest member up to the effective alignment. A named initializer may
+select one alternative. Reading another alternative interprets the same
+storage, so word.value above equals 1.0f. A union can hold other native
+records, pointers and inline arrays. Native(N) packing also applies to unions.
+
+A named bitfield uses an integer storage type from byte or sbyte through
+ulong, including nint and nuint. Width must be a positive integer no larger
+than the storage width. Fields fill from the low bit on supported targets.
+Microsoft layout reserves full storage units and starts a new one when
+width overflows the unit or storage size changes. Linux uses the next
+available bits within a naturally aligned unit. Explicit packing permits
+crossing those boundaries. Ordinary Linux fields can use remaining whole
+bytes. Reads extend according to signedness. Stores mask to the width
+and preserve adjacent bits. Updates are non-atomic. Address-of, ref,
+offsetof and direct assembly operands require addressable storage and
+reject bitfields. Unnamed and zero-width separators are unsupported.
+
+### C variadic imports
+
+```code
+extern "msvcrt.dll" "libc.so.6" cdecl "printf" int print(string format, ...);
+print("%d %.2f\n", (short)9, 2.25f);
+```
+
+Use at least one fixed argument. The trailing arguments promote float to
+double and bool, char and 8/16-bit integers to int. Other native scalars,
+enums, native function pointers and addresses retain their ABI representation.
+Strings pass a borrowed UTF-8 address valid for the call. The caller must
+match the format and types. LLVM lowers an explicit variadic call for the
+target ABI. CODE variadic bodies, aggregate variadic signatures, managed
+objects and array arguments are rejected. Use fixed signatures for native
+record calls. AAPCS64 uses SIMD registers for homogeneous aggregates of
+up to four floats or doubles, general registers for other values up to
+16 bytes, and indirect storage for larger composites.
 
 ### Static and dynamic symbols
 
@@ -669,9 +715,9 @@ extern "probe.dll" "libprobe.so" cdecl "output" void writeResult(Pointer<int> va
 extern "probe.dll" "libprobe.so" & "exported_count" Pointer<int> countAddress();
 ```
 
-The `&` declaration is a parameterless accessor for an exported data address. Its result must be a typed pointer. Multiple namespaces may bind the same library and compatible export. The compiler checks the declaration and all CODE call sites. The programmer must match the real native export, including signedness, encoding, packing and lifetime. The compiler does not parse C headers. Static imports support fixed-arity scalar calls and native record values. Windows passes 1, 2, 4 and 8 byte records as integers and uses indirect copies and hidden result buffers otherwise. System V uses up to two eight-byte register groups classified as integer or SSE, falling back to memory for larger or unaligned records and arguments without sufficient registers.
+The `&` declaration is a parameterless accessor for an exported data address. Its result must be a typed pointer. Multiple namespaces may bind the same library and compatible export. The compiler checks the declaration and all CODE call sites. The programmer must match the real native export, including signedness, encoding, packing and lifetime. Use [codec bind](docs/native.md) to generate declarations from C headers or Win32 metadata. Static imports support fixed-arity scalar calls and native record values. Windows passes 1, 2, 4 and 8 byte records as integers and uses indirect copies and hidden result buffers otherwise. System V uses up to two eight-byte register groups classified as integer or SSE, falling back to memory for larger or unaligned records and arguments without sufficient registers.
 
-A native signature is written `native cdecl (int, int) -> int`. Windows also accepts stdcall and win64. A generic constraint `T: native` selects native function signatures. Dynamic functions and callback signatures support scalar types, enums and pointers. Use typed pointers for aggregate parameters and results in these signatures. Managed references and by-value records there produce compile-time errors. Variadics, unions, bitfields, vector types, C++ object ABIs and decorated export names are unsupported. Use a fixed-signature C wrapper for these interfaces.
+A native signature is written `native cdecl (int, int) -> int`. Windows also accepts stdcall and win64. A generic constraint `T: native` selects native function signatures. Dynamic functions and callback signatures support scalar types, enums and pointers. Use typed pointers for aggregate parameters and results in these signatures. Managed references and by-value records there produce compile-time errors. Variadic callbacks, vector types, C++ object ABIs and decorated export names are unsupported. Use a fixed-signature C wrapper for these interfaces.
 
 ```code
 let library = NativeLibrary.open("probe.dll");
@@ -770,7 +816,7 @@ A Thread captures exceptions before returning through the native ABI. Joining cl
 | --- | --- | --- |
 | CPU operations | Atomics.cs and Lifetime.cs lower to LLVM atomic instructions | Target instruction selection and alignment guarantees |
 | Scheduling and TLS | ThreadRuntime.cs adapts CreateThread and Windows TLS or pthread_create and pthread keys | Entry trampoline, per-thread storage, thread creation and ABI |
-| Synchronization and clocks | Threads.windows.code uses wait-by-address and kernel handles. Threads.linux.code uses private x86-64 futex operations, clock_gettime and pthread_join | Park-if-equal, wake, monotonic time, thread IDs, sleep, yield, join and CPU count |
+| Synchronization and clocks | Threads.windows.code uses wait-by-address and kernel handles. Threads.linux.code uses architecture-specific private futex operations, clock_gettime and pthread_join | Park-if-equal, wake, monotonic time, thread IDs, sleep, yield, join and CPU count |
 | Allocation and strings | Hosted malloc/free, C byte operations, number formatting, locales and parsing | Allocator, byte helpers, text and numeric routines |
 | Startup and shutdown | Native.cs links a hosted executable. LLVM.cs supplies main. Diagnostics.cs, Unwind.cs and the platform library use CRT streams, exit, abort and OS facilities | Entry point, image layout, arguments, error sink, panic and termination policy |
 
@@ -778,12 +824,13 @@ Raw atomics on aligned locals lower directly without imports or runtime initiali
 
 ## Standalone targets
 
-The target descriptor selects the x86-64 architecture, ABI, runtime profile, image format and libraries separately. Explicit `--target` wins over project `target`, which defaults to the compiler host. This applies to single files, source lists, project builds, rebuilds and each project in a solution. For solutions, `-o` and `--boot-dir` select the startup project's destination. `run` rejects non-host targets before launching. Without an explicit output path the CLI replaces the first input extension. Projects write to `bin/<target>/<outputName>` with the target extension.
+The target descriptor selects architecture, operating environment, ABI, runtime profile, image format and libraries separately. Explicit `--target` wins over project `target`, which defaults to the compiler host. This applies to single files, source lists, project builds, rebuilds and each project in a solution. For solutions, `-o` and `--boot-dir` select the startup project's destination. `run` rejects non-host targets before launching. Without an explicit output path the CLI replaces the first input extension. Projects write to `bin/<target>/<outputName>` with the target extension.
 
 | Target | ABI and triple | Artifact |
 | --- | --- | --- |
 | win-x64 | Microsoft x64, `x86_64-pc-windows-msvc` | Hosted PE .exe |
 | linux-x64 | System V, `x86_64-pc-linux-gnu` | Hosted ELF executable |
+| linux-arm64 | AAPCS64, `aarch64-unknown-linux-gnu` | Hosted little-endian ELF64, machine 183 |
 | uefi-x64 | Microsoft x64, `x86_64-unknown-windows-msvc` | PE32+ .efi, subsystem 10 |
 | freestanding-x64 | System V, `x86_64-unknown-none-elf` | ELF64 ET_REL .o or ET_EXEC .elf, machine 62 |
 
@@ -867,7 +914,7 @@ MOVE result, EAX
 Terminal.sendLine(result);
 ```
 
-The same operand syntax applies on all four x64 targets. The compiler binds storage by name, validates each instruction and emits one LLVM inline assembly operation per block. No processor state is promised between blocks. The [X64 library](StandardLibrary/README.md#x64-hardware) wraps common operations in CODE. Files ending in `.x64.code` in the standard library apply to all current targets. Files ending in `.kernel.code` apply to UEFI and freestanding builds. The `.uefi.code` suffix remains firmware-only. Unused functions are pruned.
+The same operand syntax applies on all four x64 targets. The compiler binds storage by name, validates each instruction and emits one LLVM inline assembly operation per block. No processor state is promised between blocks. The [X64 library](StandardLibrary/README.md#x64-hardware) wraps common operations in CODE. Files ending in `.x64.code` in the standard library apply to the four x64 targets. The `.arm64.code` suffix selects Linux ARM64. ARM64 rejects BDSM-86/64 blocks. Files ending in `.kernel.code` apply to UEFI and freestanding builds. The `.uefi.code` suffix remains firmware-only. Unused functions are pruned.
 
 ## Volatile memory
 

@@ -7,7 +7,7 @@ const string usage = """
     Without arguments, use the single .codesln in the current directory, otherwise the single .codeproj.
     Append -- args... to run to pass program arguments.
     Build options: --emit-ir  --stdlib DIR | --no-stdlib
-    --target win-x64 | linux-x64 | uefi-x64 | freestanding-x64
+    --target win-x64 | linux-x64 | linux-arm64 | uefi-x64 | freestanding-x64
       Overrides project target, then defaults to the host. Only host executables can run.
       win-x64: PE .exe    linux-x64: ELF executable
       Projects can build StaticLibrary (.lib or .a) and hosted DynamicLibrary (.dll or .so) with .codemeta.
@@ -20,6 +20,9 @@ const string usage = """
       replaces it with a 30 GiB partition. -noformat updates existing FAT32 only.
       Requires administrator access. Unsigned images may fail Secure Boot.
     -o PATH sets the artifact path (startup project for solutions).
+    codec inspect-native library
+    codec bind header.h|input.winmd --output file.code [--library name] [--binary path] [--debug dwarf-file]
+      [--namespace name] [--target name] [-I directory] [-D definition] [--sysroot path] [--symbol name]
     codec pack [project|solution] [--target name] [--output directory]
     codec restore [project|solution] [--target name] [--offline] [--locked|--update]
     codec package publish archive.codepkg --repository directory
@@ -42,6 +45,8 @@ try
     }
 
     if (args.Length == 0) throw new ArgumentException(usage);
+    if (args is ["inspect-native",var binary]) { Console.Write(await NativeTools.Inspect(binary)); return 0; }
+    if (args[0] == "bind") { await NativeTools.Bind(args[1..]); return 0; }
     if (args[0] == "package") return Packages.Command(args[1..]);
     var action = "build";
     if (args[0] is "build" or "run" or "rebuild" or "clean" or "dependencies" or "restore" or "pack")

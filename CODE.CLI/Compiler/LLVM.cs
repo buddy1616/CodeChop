@@ -51,11 +51,13 @@ sealed partial class LLVM(NativeTarget target)
 
     public string Emit(Compilation compilation)
     {
-        // MSVC x64 objects reference this marker when they use floating point.
-        if (!target.Hosted)
+        if (!target.Hosted || target.Arm)
         {
             module.AppendLine($"target datalayout = \"{target.Layout}\"");
             module.AppendLine($"target triple = \"{target.Triple}\"");
+        }
+        if (!target.Hosted)
+        {
             module.AppendLine("declare void @llvm.trap()");
             foreach (var (name, value) in compilation.StaticExports)
             {
@@ -119,7 +121,7 @@ sealed partial class LLVM(NativeTarget target)
                 }
                 if (AggregateImport(f)) { ImportAggregate(f, target.Windows ? ext.Windows : ext.Linux, ext.Export); continue; }
                 Register(target.Windows ? ext.Windows : ext.Linux, ext.Export,
-                    $"{AbiResult(f.Result)} @{ext.Export}({string.Join(", ", f.Parameters.Select(p => AbiParameter(p.Type)))})");
+                    $"{AbiResult(f.Result)} @{ext.Export}({string.Join(", ", f.Parameters.Select(p => AbiParameter(p.Type)))}{(ext.Variadic ? ", ..." : "")})");
                 continue;
             }
             var inputs = f.Parameters.Select(p => p.Type).ToList();
@@ -133,6 +135,7 @@ sealed partial class LLVM(NativeTarget target)
             var linkage = f.Symbol == null ? "internal " : "";
             var attributes = target.Hosted ? "" : " noredzone nounwind";
             code.AppendLine($"define {linkage}{result} @{Name(f)}({string.Join(", ", args)}){attributes} {{");
+            frameStart = code.Length;
             foreach (var slot in f.Slots) Line($"%s{slot.Id} = alloca {TypeOf(slot.Storage)}, align 8");
             for (int i = 0; i < inputs.Count; i++)
             {
@@ -368,6 +371,7 @@ sealed partial class LLVM(NativeTarget target)
 
     string Read(Place place, string address)
     {
+        if (place is NativeMember { Field.Width: > 0 } member) return Bits(member.Field,address);
         if (place is ByteAt)
         {
             var octet = Temp($"load i8, ptr {address}");
@@ -388,7 +392,8 @@ sealed partial class LLVM(NativeTarget target)
         if (update) previous.Push(Read(place, address));
         string value = EmitValue(source);
         string old = update ? previous.Pop() : "";
-        if (place is ByteAt)
+        if (place is NativeMember { Field.Width: > 0 } member) Bits(member.Field,address,value);
+        else if (place is ByteAt)
         {
             var octet = Temp($"trunc i32 {value} to i8");
             Line($"store i8 {octet}, ptr {address}");
@@ -427,7 +432,7 @@ sealed partial class LLVM(NativeTarget target)
         return literals[text] = $"getelementptr (i8, ptr {name}, i64 8)";
     }
 
-    string Call(Function f, string? receiver, string[] values, bool dynamicCall = false, string? slot = null)
+    string Call(Function f, string? receiver, string[] values, bool dynamicCall = false, string? slot = null, Value[]? actual = null)
     {
         string callee = "@" + Name(f);
         var arguments = new List<string>();
@@ -440,6 +445,11 @@ sealed partial class LLVM(NativeTarget target)
         if (CrossModule && (dynamicCall || f.Symbol != null)) arguments.Insert(0, ContextArgument());
         bool native = f.Import != null && !AggregateImport(f);
         arguments.AddRange(f.Parameters.Select((p, i) => (native ? AbiParameter(p.Type) : TypeOf(p.Type)) + " " + values[i]));
+        if (f.Import?.Variadic == true)
+        {
+            callee = "(" + string.Join(", ",f.Parameters.Select(p => TypeOf(p.Type))) + ", ...) " + callee;
+            for (int i=f.Parameters.Length;i<values.Length;i++) arguments.Add(TypeOf(actual![i].Type) + " " + values[i]);
+        }
         string call = $"call {(native ? AbiResult(f.Result) : TypeOf(f.Result))} {callee}({string.Join(", ", arguments)})";
         string? caller = null;
         if (target.Hosted && !inLibrary && f.Import == null && program.IsLibrary(f))
@@ -455,7 +465,7 @@ sealed partial class LLVM(NativeTarget target)
         if (caller != null) Line($"store ptr {caller}, ptr {Temp("call ptr @code.caller()")}");
         CheckPending();
         if (f.Import != null && f.Result == Kind.String) result = Concat(result, Literal(""));
-        for (int i = 0; i < values.Length; i++) Release(f.Parameters[i].Type, values[i]);
+        for (int i = 0; i < values.Length; i++) Release(i < f.Parameters.Length ? f.Parameters[i].Type : actual![i].Type, values[i]);
         return result;
     }
 
@@ -478,10 +488,25 @@ sealed partial class LLVM(NativeTarget target)
             case NativeCall call: return InvokeNative(call);
             case RegisterCallback registration: return ChangeCallback(registration.Managed, registration.Type.Signature!, true);
             case ReleaseCallback release: return ChangeCallback(release.Native, release.Native.Type.Signature!, false);
+            case RecordInit init when init.Type.Record!.Overlay:
+                var buffer = Scratch(type);
+                Line($"store {type} zeroinitializer, ptr {buffer}");
+                foreach (var (index,item) in init.Items)
+                {
+                    var part = init.Type.Record.Fields.Values.ElementAt(index);
+                    var cell = Temp($"getelementptr i8, ptr {buffer}, i64 {part.Offset}");
+                    if (part.Width != 0) Bits(part,cell,EmitValue(item));
+                    else Line($"store {Typed(item)}, ptr {cell}, align 1");
+                }
+                return Temp($"load {type}, ptr {buffer}");
             case RecordInit init:
                 var record = "zeroinitializer";
                 foreach (var (index, item) in init.Items) record = Temp($"insertvalue {type} {record}, {Typed(item)}, {index}");
                 return record;
+            case NativeMember field when field.Owner.Type.Record!.Overlay:
+                var overlay = Scratch(TypeOf(field.Owner.Type));
+                Line($"store {Typed(field.Owner)}, ptr {overlay}");
+                return Read(field,Temp($"getelementptr i8, ptr {overlay}, i64 {field.Field.Offset}"));
             case NativeMember field:
                 return Temp($"extractvalue {Typed(field.Owner)}, {field.Field.Index}");
             case AddressOf addressOf:
@@ -565,7 +590,7 @@ sealed partial class LLVM(NativeTarget target)
                     (receiver, dynamicSlot) = RouteValue(p, EmitValue(p.Source), false);
                 else if (i.Receiver != null) receiver = EmitValue(i.Receiver);
                 if (i.Receiver != null) Hold(i.Receiver.Type, receiver!);
-                var result = Call(i.Target, receiver, CallArguments(i.Arguments, out var refs), i.Virtual, dynamicSlot);
+                var result = Call(i.Target, receiver, CallArguments(i.Arguments, out var refs), i.Virtual, dynamicSlot, i.Arguments);
                 foreach (var finish in refs) finish();
                 if (i.Receiver != null) Release(i.Receiver.Type, receiver!);
                 return result;

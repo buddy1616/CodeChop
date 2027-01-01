@@ -4,7 +4,7 @@ sealed partial class LLVM
 {
     // SysV requires callers to extend narrow fixed parameters and callees
     // to extend their result. Win64 ignores the unused register bits.
-    string Extension(CodeType type) => target.Microsoft ? "" : type.Tag switch
+    string Extension(CodeType type) => target.Abi != NativeAbi.SystemV ? "" : type.Tag switch
     {
         Kind.Bool or Kind.Byte or Kind.Char or Kind.Ushort => "zeroext ",
         Kind.Sbyte or Kind.Short => "signext ",
@@ -13,18 +13,61 @@ sealed partial class LLVM
     string AbiParameter(CodeType type) => (TypeOf(type) + " " + Extension(type)).TrimEnd();
     string AbiResult(CodeType type) => Extension(type) + TypeOf(type);
 
-    // Convert a native aggregate to its x64 register classes. An empty
+    // AAPCS64 passes homogeneous floating aggregates in SIMD registers.
+    // A union contributes its largest alternative, not their sum.
+    static (Kind Kind,int Count) Homogeneous(CodeType t)
+    {
+        if (t.Tag is Kind.Float or Kind.Double) return (t.Tag,1);
+        if (t.Tag == Kind.Inline)
+        {
+            var item = Homogeneous(t.Element!.Element);
+            return (item.Kind,item.Count * t.Length);
+        }
+        if (t.Record is not { } record) return default;
+        Kind kind = Kind.Void;
+        int count = 0;
+        foreach (var field in record.Fields.Values)
+        {
+            var child = Homogeneous(field.Type);
+            if (child.Count == 0 || count != 0 && child.Kind != kind) return default;
+            kind = child.Kind;
+            count = record.Union ? Math.Max(count,child.Count) : count + child.Count;
+        }
+        return count * (kind == Kind.Float ? 4 : 8) == t.Size() ? (kind,count) : default;
+    }
+
+    // Convert a native aggregate to its target register classes. An empty
     // list means memory (hidden result pointer or caller-owned argument).
     string[] RegisterParts(CodeType type)
     {
         int size = type.Size();
         if (target.Microsoft) return size is 1 or 2 or 4 or 8 ? ["i" + size * 8] : [];
+        if (target.Arm)
+        {
+            var h = Homogeneous(type);
+            if (h.Count is > 0 and <= 4) return [$"[{h.Count} x {TypeOf(h.Kind)}]"];
+            if (size > 16) return [];
+            return size <= 8 ? ["i" + size * 8] : ["[2 x i64]"];
+        }
         if (size > 16) return [];
         var integer = new bool[(size + 7) / 8];
         bool Visit(CodeType item, int offset)
         {
             if (offset % item.Align() != 0) return false;
-            if (item.Record is { } nested) return nested.Fields.Values.All(f => Visit(f.Type, offset + f.Offset));
+            if (item.Record is { } nested)
+            {
+                foreach (var field in nested.Fields.Values)
+                {
+                    if (field.Width == 0)
+                    {
+                        if (!Visit(field.Type,offset + field.Offset)) return false;
+                        continue;
+                    }
+                    int start = offset + field.Offset;
+                    for (int i=start / 8;i<=(start + (field.Shift + field.Width - 1) / 8) / 8;i++) integer[i] = true;
+                }
+                return true;
+            }
             if (item.Tag == Kind.Inline)
             {
                 var element = item.Element!.Element;
@@ -39,6 +82,15 @@ sealed partial class LLVM
             int width = Math.Min(8, size - 8 * i);
             return isInteger ? "i" + width * 8 : width == 4 ? "float" : "double";
         }).ToArray();
+    }
+
+    // The tail of a 9..15 byte composite occupies a full second register.
+    string AggregateStorage(CodeType type)
+    {
+        if (!target.Arm || type.Size() is <= 8 or >= 16) return Temp($"alloca {TypeOf(type)}, align 16");
+        var buffer = Temp("alloca i128, align 16");
+        Line($"store i128 0, ptr {buffer}");
+        return buffer;
     }
 
     static bool AggregateImport(Function f) => f.Import != null &&
@@ -63,7 +115,7 @@ sealed partial class LLVM
         var returned = AbiResult(f.Result);
         if (f.Result.Record != null)
         {
-            storage = Temp($"alloca {result}, align 16");
+            storage = AggregateStorage(f.Result);
             parts = RegisterParts(f.Result);
             if (parts.Length == 0)
             {
@@ -84,14 +136,14 @@ sealed partial class LLVM
                 Argument(AbiParameter(type), "%a" + i);
                 continue;
             }
-            var local = Temp($"alloca {ir}, align 16");
+            var local = AggregateStorage(type);
             Line($"store {ir} %a{i}, ptr {local}");
             var pieces = RegisterParts(type);
             int ints = pieces.Count(p => p.StartsWith('i'));
             int floats = pieces.Length - ints;
-            if (pieces.Length == 0 || !target.Microsoft && (gp + ints > 6 || sse + floats > 8))
+            if (pieces.Length == 0 || target.Abi == NativeAbi.SystemV && (gp + ints > 6 || sse + floats > 8))
             {
-                Argument(target.Microsoft ? "ptr" : $"ptr byval({ir}) align 8", local);
+                Argument(target.Abi != NativeAbi.SystemV ? "ptr" : $"ptr byval({ir}) align 8", local);
                 continue;
             }
             gp += ints; sse += floats;

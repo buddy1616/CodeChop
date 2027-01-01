@@ -71,7 +71,7 @@ public sealed partial class Compilation
             tokens.Fill();
             var all = tokens.GetTokens();
             for (int i = 1; i < all.Count; i++)
-                if (all[i].Type == CodeParser.ID && all[i - 1].Text is "class" or "struct" or "enum" or "def")
+                if (all[i].Type == CodeParser.ID && all[i - 1].Text is "class" or "struct" or "union" or "enum" or "def")
                     typeNames.Add(all[i].Text);
             inputs.Add((source.Path, lib, tokens, listener));
         }
@@ -415,6 +415,8 @@ public sealed partial class Compilation
             if (types.ContainsKey(id)) Error(f, "Function name conflicts with a primitive conversion");
             var parameters = Parameters(f.param());
             var result = TypeOf(f.spec());
+            if (f.variadic != null && (f.external()?.convention.Text != "cdecl" || result.Record != null || parameters.Any(p => p.Type.Record != null)))
+                Error(f, "Variadic functions require a scalar cdecl import");
             Import? import = null;
             if (f.external() is { } ext)
             {
@@ -424,7 +426,7 @@ public sealed partial class Compilation
                     Error(f, "Invalid external declaration or native name");
                 if (ext.convention.Text == "&" && (parameters.Length != 0 || result.Tag != Kind.Pointer))
                     Error(f, "A data export requires a parameterless typed pointer accessor");
-                import = new(names[0], names.Length == 3 ? names[1] : names[0], ext.convention.Text, names[^1]);
+                import = new(names[0], names.Length == 3 ? names[1] : names[0], ext.convention.Text, names[^1], f.variadic != null);
             }
             else if (f.block() == null && owner == null) Error(f, "Expected a function body");
             var fn = new Function(name, At(f), result, parameters, import, owner)

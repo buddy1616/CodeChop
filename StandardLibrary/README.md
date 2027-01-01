@@ -40,7 +40,7 @@ Empty delimiters and empty replacement search strings raise InvalidArgumentExcep
 
 ## Files and paths
 
-[Filesystem.code](Filesystem.code) owns the shared logic. [Linux](Platform.linux.code) uses glibc on x86-64. [Windows](Platform.windows.code) uses UTF-16 Win32 APIs and the wide-character C runtime on x64. File contents are read and written in binary mode, preserving newlines and any UTF-8 BOM. The library closes streams and directory handles on exceptional exits.
+[Filesystem.code](Filesystem.code) owns the shared logic. [Linux](Platform.linux.code) uses glibc on x86-64 and AArch64. [Windows](Platform.windows.code) uses UTF-16 Win32 APIs and the wide-character C runtime on x64. File contents are read and written in binary mode, preserving newlines and any UTF-8 BOM. The library closes streams and directory handles on exceptional exits.
 
 | API | Behavior |
 | --- | --- |
@@ -320,3 +320,59 @@ thread contexts. Thread, managed closures and registered callbacks can run
 inside libraries. Join workers and release callback registrations before their
 code or data can become unavailable. Protect shared fields with normal locks
 or atomics. See the [ABI 2 contracts](../docs/library-abi.md).
+
+## Random and entropy
+
+```code
+let game = new Random(42UL);
+Terminal.sendLine((long)game.nextUInt());
+let roll = game.nextInt(1, 7);
+let chance = game.nextDouble();
+let heads = game.nextBool();
+let independent = new Random();
+```
+
+[Numerics.Random](Random.code) implements PCG-XSH-RR 64/32 with stream
+selector 54. Initialize the 64-bit state to seed + 109 and discard a draw.
+Each draw transforms the old state with PCG's xorshift and rotate and
+advances by multiplying by 6364136223846793005 and adding 109 modulo
+2^64. Seed 42 gives unsigned 2707161783 then 2068313097. This generator
+is deterministic and unsuitable for secrets. Each instance has its own
+state. Synchronize calls when sharing an instance between threads.
+
+- nextUInt returns a uint.
+- nextInt(minimum, maximum) includes minimum and excludes maximum. It
+  rejects samples below 2^32 modulo the span before taking the remainder.
+  Empty and reversed ranges throw InvalidArgumentException.
+- nextDouble divides a draw by 2^32, producing a value in [0, 1).
+- nextBool tests the high bit.
+
+The default constructor obtains two uint draws from Entropy, high word
+first. [Linux](Entropy.linux.code) uses glibc getrandom with flags zero,
+retries EINTR and completes short reads. [Windows](Entropy.windows.code)
+uses BCryptGenRandom with the system-preferred provider.
+
+`Entropy.fill(Pointer<byte> destination, nuint length)` needs writable
+storage for the full byte count. Zero length succeeds. Null with nonzero
+length or an OS error returns false. Discard all output on failure because
+part of the buffer may have been written. `Entropy.nextUInt()` and default
+Random construction throw IOException on failure. Neither service uses a
+clock fallback. Hosted services are excluded from firmware and kernel
+builds. A standalone system needs its own entropy provider.
+
+## COM on Windows
+
+[COM.windows.code](COM.windows.code) supplies GUID, HRESULT, IUnknown and
+IUnknownTable. Pass 0u to COM.initialize for a multithreaded apartment or
+2u for an apartment-threaded one. COM.succeeded includes S_FALSE. Balance
+each successful initialization with COM.uninitialize on the same thread
+after releasing owned references. COM.failed tests for a negative HRESULT.
+
+COM.queryInterface takes a borrowed interface pointer, GUID pointer and
+address of a Pointer output slot. A successful result owns one reference.
+COM.addRef obtains another. COM.release consumes one. A ComReference
+adopts one existing owned reference and get returns a borrowed pointer.
+Call close in finally. Close is idempotent. CODE reference counting does
+not automatically release the underlying COM interface. Keep calls in
+the appropriate apartment and obey each interface's threading rules.
+See [the typed vtable test](../tests/phase11/COM.code).

@@ -4,6 +4,22 @@ CODE (C-based Omni-Directional Envisionizer) is an experimental native language.
 
 See the [original 8-bit BDSM reference](docs/BDSM.md) and [x64 BDSM-86/64 dialect](docs/BDSM-x86.md).
 
+## Phase 11 · Native foundations
+
+CODE supports native unions, integer bitfields, C variadic imports and hosted
+Linux ARM64. See [native tools and cross-compilation](docs/native.md) and
+[Random, entropy and COM](StandardLibrary/README.md#random-and-entropy).
+
+```sh
+codec bind tests/phase11/probe.h --library libprobe.so --namespace Probe --target linux-x64 --output Probe.code
+codec inspect-native ./libprobe.so
+codec build App.codeproj --target linux-arm64
+```
+
+Run `bash scripts/test-phase11.sh` on Linux x64 with LLVM, libclang and a
+C compiler. The [QA guide](docs/native.md#verification) lists the optional
+environment settings for Windows, Win32 metadata and ARM64.
+
 ## Binary packages
 
 Use `codec pack` to distribute compiled libraries and `codec restore` to
@@ -64,7 +80,7 @@ Rebuild ABI 1 libraries and applications together. [ABI 2](docs/library-abi.md) 
 
 Build a StaticLibrary or DynamicLibrary project with explicit exports. CODE consumers use the generated .codemeta file and compiled artifacts. C and C++ clients can use a generated header. See [Compiled libraries](SPEC.md#compiled-libraries) and [Windows QA projects and CLI commands](examples/Libraries/README.md).
 
-Run `bash scripts/test-libraries.sh` on Linux x64 to build both hosted targets, exercise CODE and C consumers and verify the freestanding archive. Linux and freestanding archives need llvm-ar. Bundling includes it when available. Windows static libraries use lld-link.
+Run `bash scripts/test-libraries.sh` on Linux x64 to build both hosted x64 targets, exercise CODE and C consumers and verify the freestanding archive. Linux and freestanding archives need llvm-ar. Bundling includes it when available. Windows static libraries use lld-link.
 
 ## Phase 9.4 independent ChopOS kernel
 
@@ -132,7 +148,8 @@ codec tests/firmware/Module.code --target freestanding-x64 -o module.o
 | Target | Product | Entry |
 | --- | --- | --- |
 | `win-x64` | Windows PE executable | Standard or Freeball |
-| `linux-x64` | Linux ELF executable | Standard or Freeball |
+| `linux-x64` | Linux x64 ELF executable | Standard or Freeball |
+| `linux-arm64` | Linux AArch64 ELF executable | Standard or Freeball |
 | `uefi-x64` | PE32+ EFI application | `nuint efiMain(Pointer imageHandle, Pointer systemTable)` by default |
 | `freestanding-x64` | ELF64 relocatable object or fixed-address kernel | Optional for objects, required for kernels |
 
@@ -180,7 +197,7 @@ Use `ref` at both the declaration and call to change a caller's variable. Use `(
 
 ### Native interoperability
 
-CODE can link native x64 libraries or resolve exports at runtime. Bindings are handwritten. See the [ABI and syntax](SPEC.md#phase-8-native-interop), [library API and ownership rules](StandardLibrary/README.md#native-interop) and [C interoperability example](tests/native/App.code).
+CODE can link native libraries or resolve exports at runtime. Write bindings in CODE or generate them with `codec bind`. See the [ABI and syntax](SPEC.md#phase-8-native-interop), [library API and ownership rules](StandardLibrary/README.md#native-interop) and [C interoperability example](tests/native/App.code).
 
 ```code
 native struct Point { int x; int y; }
