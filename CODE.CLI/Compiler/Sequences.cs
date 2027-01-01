@@ -6,16 +6,23 @@ namespace CODE.Compiler;
 public sealed partial class Compilation
 {
     readonly Dictionary<string, EnumDef> enums = [];
+    readonly List<Action> enumInitializers = [];
     void DeclareEnum(DeclContext d, string scope)
     {
         var name = Join(scope, d.ID().GetText());
         Register(name, d.access());
         var enumeration = new EnumDef(name, []);
         enums.TryAdd(name, enumeration);
+        var location = At(d);
+        enumInitializers.Add(() => InitializeEnum(d, scope, enumeration, location));
+    }
+
+    void InitializeEnum(DeclContext d, string scope, EnumDef enumeration, Location location)
+    {
         long next = 0;
         foreach (var item in d.enumItem())
         {
-            if (item.NUMBER() != null && !long.TryParse(item.GetText().Split('=')[1], out next))
+            if (item.expr() is { } expr && !long.TryParse(EvaluateConstant(expr, scope, location).Data, out next))
                 Error(item, "Expected integer enum value");
             if (next < int.MinValue || next > int.MaxValue) Error(item, "Enum value outside int range");
             if (!enumeration.Values.TryAdd(item.ID().GetText(), (int)next++)) Error(item, "Duplicate enum member");

@@ -176,7 +176,7 @@ public sealed partial class Compilation
             if (Captured(name) is { } captured) return captured;
             index.ExpandName(scopeName, name, At(node), out var alias);
             if (alias?.Raw is { } raw) return new Constant(Kind.String, raw);
-            if (alias?.Literal != null) return Literal(alias.Literal);
+            if (alias?.Literal != null) return alias.Literal;
             if (outer != null)
             {
                 if (LexicalClass is { } cls && (cls.Root.Fields(name).Any() || cls.Bases.Any(b => b.Alias == name)))
@@ -557,20 +557,26 @@ public sealed partial class Compilation
                 if (ch > 255) throw Fail(l, "Character exceeds byte range");
                 return new Constant(Kind.Char, ((int)ch).ToString());
             }
-            if (text.Contains('u') || text.Contains('U'))
+            text = text.Replace("_", "").ToLowerInvariant();
+            int radix = text.StartsWith("0x") ? 16 : text.StartsWith("0b") ? 2 : 10;
+            bool single = text.EndsWith('f');
+            if (radix == 10 && (single || text.EndsWith('d') || text.Contains('.') || text.Contains('e')))
             {
-                if (!ulong.TryParse(text.TrimEnd('U', 'u', 'L', 'l'), out var unsigned)) throw Fail(l, "Invalid unsigned literal");
-                return new Constant(unsigned > uint.MaxValue || text[^1] is 'L' or 'l' ? Kind.Ulong : Kind.Uint, unsigned.ToString());
-            }
-            bool single = text[^1] is 'f' or 'F';
-            if (single || text.Contains('.'))
-            {
-                if (!double.TryParse(text.TrimEnd('f', 'F'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n)
-                    || !double.IsFinite(n) || single && !float.IsFinite((float)n)) throw Fail(l, "Invalid floating literal");
+                string digits = text.TrimEnd('f', 'd');
+                if (!double.TryParse(digits, NumberStyles.Float, CultureInfo.InvariantCulture, out var n)
+                    || !double.IsFinite(n) || single && !float.IsFinite((float)n)
+                    || (single ? (float)n : n) == 0 && digits.Split('e')[0].Any(c => c is >= '1' and <= '9'))
+                    throw Fail(l, "Invalid floating literal");
                 return new Constant(single ? Kind.Float : Kind.Double, $"0x{BitConverter.DoubleToInt64Bits(single ? (float)n : n):X16}");
             }
-            if (!long.TryParse(text.TrimEnd('L'), out var number)) throw Fail(l, "Integer out of range");
-            return new Constant(text.EndsWith('L') || number > int.MaxValue ? Kind.Long : Kind.Int, number.ToString());
+            bool wide = text.EndsWith('l'), unsigned = text.Contains('u');
+            ulong number;
+            try { number = Convert.ToUInt64(text[(radix == 10 ? 0 : 2)..].TrimEnd('l','u'), radix); }
+            catch (OverflowException) { throw Fail(l, "Integer out of range"); }
+            if (!unsigned && number > long.MaxValue) throw Fail(l, "Integer out of range");
+            var kind = unsigned ? wide || number > uint.MaxValue ? Kind.Ulong : Kind.Uint
+                                : wide || number > int.MaxValue ? Kind.Long : Kind.Int;
+            return new Constant(kind, number.ToString(CultureInfo.InvariantCulture));
         }
 
         Value Expr(ExprContext c) => BindExpression(c) with { Site = At(c) };
@@ -617,7 +623,7 @@ public sealed partial class Compilation
                         }
                         index.ExpandName(scopeName, m.GetText(), At(m), out var constant);
                         if (constant?.Raw is { } raw) return new Constant(Kind.String, raw);
-                        if (constant?.Literal is { } literal) return Literal(literal);
+                        if (constant?.Literal is { } literal) return literal;
                         if (Reference(m, m.GetText(), expected: expectedCallback) is { } symbol) return symbol;
                     }
                     if (m.expr().GetText() == "base" && fn.Owner != null)
@@ -728,7 +734,7 @@ public sealed partial class Compilation
                     Value Promote(Value v) => v.Type == k ? v : new ConvertValue(k, v);
                     a = Promote(a); b = Promote(b);
                 }
-                if (op == "%" && k >= Kind.Float) throw Fail(node, "Expected integer operands");
+                if (op is "%" or "&" or "|" or "^" && k >= Kind.Float) throw Fail(node, "Expected integer operands");
                 bool comparison = op is "==" or "!=" or "<" or ">" or "<=" or ">=";
                 return new Operation(comparison ? Kind.Bool : k, op, Require(node, a, k), Require(node, b, k));
             }

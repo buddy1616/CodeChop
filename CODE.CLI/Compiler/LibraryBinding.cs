@@ -63,7 +63,36 @@ public sealed partial class Compilation
                 $"{rule.Own} {rule.Contents} ".ToLowerInvariant();
             text = $"{access}namespace {Short(current)} {{ {text} }}";
         }
+        int position = m.Declarations.Count;
         m.Declarations.Add(text);
+        if (d.macro().Length == 1 && d.ID() == null)
+            exportedConstants.Add((key, position));
+    }
+
+    readonly List<(string Key, int Position)> exportedConstants = [];
+
+    void FreezeConstants()
+    {
+        foreach (var (key, position) in exportedConstants)
+        {
+            if (aliases[key].Literal is not { } value) continue;
+            var declarations = Modules!.Output!.Declarations;
+            var text = declarations[position];
+            int start = text.IndexOf(" as ", StringComparison.Ordinal);
+            var data = value.Data;
+            var encoded = value.Type.Tag switch
+            {
+                Kind.String => System.Text.Json.JsonSerializer.Serialize(data),
+                Kind.Float or Kind.Double => BitConverter.Int64BitsToDouble(Convert.ToInt64(data,16))
+                    .ToString("R", System.Globalization.CultureInfo.InvariantCulture) + (value.Type == Kind.Float ? "f" : "d"),
+                Kind.Long => data + "L", Kind.Uint => data + "U", Kind.Ulong => data + "UL",
+                Kind.Enum => "(" + value.Type.Enum!.Name + ")" + data,
+                Kind.Char or Kind.Byte or Kind.Sbyte or Kind.Short or Kind.Ushort or Kind.Nint or Kind.Nuint =>
+                    "(" + value.Type.Tag.ToString().ToLowerInvariant() + ")" + data,
+                _ => data
+            };
+            declarations[position] = text[..(start+4)] + encoded + text[text.LastIndexOf(';')..];
+        }
     }
 
     void BindModules(Modules modules)
@@ -197,7 +226,7 @@ public sealed partial class Compilation
                 if (alias.Type is { } t) CheckType(t);
                 if (alias.Target is { } targetName && !m.Exports.Contains(targetName) && !Modules!.Identities.Contains(targetName))
                     throw new InvalidDataException("Export the alias target " + targetName);
-                layout.Add($"{key} alias {alias.Target ?? alias.Type?.ToString() ?? alias.Literal?.GetText()}");
+                layout.Add($"{key} alias {alias.Target ?? alias.Type?.ToString() ?? alias.Literal?.Type + "=" + alias.Literal?.Data}");
             }
             else if (!enums.ContainsKey(key))
                 throw new InvalidDataException("Unsupported library declaration " + key);

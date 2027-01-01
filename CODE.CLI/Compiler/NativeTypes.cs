@@ -131,9 +131,9 @@ public sealed partial class Compilation
                 nextBit += width;
                 continue;
             }
-            if (field.NUMBER() is { } size)
+            if (field.expr() is { } size)
             {
-                if (!int.TryParse(size.GetText(), out int n) || n <= 0 || n > 1048576 / type.Size()) throw Problem(record.At, "Invalid inline array length");
+                if (!int.TryParse(EvaluateConstant(size, record.Scope, record.At).Data, out int n) || n <= 0 || n > 1048576 / type.Size()) throw Problem(record.At, "Invalid inline array length");
                 type = new(Kind.Inline, Element: new(type), Length: n);
             }
             int align = Math.Min(pack, type.Align());

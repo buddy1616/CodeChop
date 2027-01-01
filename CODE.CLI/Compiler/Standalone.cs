@@ -78,7 +78,7 @@ public sealed partial class Compilation
                 try
                 {
                     StaticExports.Add(symbol, alias.Raw != null ? new Constant(Kind.String, alias.Raw)
-                        : new Binder(this, Entry).Literal(alias.Literal!));
+                        : alias.Literal!);
                 }
                 catch (BindingError e) { Errors.Add(e.Diagnostic); }
                 return;

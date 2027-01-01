@@ -122,7 +122,7 @@ public sealed partial class Compilation
         public Location At => at;
         public string? Target;
         public CodeType? Type;
-        public LiteralValueContext? Literal;
+        public Constant? Literal;
         public string? Raw;
     }
     void AddAlias(string scope, MacroContext node, AccessContext access)
@@ -143,7 +143,7 @@ public sealed partial class Compilation
         {
             if (a.Target == null && a.Type == null && a.Literal == null && a.Raw == null)
             {
-                if (a.Node.literalValue() is { } literal) a.Literal = literal;
+                if (a.Node.expr() is { } expression) a.Literal = EvaluateConstant(expression, a.Scope, a.At);
                 else
                 {
                     var spec = a.Node.spec();

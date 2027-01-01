@@ -664,6 +664,7 @@ sealed partial class LLVM(NativeTarget target)
             "*" => fp ? "fmul" : "mul",
             "/" => fp ? "fdiv" : "sdiv",
             "%" => "srem",
+            "&" => "and", "|" => "or", "^" => "xor",
             "==" => fp ? "fcmp oeq" : "icmp eq",
             "!=" => fp ? "fcmp une" : "icmp ne",
             "<" => fp ? "fcmp olt" : "icmp slt",

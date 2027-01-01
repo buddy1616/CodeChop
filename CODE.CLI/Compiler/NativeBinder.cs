@@ -11,6 +11,7 @@ public sealed partial class Compilation
         {
             var type = index.ResolveType(node.spec(), scopeName, At(node));
             if (!type.Native()) throw Fail(node, "Expected native type");
+            if (type.Record != null) index.Layout(type.Record);
             if (node.measure.Text == "offsetof")
             {
                 if (node.ID() == null || type.Record == null || !type.Record.Fields.TryGetValue(node.ID().GetText(), out var field))

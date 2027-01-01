@@ -122,6 +122,8 @@ public sealed partial class Compilation
         foreach (var input in inputs) Discover(input.Path, input.Library, input.Tokens, input.Listener);
         if (Errors.Count > 0) return;
 
+        foreach (var initialize in enumInitializers)
+            try { initialize(); } catch (BindingError e) { Errors.Add(e.Diagnostic); }
         foreach (var (key, a) in aliases.ToArray())
             try { ResolveAlias(key, a.Scope, a.At); }
             catch (BindingError e) { Errors.Add(e.Diagnostic); }
@@ -129,6 +131,7 @@ public sealed partial class Compilation
         foreach (var record in records.Values)
             try { Layout(record); } catch (BindingError e) { Errors.Add(e.Diagnostic); }
         if (Errors.Count > 0) return;
+        FreezeConstants();
         // Resolve all field and function signatures after every class name is indexed.
         foreach (var signature in signatures)
         {
