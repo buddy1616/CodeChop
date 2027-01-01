@@ -31,8 +31,9 @@ A value definition binds in declaration scope. Forward references work and
 cycles fail compilation. Numeric operations, integer bitwise AND, XOR, OR, complement and shifts,
 comparisons, Boolean logic, string literal concatenation, numeric casts,
 enum values and native layout queries fold to typed values. Checked integer
-constant arithmetic rejects overflow. Narrowing casts truncate. Calls,
-Shift counts use the low five or six bits according to the promoted width. Right shift sign extends signed values.
+constant arithmetic rejects overflow. Narrowing casts truncate. Shift counts
+use the low five or six bits according to the promoted width. Right shift
+sign extends signed values. Calls,
 assignments, increments and runtime variables are unavailable. Use constant
 expressions for case labels, enum values and positive native inline array
 lengths. Exported closed declarations carry folded values. No runtime

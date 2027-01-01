@@ -18,7 +18,7 @@ python3 scripts/test-phase12.py
 python3 scripts/test-phase12.py --bench
 ```
 
-The Linux QA script uses LLVM inspection tools and runs GDB when available.
+The [Linux QA script and benchmark report](docs/phase12-qa.md) use LLVM inspection tools and runs GDB when available.
 Add `--cross` with CODE_WINE, CODE_ARM64_CC, CODE_ARM64_SYSROOT,
 CODE_ARM64_LOADER and qemu-aarch64 configured. `--libraries` limits it to
 compiled library boundaries. The benchmark reports median elapsed time for
@@ -112,7 +112,7 @@ See [project configuration](docs/projects.md) and the [Windows and Linux example
 
 ## Phase 10.0.1 native libraries
 
-Rebuild ABI 1 and 2 libraries and applications together. [ABI 3](docs/library-abi.md) adds downstream inheritance, cross-module exceptions, per-thread contexts and native generic specializations. See the [multi-library QA projects and Windows commands](examples/ABI2/README.md).
+Rebuild ABI 1 and 2 libraries and applications together. [ABI 3](docs/library-abi.md) adds weak ownership and runtime type descriptors while retaining downstream inheritance and cross-module exceptions. See the [multi-library QA projects and Windows commands](examples/ABI2/README.md).
 
 Build a StaticLibrary or DynamicLibrary project with explicit exports. CODE consumers use the generated .codemeta file and compiled artifacts. C and C++ clients can use a generated header. See [Compiled libraries](SPEC.md#compiled-libraries) and [Windows QA projects and CLI commands](examples/Libraries/README.md).
 
