@@ -14,8 +14,8 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 | 10 | Native compiled libraries, metadata ABI 1 and C exports |
 | 10.0.1 | ABI 2 inheritance, exception propagation, concurrency and generic libraries |
 | 10.1 | Local project graphs, transitive references and incremental builds |
-| 10.2 | Binary packages, local and static HTTPS repositories, target locks and offline builds (current) |
-| 11 | Automatic native binding generation from C headers and Win32 metadata |
+| 10.2 | Binary packages, local and static HTTPS repositories, target locks and offline builds |
+| 11 | Native unions and bitfields, C varargs, COM, Linux ARM64, binding generation, binary inspection, PCG32 and entropy (current) |
 | 12 | Optional .NET runtime hosting and managed assembly interoperability |
 | 13 | Cross-platform GUI and graphics |
 | 14 | CodeChop IDE written in CODE |

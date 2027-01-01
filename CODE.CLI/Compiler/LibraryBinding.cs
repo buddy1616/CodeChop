@@ -188,7 +188,8 @@ public sealed partial class Compilation
                 foreach (var (name,field) in record.Fields)
                 {
                     CheckType(field.Type);
-                    layout.Add($"{key} {name} {field.Type} at {field.Offset}");
+                    var bits = field.Width == 0 ? "" : $" bit {field.Shift} width {field.Width}";
+                    layout.Add($"{key} {name} {field.Type} at {field.Offset}{bits}");
                 }
             }
             else if (aliases.TryGetValue(key,out var alias))

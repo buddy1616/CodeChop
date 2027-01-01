@@ -1,0 +1,50 @@
+namespace Entropy {
+    uint nextUInt() {
+        uint value = 0u;
+        if (!fill((Pointer<byte>)(@value), (nuint)4)) { throw new IOException("Operating system entropy unavailable"); }
+        return value;
+    }
+}
+
+namespace Numerics {
+    // PCG-XSH-RR 64/32, stream 54. Each instance owns its mutable state.
+    class Random {
+        private ulong state;
+        Random() { initialize((ulong)Entropy.nextUInt() * 4294967296UL + (ulong)Entropy.nextUInt()); }
+        Random(ulong seed) { initialize(seed); }
+        private void initialize(ulong seed) {
+            state = seed + 109UL;
+            nextUInt();
+        }
+        uint nextUInt() {
+            let old = state;
+            state = old * 6364136223846793005UL + 109UL;
+            uint a = (uint)(old / 134217728UL);
+            uint b = (uint)(old / 35184372088832UL);
+            uint result = 0u;
+            uint bit = 1u;
+            while (b != 0u) {
+                if (a % 2u != b % 2u) { result = result + bit; }
+                a = a / 2u;
+                b = b / 2u;
+                bit = bit * 2u;
+            }
+            result = result + a * bit;
+            int rotation = (int)(old / 576460752303423488UL);
+            for (int i = 0; i < rotation; i++) {
+                result = result / 2u + (result % 2u) * 2147483648u;
+            }
+            return result;
+        }
+        int nextInt(int minimum, int maximum) {
+            if (maximum <= minimum) { throw new InvalidArgumentException("Invalid random range"); }
+            uint span = (uint)((long)maximum - (long)minimum);
+            uint threshold = (0u - span) % span;
+            let sample = nextUInt();
+            while (sample < threshold) { sample = nextUInt(); }
+            return (int)((long)minimum + (long)(sample % span));
+        }
+        double nextDouble() { return (double)nextUInt() / 4294967296.0; }
+        bool nextBool() { return nextUInt() >= 2147483648u; }
+    }
+}

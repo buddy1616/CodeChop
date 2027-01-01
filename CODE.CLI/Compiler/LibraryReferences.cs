@@ -64,9 +64,9 @@ sealed class LinkPlan
                 {
                     compatible = reader.ReadUInt32() == 0x464c457f && reader.ReadByte() == 2 && reader.ReadByte() == 1;
                     stream.Position = 18;
-                    compatible = compatible && reader.ReadUInt16() == 62;
+                    compatible = compatible && reader.ReadUInt16() == (target.Arm ? 183 : 62);
                 }
-                if (!compatible) throw new InvalidDataException("Incompatible native library for " + (windows ? "Windows" : "Linux") + " x64: " + path);
+                if (!compatible) throw new InvalidDataException("Incompatible native library for " + (windows ? "Windows" : "Linux") + (target.Arm ? " ARM64: " : " x64: ") + path);
             }
             return path;
         }

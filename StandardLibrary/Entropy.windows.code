@@ -1,0 +1,15 @@
+namespace Entropy {
+    private extern "bcrypt.dll" win64 "BCryptGenRandom" int generate(Pointer algorithm, Pointer<byte> buffer, uint length, uint flags);
+    bool fill(Pointer<byte> destination, nuint length) {
+        if (length == (nuint)0) { return true; }
+        if (destination == null) { return false; }
+        while (length != (nuint)0) {
+            uint chunk = 1048576u;
+            if (length < (nuint)chunk) { chunk = (uint)length; }
+            if (generate(null, destination, chunk, 2u) < 0) { return false; }
+            destination = destination + (long)chunk;
+            length = length - (nuint)chunk;
+        }
+        return true;
+    }
+}

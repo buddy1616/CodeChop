@@ -1,0 +1,1 @@
+namespace LinuxAbi { int futexNumber() { return 98; } int modeOffset() { return 16; } }

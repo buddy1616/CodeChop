@@ -52,7 +52,7 @@ public sealed class Modules
             m.TemplateDependencies.Length > 0 && !m.ExportGenericTemplates ||
             m.Specializations.Distinct().Count() != m.Specializations.Length ||
             m.NativeExports == null || m.Layout == null || m.Declarations == null || m.Dependencies == null ||
-            m.Format != 1 || m.Abi != 2 || m.Target != t.Name || m.Architecture != "x86_64" ||
+            m.Format != 1 || m.Abi != 2 || m.Target != t.Name || m.Architecture != t.Architecture || m.Convention != (t.Arm ? "aapcs64" : "platform-x64") ||
             m.Profile != t.Profile.ToString() || t.Firmware || m.OutputType is not ("StaticLibrary" or "DynamicLibrary") ||
             !t.Hosted && m.OutputType != "StaticLibrary" || !Version.TryParse(m.Version, out _) ||
             string.IsNullOrEmpty(m.Name) || !Regex.IsMatch(m.Name, @"\A[A-Za-z_][A-Za-z0-9_.-]*\z") || m.Exports is not { Length: > 0 } ||
@@ -201,7 +201,8 @@ public sealed class Modules
         if (p?.OutputType is not ("StaticLibrary" or "DynamicLibrary")) return;
         if (dependencies.ContainsKey(p.OutputName)) throw new InvalidDataException("Library references itself");
         Output = new(p.OutputName,p.Version,t.Name,t.Profile.ToString(),p.OutputType,p.DefaultNamespace,
-            p.Exports ?? [],p.NativeExports ?? [],[],[],dependencies, p.ExportGenericTemplates, p.Specializations ?? [], p.TemplateDependencies ?? []);
+            p.Exports ?? [],p.NativeExports ?? [],[],[],dependencies, p.ExportGenericTemplates, p.Specializations ?? [], p.TemplateDependencies ?? [],
+            Architecture:t.Architecture, Convention:t.Arm ? "aapcs64" : "platform-x64");
         Validate(Output,t);
         GenerateHeader = p.GenerateHeader;
     }

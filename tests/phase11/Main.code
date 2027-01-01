@@ -1,0 +1,40 @@
+void verify(bool ok, string what) { if (!ok) { throw new Exception(what); } }
+int bump(int x) { return x + 41; }
+verify(Probe.checkLayout(sizeof(Probe.Flags), offsetof(Probe.Flags,end), sizeof(Probe.Packet), alignof(Probe.Packet)) == 1, "layout");
+let flags = new Probe.Flags { mode = 5u, delta = -6, category = 1023u, end = (byte)71 };
+flags.mode = 3u;
+flags = Probe.alter(flags);
+verify(flags.mode == 3u && flags.delta == -13 && flags.category == 1023u && flags.end == (byte)71, "bits");
+let w = new Probe.Word { bits = 1065353216u };
+verify(Probe.exchangeWord(w).value == 3.5f, "overlap");
+Probe.Packet p;
+p.pair.x = 12.5;
+p.pair.y = 4.25;
+verify(Probe.changePacket(p).pair.y == 16.75, "aggregate");
+let t = new Probe.Triple { x = 9.5, y = 5.5, z = 6.0 };
+verify(Probe.changeTriple(t).z == 10.0, "floating aggregate");
+verify(Probe.mixed(13, (sbyte)-7, 1.5f, (ushort)65500, 2.25) == 65530, "varargs");
+let fn = nativeCallback<native cdecl (int)->int>(bump);
+verify(Probe.apply(fn, 6) == 47, "callback");
+releaseCallback(fn);
+verify(Probe.marker()[0] == 83u && Probe.MAGIC == 73, "data");
+let a = new Random(42UL);
+let b = new Random(42UL);
+verify(a.nextUInt() == 2707161783u && a.nextUInt() == 2068313097u && b.nextUInt() == 2707161783u, "PCG32");
+// The second draw falls below the rejection threshold for this span.
+verify(b.nextInt(-2147483647, 2) == -1172491472, "rejection sampling");
+for (int i = 0; i < 100; i++) {
+    let n = a.nextInt(-9, 17);
+    let d = b.nextDouble();
+    verify(n >= -9 && n < 17 && d >= 0.0 && d < 1.0, "bounds");
+}
+try { a.nextInt(3, 3); throw new Exception("invalid range"); }
+catch (InvalidArgumentException ex) {}
+verify(!Entropy.fill(null, (nuint)1) && Entropy.fill(null, (nuint)0), "entropy errors");
+let entropy = new Random();
+entropy.nextBool();
+Probe.PackedWord packedWord;
+packedWord.halves[1] = (ushort)1234;
+let packedBits = new Probe.PackedBits { prefix = (byte)27, low = 98u, high = -48 };
+verify(Probe.packedLayout(sizeof(Probe.PackedWord), alignof(Probe.PackedWord), sizeof(Probe.PackedBits), alignof(Probe.PackedBits), packedWord, packedBits) == 1, "packed C fields");
+Terminal.sendLine("phase11 65530 47 2707161783");

@@ -28,6 +28,8 @@ simulate() {
     offset=$((16#$offset + 16#$base - 16#$text))
     objcopy -O binary -j .text -j .rdata "$image" sections
     objcopy -I binary -O elf64-x86-64 -B i386:x86-64 --rename-section .data=.text,alloc,load,readonly,code,contents --add-symbol image_entry=.text:$offset,global,function sections fixture.o
+    # The EFI loader maps sections on page boundaries. Clang may emit aligned SIMD loads.
+    objcopy --set-section-alignment .text=4096 fixture.o
     cc -Wall -Wextra -Wl,-z,noexecstack "$repo/tests/firmware/host.c" fixture.o -o simulate
     ./simulate "$2"
 }

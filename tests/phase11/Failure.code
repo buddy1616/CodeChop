@@ -1,0 +1,3 @@
+if (Entropy.nextUInt() != 67305985u) { throw new Exception("Partial read"); }
+try { let fail = new Random(); throw new Exception("Predictable fallback"); }
+catch (IOException ex) { Terminal.sendLine("entropy-failed-safely"); }

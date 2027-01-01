@@ -165,7 +165,8 @@ public record Project(string OutputName, string EntryPoint = "Standard", string?
         bool IncludeLibrary(string path)
         {
             bool Suffix(string suffix) => path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
-            if (Suffix(".x64.code")) return true;
+            if (Suffix(".x64.code")) return !target.Arm;
+            if (Suffix(".arm64.code")) return target.Arm;
             if (Suffix(".kernel.code")) return !target.Hosted;
             if (Suffix(".uefi.code")) return target.Firmware;
             return target.Hosted && !Suffix(target.Windows ? ".linux.code" : ".windows.code");

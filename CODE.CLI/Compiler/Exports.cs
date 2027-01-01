@@ -56,13 +56,13 @@ sealed partial class LLVM
             int ints = pieces.Count(s => s.StartsWith('i'));
             int floats = pieces.Length - ints;
             string local;
-            if (pieces.Length == 0 || !target.Microsoft && (gp + ints > 6 || fp + floats > 8))
-                local = Param(target.Microsoft ? "ptr" : $"ptr byval({ir}) align 8");
+            if (pieces.Length == 0 || target.Abi == NativeAbi.SystemV && (gp + ints > 6 || fp + floats > 8))
+                local = Param(target.Abi != NativeAbi.SystemV ? "ptr" : $"ptr byval({ir}) align 8");
             else
             {
                 gp += ints;
                 fp += floats;
-                local = Temp($"alloca {ir}, align 16");
+                local = AggregateStorage(t);
                 foreach (var piece in pieces.Select((type,i) => (type,i)))
                 {
                     var address = Temp($"getelementptr i8, ptr {local}, i64 {piece.i * 8}");
@@ -77,7 +77,7 @@ sealed partial class LLVM
         if (result == "void") Line(call); else value = Temp(call);
         if (native && f.Result.Record != null)
         {
-            var buffer = destination ?? Temp($"alloca {result}, align 16");
+            var buffer = destination ?? AggregateStorage(f.Result);
             Line($"store {result} {value}, ptr {buffer}, align 1");
             value = "poison";
             for (int i = 0; i < parts.Length; i++)
@@ -108,15 +108,20 @@ static class NativeHeader
                 var name = record.Name.Replace('.','_');
                 if (seen.Add(name))
                 {
-                    header.AppendLine($"typedef struct {name} {name};");
+                    var keyword = record.Union ? "union" : "struct";
+                    header.AppendLine($"typedef {keyword} {name} {name};");
                     var fields = new StringBuilder();
                     foreach (var (field,item) in record.Fields)
                     {
                         var inline = item.Type.Tag == Kind.Inline;
                         var type = Type(inline ? item.Type.Element!.Element : item.Type);
-                        fields.AppendLine($"    {type} {field}{(inline ? $"[{item.Type.Length}]" : "")};");
+                        var suffix = inline ? $"[{item.Type.Length}]" : item.Width == 0 ? "" : $" : {item.Width}";
+                        fields.AppendLine($"    {type} {field}{suffix};");
                     }
-                    header.AppendLine($"#pragma pack(push, {record.Alignment})\nstruct {name} {{\n{fields}}};\n#pragma pack(pop)");
+                    var pack = record.Syntax.NUMBER()?.GetText();
+                    if (pack != null) header.AppendLine($"#pragma pack(push, {pack})");
+                    header.AppendLine($"{keyword} {name} {{\n{fields}}};");
+                    if (pack != null) header.AppendLine("#pragma pack(pop)");
                 }
                 return name;
             }

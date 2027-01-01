@@ -15,6 +15,7 @@ public sealed partial class Compilation
             {
                 if (node.ID() == null || type.Record == null || !type.Record.Fields.TryGetValue(node.ID().GetText(), out var field))
                     throw Fail(node, "Unknown native field");
+                if (field.Width > 0) throw Fail(node,"Bitfields have no byte offset");
                 return Number(field.Offset);
             }
             if (node.ID() != null) throw Fail(node, "Unexpected field");
@@ -53,6 +54,7 @@ public sealed partial class Compilation
 
         Value Address(ParserRuleContext node, Value value)
         {
+            if (value is NativeMember { Field.Width: > 0 }) throw Fail(node,"Cannot take the address of a bitfield");
             var root = value;
             while (root is NativeMember m) root = m.Owner;
             if (root is Load local && local.Type.Native() && !local.Slot.IsRef && local.Slot.Box == null)

@@ -1,0 +1,41 @@
+int query(Pointer self, Pointer<COM.GUID> id, Pointer<Pointer> result) {
+    COM.addRef(self);
+    result[0] = self;
+    return 0;
+}
+native struct Object11 { Pointer<COM.IUnknownTable> table; uint count; }
+uint retain(Pointer self) {
+    let obj = (Pointer<Object11>)self;
+    obj[0].count++;
+    return obj[0].count;
+}
+uint drop(Pointer self) {
+    let obj = (Pointer<Object11>)self;
+    obj[0].count--;
+    return obj[0].count;
+}
+let status = COM.initialize(2u);
+if (COM.failed(status)) { throw new Exception("COM initialization"); }
+try {
+    COM.IUnknownTable table;
+    table.query = nativeCallback<native win64 (Pointer,Pointer<COM.GUID>,Pointer<Pointer>)->int>(query);
+    table.retain = nativeCallback<native win64 (Pointer)->uint>(retain);
+    table.drop = nativeCallback<native win64 (Pointer)->uint>(drop);
+    Object11 obj;
+    obj.table = @table;
+    obj.count = 1u;
+    Pointer result = null;
+    COM.GUID id;
+    if (sizeof(COM.GUID) != 16 || COM.queryInterface((Pointer)(@obj), @id, @result) != 0 || obj.count != 2u) {
+        throw new Exception("QueryInterface");
+    }
+    let reference = new ComReference(result);
+    try { if (reference.get() != (Pointer)(@obj)) { throw new Exception("identity"); } }
+    finally { reference.close(); }
+    reference.close();
+    if (obj.count != 1u || COM.release(result) != 0u) { throw new Exception("Release"); }
+    releaseCallback(table.query);
+    releaseCallback(table.retain);
+    releaseCallback(table.drop);
+    Terminal.sendLine("COM 2 1 0");
+} finally { COM.uninitialize(); }

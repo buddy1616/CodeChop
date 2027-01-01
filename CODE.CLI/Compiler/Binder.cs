@@ -100,10 +100,12 @@ public sealed partial class Compilation
 
         static MethodChoice Select(Location at, string name, IEnumerable<MethodChoice> options, Value[] args)
         {
-            var applicable = options.Where(o => o.Method.Parameters.Length == args.Length)
+            var applicable = options.Where(o => o.Method.Parameters.Length == args.Length || o.Method.Import?.Variadic == true && args.Length > o.Method.Parameters.Length)
                 .Select(o => (Choice: o, Ranks: o.Method.Parameters.Select((p, i) => Rank(args[i], p.Type)).ToArray()))
                 .Where(c => c.Ranks.All(r => r >= 0)).ToArray();
-            bool Better(int[] a, int[] b) => a.Zip(b).All(p => p.First <= p.Second) && !a.SequenceEqual(b);
+            if (applicable.Any(o => o.Choice.Method.Import?.Variadic != true))
+                applicable = applicable.Where(o => o.Choice.Method.Import?.Variadic != true).ToArray();
+            bool Better(int[] a, int[] b) => a.Zip(b).All(p => p.First <= p.Second) && (a.Length > b.Length || a.Length == b.Length && !a.SequenceEqual(b));
             var best = applicable.Where(c => !applicable.Any(o => Better(o.Ranks, c.Ranks))).ToArray();
             if (best.Length == 0) throw new BindingError(new(at, "No matching " + name));
             if (best.Length > 1) throw Ambiguous(at, name, best.Select(o => (o.Choice.Path?.Label ?? o.Choice.Method.Name) + "." + o.Choice.Method.Signature));
@@ -111,7 +113,16 @@ public sealed partial class Compilation
         }
 
         Value[] Arguments(Location at, Function target, Value[] args) =>
-            args.Select((v, i) => Coerce(at, v, target.Parameters[i].Type)).ToArray();
+            args.Select((v, i) => i < target.Parameters.Length ? Coerce(at, v, target.Parameters[i].Type) : Promote(at,v)).ToArray();
+
+        static Value Promote(Location at, Value v) => v.Type.Tag switch
+        {
+            Kind.Float => new ConvertValue(Kind.Double,v),
+            Kind.Bool or Kind.Byte or Kind.Char or Kind.Sbyte or Kind.Short or Kind.Ushort => new ConvertValue(Kind.Int,v),
+            Kind.Int or Kind.Uint or Kind.Long or Kind.Ulong or Kind.Nint or Kind.Nuint or Kind.Double or Kind.Enum
+                or Kind.Ptr or Kind.Pointer or Kind.NativeFn or Kind.String => v,
+            _ => throw new BindingError(new(at,"Expected a native scalar or pointer for variadic argument"))
+        };
 
         Function Constructor(Location at, ClassDef cls, Value[] args)
         {
@@ -492,7 +503,7 @@ public sealed partial class Compilation
                 return new Invoke(chosen.Method, Arguments(At(node), chosen.Method, values), view, !direct);
             }
             var target = ResolveCall(node, name, values, canonical);
-            if (target.Parameters.Length != values.Length) throw Fail(node, $"Wrong argument count for {target.Name}");
+            if (target.Parameters.Length != values.Length && !(target.Import?.Variadic == true && values.Length > target.Parameters.Length)) throw Fail(node, $"Wrong argument count for {target.Name}");
             fn.Calls.Add(target);
             return new Invoke(target, Arguments(At(node), target, values));
         }
@@ -502,7 +513,7 @@ public sealed partial class Compilation
             Value[] values = [receiver, .. args];
             if (!index.groups.ContainsKey("Strings." + name)) throw Fail(node, "Unknown string member " + name);
             var target = ResolveCall(node, "Strings." + name, values, true);
-            if (target.Parameters.Length != values.Length) throw Fail(node, "Wrong argument count for " + target.Name);
+            if (target.Parameters.Length != values.Length && !(target.Import?.Variadic == true && values.Length > target.Parameters.Length)) throw Fail(node, "Wrong argument count for " + target.Name);
             fn.Calls.Add(target);
             return new Invoke(target, Arguments(At(node), target, values));
         }
@@ -572,6 +583,7 @@ public sealed partial class Compilation
                     if (reference.Parent is not ArgumentsContext) throw Fail(reference, "ref is only allowed on a call argument");
                     if (reference.expr() is CastContext) throw Fail(reference, "Cannot pass a cast by ref");
                     var storage = Writable(reference.expr());
+                    if (storage is NativeMember { Field.Width: > 0 }) throw Fail(reference,"Cannot pass a bitfield by ref");
                     if (storage is ByteAt || storage.Type.Tag == Kind.Inline) throw Fail(reference, "Expected addressable ref variable");
                     if (storage is Load changed) Invalidate(changed.Slot);
                     return new RefArgument(storage);
@@ -634,7 +646,7 @@ public sealed partial class Compilation
                         var native = new RecordInit(created, []);
                         foreach (var init in ctor.initializer()?.assignment() ?? [])
                         {
-                            if (!record.Fields.TryGetValue(init.ID().GetText(), out var field) || native.Items.Any(x => x.Index == field.Index))
+                            if (!record.Fields.TryGetValue(init.ID().GetText(), out var field) || native.Items.Any(x => record.Union || x.Index == field.Index))
                                 throw Fail(init, "Unknown or duplicate native field");
                             native.Items.Add((field.Index, Expected(init.expr(), field.Type)));
                         }

@@ -69,6 +69,7 @@ public sealed partial class Compilation
     {
         HardwareBlock BindHardware(HardwareContext node)
         {
+            if (index.target.Arm) throw Fail(node,"BDSM-86/64 requires an x64 target");
             var lines = node.GetText().TrimEnd().Split('\n');
             var number = 0;
             BindingError Error(string why) => new(new(new(fn.At.File, node.Start.Line + number,
@@ -103,6 +104,7 @@ public sealed partial class Compilation
                     if (value.Type.Record == null) throw Error("Expected native field");
                     value = FieldOf(node, value, name);
                 }
+                if (value is NativeMember { Field.Width: > 0 }) throw Error("Bitfields have no addressable storage");
                 if (value is not Place place || !(place.Type.Tag is >= Kind.Char and <= Kind.Nuint || place.Type.PointerLike()))
                     throw Error("Expected integer or pointer storage");
                 if (effect != X64.Effect.Read && place is Load slot) Invalidate(slot.Slot);
