@@ -19,7 +19,7 @@ public sealed partial class Compilation
         {
             DeclContext { shape: not null } => "Managed classes and ordinary structs",
             ArrayNewContext or ArrayLiteralContext or DimensionsContext => "Managed arrays",
-            AttemptContext or RaiseContext or FailureContext => "Exceptions and hosted diagnostics",
+            DeferredContext or AttemptContext or RaiseContext or FailureContext => "Exceptions and hosted diagnostics",
             AnonymousContext => "Managed closures",
             ExternalContext => "Hosted external imports",
             AtomContext a when a.callback() != null && a.nativeConvention() == null => "Managed function references",

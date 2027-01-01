@@ -1,0 +1,9 @@
+let text = "é中" + Unicode.fromCodePoint(0x1F600u) + "é";
+Terminal.sendLine(text.length);
+Terminal.sendLine(Unicode.codePointCount(text));
+Terminal.sendLine(Unicode.codePointAt(text, 2));
+Terminal.sendLine(Unicode.slice(text, 1, 2));
+let utf = Unicode.toUtf16(text);
+defer { NativeMemory.free(utf); }
+Terminal.sendLine(Unicode.fromUtf16(utf, 6) == text);
+try { Unicode.fromCodePoint(0xD800u); } catch (InvalidArgumentException invalid) { Terminal.sendLine("surrogate"); }

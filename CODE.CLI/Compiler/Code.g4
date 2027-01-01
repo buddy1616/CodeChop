@@ -50,7 +50,8 @@ param: modifier='ref'? spec ID;
 path: (ID | 'struct') ('.' ID)*;
 block: '{' statement* '}';
 arm: ('case' expr (',' expr)* | 'default') ':' statement*;
-statement: 'try' block (handler+ ('finally' block)? | 'finally' block) # attempt
+statement: {TokenStream.LT(1).Text == "defer"}? ID block # deferred
+    | 'try' block (handler+ ('finally' block)? | 'finally' block) # attempt
          | 'throw' expr? ';' # raise
          | 'foreach' '(' spec? ID 'in' expr ')' block # each
          | 'runtimeError' '(' STRING ',' STRING (',' STRING ',' expr)? (',' STRING ',' expr)? ')' ';' # failure

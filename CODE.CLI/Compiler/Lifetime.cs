@@ -72,6 +72,11 @@ sealed partial class LLVM
         foreach (var type in destructors)
         {
             Runtime("free", "void", "ptr");
+            if (type == Kind.Object)
+            {
+                EmitObjectLifetime();
+                continue;
+            }
             code.AppendLine($"define internal void {Drop(type)}(ptr %p) {{");
             code.AppendLine("""
                   %nil = icmp eq ptr %p, null
@@ -95,11 +100,6 @@ sealed partial class LLVM
                 Line($"call void {callback}(ptr %p)");
                 Jump("dispose");
                 Mark("dispose");
-            }
-            if (type == Kind.Object)
-            {
-                var destroy = Temp($"load ptr, ptr {Table("%p")}");
-                Line($"call void {destroy}(ptr %p)");
             }
             Line("call void @free(ptr %header)");
             Line("br label %done");

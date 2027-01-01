@@ -52,7 +52,11 @@ sealed partial class LLVM
     {
         allocated.Add(cls);
         var size = $"ptrtoint (ptr getelementptr ({ViewType(cls)}, ptr null, i32 1) to i64)";
-        var obj = AllocateBytes(size);
+        var weak = AllocateBytes(Temp($"add i64 {size}, 16"));
+        Line($"store i64 1, ptr {weak}");
+        var strong = Temp($"getelementptr i8, ptr {weak}, i64 8");
+        Line($"store i64 1, ptr {strong}");
+        var obj = Temp($"getelementptr i8, ptr {weak}, i64 16");
         foreach (var path in cls.Root.Tree())
         {
             layouts.Add(path.Class);
@@ -137,7 +141,7 @@ sealed partial class LLVM
                 var array = $"[{slots.Count} x {{ptr,i64}}]";
                 module.AppendLine($"@table.{path.Id} = private constant {{ptr, {array}}} {{ptr {description}, {array} [{string.Join(", ", slots)}]}}");
             }
-            code.AppendLine($"define internal void @destroy.{cls.Name}(ptr %root) {{");
+            code.AppendLine($"define internal void @destroy.{cls.Name}(ptr %root, ptr %queue) {{");
             DestroyFields(cls, cls.Root);
             Line("ret void");
             code.AppendLine("}");
@@ -147,10 +151,21 @@ sealed partial class LLVM
     void DestroyFields(ClassDef root, View view)
     {
         var pointer = AdjustAddress("%root", root, view);
+        if (program.IsWeak(view.Class))
+        {
+            var viewPtr = Temp($"load ptr, ptr {FieldAddress(view.Class.Fields.Single(), pointer)}");
+            Line($"call void @weak.drop(ptr {Owner(viewPtr)})");
+            destructors.Add(Kind.Object);
+        }
         foreach (var field in view.Class.Fields.AsEnumerable().Reverse().Where(f => f.Type.Counted))
         {
             var child = Temp($"load ptr, ptr {FieldAddress(field, pointer)}");
-            Release(field.Type, child);
+            if (field.Type.Tag == Kind.Object)
+            {
+                destructors.Add(Kind.Object);
+                Line($"call void @object.enqueue(ptr {Owner(child)}, ptr %queue)");
+            }
+            else Release(field.Type, child);
         }
         foreach (var child in view.Children.Reverse())
             DestroyFields(root, child);

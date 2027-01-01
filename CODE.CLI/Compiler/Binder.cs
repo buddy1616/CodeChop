@@ -323,11 +323,25 @@ public sealed partial class Compilation
             }
             var names = new List<string>();
             bool returned = false;
-            foreach (var s in statements)
+            for (int position = 0; position < statements.Length; position++)
             {
+                var s = statements[position];
                 if (returned) throw Fail(s, "Unreachable statement");
                 switch (s)
                 {
+                    case DeferredContext cleanup:
+                        // The protected suffix starts here, after registration. Bind cleanup
+                        // against just the slots that are already in scope.
+                        fn.HandlesExceptions = true;
+                        var region = new TryBlock([], [], [], Temporary(index.ExceptionType(At(s)).Type));
+                        body.Add(region);
+                        facts.Clear();
+                        bool finalExit = Block(cleanup.block().statement(), region.Final);
+                        facts.Clear();
+                        returned = Block(statements[(position+1)..].Where(x => x is not AliasStatementContext).ToArray(), region.Body) || finalExit;
+                        facts.Clear();
+                        position = statements.Length;
+                        break;
                     case HardwareContext hw: body.Add(BindHardware(hw)); break;
                     case AttemptContext attempt: returned = BindTry(attempt, body); break;
                     case RaiseContext raise:
@@ -405,6 +419,14 @@ public sealed partial class Compilation
         Value Call(ParserRuleContext node, string name, ArgumentsContext? args, Value? receiver = null, Value[]? supplied = null)
         {
             var typeArgs = node switch { InvokeContext i => i.typeArgs(), MemberContext m => m.typeArgs(), _ => null };
+            if (receiver == null && args != null && name is "nativeWeakView" or "nativeWeakLock" &&
+                fn.Owner is { } weak && index.IsWeak(weak))
+            {
+                var subject = index.classArguments[weak]["T"];
+                if (subject.Class == null) throw Fail(node,"Weak requires a class reference");
+                var input = Expr(args.expr(0));
+                return new WeakOperation(input, name == "nativeWeakView" ? Kind.Ptr : subject);
+            }
             if (receiver == null && args != null && name == "nativeDescriptor" && fn.Name.StartsWith("Reflection.", StringComparison.Ordinal))
             {
                 if (typeArgs?.spec().Length == 1 && args.expr().Length == 0)

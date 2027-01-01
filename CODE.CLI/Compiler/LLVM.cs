@@ -485,6 +485,13 @@ sealed partial class LLVM(NativeTarget target)
         string type = TypeOf(v.Type);
         switch (v)
         {
+            case WeakOperation weak:
+                var sourceView = EmitValue(weak.Source);
+                destructors.Add(Kind.Object);
+                if (weak.Type != Kind.Ptr) return Temp($"call ptr @weak.lock(ptr {sourceView})");
+                Line($"call void @weak.add(ptr {Owner(sourceView)})");
+                Release(weak.Source.Type,sourceView);
+                return sourceView;
             case Descriptor descriptor: return Describe(descriptor);
             case NativeCall call: return InvokeNative(call);
             case RegisterCallback registration: return ChangeCallback(registration.Managed, registration.Type.Signature!, true);
