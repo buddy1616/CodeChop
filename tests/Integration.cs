@@ -30,6 +30,25 @@ try
     var hello = Path.Combine(loose, "Hello.code");
     var helper = Path.Combine(loose, "Utilities.code");
     File.WriteAllText(hello, Project.Hello);
+    var sourceBuild = await Codec("build");
+    var sourceExe = sourceBuild.Output.Trim().Split('\n')[^1];
+    Check(sourceBuild.Exit == 0 && File.Exists(sourceExe) &&
+          (await Processes.Run(loose, sourceExe)).Output.Trim() == "Hello, World!", "build discovers a single source");
+    File.WriteAllText(hello, "Terminal.sendLine(Environment.getArguments()[0]); Environment.exit(7);");
+    var sourceRun = await Codec("run", "--", "two words");
+    Check(sourceRun.Exit == 7 && sourceRun.Output.Trim() == "two words", "run discovers source and forwards arguments and exit code");
+    File.WriteAllText(hello, Project.Hello);
+    Check((await Codec("rebuild")).Exit == 0 && (await Codec("run")).Output.Trim() == "Hello, World!",
+          "rebuild and run discover a single source without arguments");
+    Check((await Codec("clean")).Output.Contains("No .codeproj"), "clean still requires a project or solution");
+    File.WriteAllText(helper, "");
+    foreach (var command in new[] { "build", "run", "rebuild" })
+    {
+        var ambiguous = await Codec(command);
+        Check(ambiguous.Exit != 0 && ambiguous.Output.Contains($"codec {command} <file.code>"),
+              command + " rejects ambiguous sources");
+    }
+    File.Delete(helper);
     Project.Save(Path.Combine(loose, "My Project.codeproj"), new Project("Discovered", "Freeball"));
     var discovered = await Codec("build");
     Check(discovered.Exit == 0 && File.Exists(discovered.Output.Trim().Split('\n')[^1]) &&

@@ -32,7 +32,7 @@ the local and HTTPS regression suite.
 
 ## Start
 
-With no arguments, `codec build`, `codec rebuild`, `codec clean`, `codec run` and `codec dependencies` look only in the current directory. A single `.codesln` takes priority over any `.codeproj` files. If there is no solution, the compiler looks for a single project. For multiple solutions or multiple projects without a solution, specify a path explicitly. Use `codec run -- arg1 arg2` to pass arguments to the discovered application.
+With no arguments, `codec build`, `codec rebuild`, `codec clean`, `codec run` and `codec dependencies` look only in the current directory. A single `.codesln` takes priority over any `.codeproj` files. If there is no solution, the compiler looks for a single project. If neither exists, `build`, `rebuild` and `run` select a single `.code` file. Multiple matches at the first matching level require an explicit path. Use `codec run -- arg1 arg2` to pass arguments to the discovered application.
 
 Install the .NET 10 SDK and LLVM 19 or newer with either `llc` or `clang`. Windows output requires `lld-link`. Linux output requires `cc` and the C development runtime. The compiler searches `CODE_LLVM_BIN`, then the bundled `llvm/bin` beside the application, then absolute directories on PATH, then `%ProgramFiles%\LLVM\bin` on Windows. It prefers `llc` within a directory and can compile LLVM IR with Clang when `llc` is absent.
 

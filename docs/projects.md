@@ -95,7 +95,8 @@ The same commands accept a .codeproj. With no arguments, build, rebuild,
 clean, run and dependencies select the only
 .codesln in the current directory, even when projects are present. Run launches
 its startup project. Without a solution they select the only local .codeproj.
-Multiple solutions require an explicit path.
+When neither exists, build, rebuild and run select a single local .code file.
+Multiple matches at the first matching level require an explicit path.
 
 The dependencies command prints names, versions, targets and kinds without
 building, deploying or executing anything. It can inspect unbuilt projects.
