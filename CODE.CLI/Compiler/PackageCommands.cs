@@ -7,13 +7,17 @@ internal static partial class Packages
 {
     internal static string Discover(string action)
     {
-        foreach (string extension in new[]{"codesln","codeproj"})
+        bool acceptsSource = action is "build" or "rebuild" or "run";
+        string[] extensions = acceptsSource ? ["codesln", "codeproj", "code"] : ["codesln", "codeproj"];
+        foreach (string extension in extensions)
         {
             var files = Directory.EnumerateFiles(Environment.CurrentDirectory,"*." + extension).Take(2).ToArray();
             if (files.Length == 1) return files[0];
             if (files.Length > 1) throw new ArgumentException($"Multiple .{extension} files found. Specify one with codec {action} <file.{extension}>.");
         }
-        throw new ArgumentException("No .codeproj or .codesln file found in the current directory.");
+        throw new ArgumentException(acceptsSource
+            ? "No .codeproj, .codesln or .code file found in the current directory."
+            : "No .codeproj or .codesln file found in the current directory.");
     }
 
     internal static PackageOptions Parse(string action,ref string[] args)

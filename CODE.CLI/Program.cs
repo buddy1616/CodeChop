@@ -4,7 +4,8 @@ using CODE.Deployment;
 const string usage = """
     codec [build|rebuild|run] file.code [more.code ...] [-o output]
     codec build|rebuild|clean|run|dependencies [file.codeproj|file.codesln]
-    Without arguments, use the single .codesln in the current directory, otherwise the single .codeproj.
+    Without arguments, look in the current directory for a single .codesln, then a single .codeproj.
+    Build, rebuild and run also accept a single .code when neither is present.
     Append -- args... to run to pass program arguments.
     Build options: --emit-ir  --stdlib DIR | --no-stdlib
     --target win-x64 | linux-x64 | linux-arm64 | uefi-x64 | freestanding-x64
