@@ -148,7 +148,8 @@ public sealed partial class Compilation
                 {
                     var spec = a.Node.spec();
                     var raw = spec.GetText();
-                    if (raw.IndexOfAny(['!', '&', '|', '(', '<', '[']) >= 0 || types.ContainsKey(raw))
+                    if (AmbiguousConstant(spec,a.Scope,a.At) is { } folded) a.Literal = folded;
+                    else if (raw.IndexOfAny(['!', '&', '|', '(', '<', '[']) >= 0 || types.ContainsKey(raw))
                         a.Type = ResolveType(spec, a.Scope, a.At);
                     else
                     {

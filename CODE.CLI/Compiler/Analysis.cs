@@ -75,17 +75,30 @@ public sealed partial class Compilation
                     typeNames.Add(all[i].Text);
             inputs.Add((source.Path, lib, tokens, listener));
         }
+        var interfaces = new List<(string File, DeclContext Declaration)>();
         void Discover(string path, bool lib, CommonTokenStream tokens, Errors listener)
         {
             file = path;
             var parser = new CodeParser(tokens) { TypeNames = typeNames };
-            parser.RemoveErrorListeners();
-            parser.AddErrorListener(listener);
             int before = Errors.Count;
             foreach (var token in tokens.GetTokens().Where(t => t.Type == CodeLexer.BDSM_BLOCK))
                 if (!token.Text.TrimEnd().EndsWith("<<EOF", StringComparison.Ordinal))
                     Errors.Add(new(new(file, token.Line, 1), "Unterminated BDSM block. Expected <<EOF"));
-            var unit = parser.unit();
+            // The context-independent fast path is sufficient for most files.
+            // Retry with the full grammar context before issuing any diagnostics.
+            parser.Interpreter.PredictionMode = Antlr4.Runtime.Atn.PredictionMode.SLL;
+            parser.ErrorHandler = new BailErrorStrategy();
+            parser.RemoveErrorListeners();
+            UnitContext unit;
+            try { unit = parser.unit(); }
+            catch (Antlr4.Runtime.Misc.ParseCanceledException)
+            {
+                tokens.Seek(0);
+                parser = new CodeParser(tokens) { TypeNames = typeNames };
+                parser.RemoveErrorListeners();
+                parser.AddErrorListener(listener);
+                unit = parser.unit();
+            }
             foreach (var token in tokens.GetTokens().Where(t => t.Type == CodeLexer.DATA_BLOCK)) ReadData(token);
             if (Errors.Count != before) return;
             if (!target.Hosted)
@@ -97,7 +110,7 @@ public sealed partial class Compilation
             foreach (var d in unit.decl())
             {
                 Declare(d, "", lib);
-                if (!lib && modules != null && (modules.Building || modules.Imports.Count > 0)) CollectInterface(d, "");
+                if (!lib && modules != null && (modules.Building || modules.Imports.Count > 0)) interfaces.Add((path,d));
             }
             if (unit.statement().Length == 0) return;
             if (lib || mode == "Standard" || modules?.Building == true || Imported(path))
@@ -122,8 +135,8 @@ public sealed partial class Compilation
         foreach (var input in inputs) Discover(input.Path, input.Library, input.Tokens, input.Listener);
         if (Errors.Count > 0) return;
 
-        foreach (var initialize in enumInitializers)
-            try { initialize(); } catch (BindingError e) { Errors.Add(e.Diagnostic); }
+        foreach (var key in enumInitializers.Keys)
+            try { EnumValue(key.Enum,key.Name,start); } catch (BindingError e) { Errors.Add(e.Diagnostic); }
         foreach (var (key, a) in aliases.ToArray())
             try { ResolveAlias(key, a.Scope, a.At); }
             catch (BindingError e) { Errors.Add(e.Diagnostic); }
@@ -131,7 +144,11 @@ public sealed partial class Compilation
         foreach (var record in records.Values)
             try { Layout(record); } catch (BindingError e) { Errors.Add(e.Diagnostic); }
         if (Errors.Count > 0) return;
-        FreezeConstants();
+        foreach (var item in interfaces)
+        {
+            file = item.File;
+            CollectInterface(item.Declaration,"");
+        }
         // Resolve all field and function signatures after every class name is indexed.
         foreach (var signature in signatures)
         {

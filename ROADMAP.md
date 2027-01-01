@@ -15,9 +15,9 @@ Phase 6.1 adds native runtime diagnostics, inferred foreach variables without le
 | 10.0.1 | ABI 2 inheritance, exception propagation, concurrency and generic libraries |
 | 10.1 | Local project graphs, transitive references and incremental builds |
 | 10.2 | Binary packages, local and static HTTPS repositories, target locks and offline builds |
-| 11 | Native unions and bitfields, C varargs, COM, Linux ARM64, binding generation, binary inspection, PCG32 and entropy (current) |
-| 12 | Optional .NET runtime hosting and managed assembly interoperability |
-| 13 | Cross-platform GUI and graphics |
+| 11 | Native unions and bitfields, C varargs, COM, Linux ARM64, binding generation, binary inspection, PCG32 and entropy |
+| 12 | Language and compiler maturation, reflection, memory ownership, Unicode, debugging and benchmarks (current) |
+| 13 | Standard library expansion, native graphics and native GUI foundations |
 | 14 | CodeChop IDE written in CODE |
 | 15 | Self-hosting CODE compiler |
 
@@ -39,8 +39,8 @@ Validate the Windows provider on disposable hardware, including unplug and recon
 ## Follow-up work
 
 1. Validate execution on a Windows runner, including console code pages, text mode and packaging. Extend foreign calls to additional ABIs and data layouts. Specify checked numeric conversions and improve pointer safety.
-2. Evaluate weak references, cycle handling and iterative destruction of deep object graphs. Improve input error reporting and Unicode character semantics. Extend standard library coverage to Math, IO, Memory, System and Time.
+2. Extend weak reference diagnostics and iterative release to nested array graphs. Improve input error reporting and Unicode character semantics. Extend standard library coverage to Math, IO, Memory, System and Time.
 3. Extend source and native references to compiled projects, versioned dependencies and library export boundaries. Never silently download CODE dependencies.
 4. Evaluate faster runtime membership lookup and compact dispatch tables for large projects. Improve constraint solving for deeply nested expressions and track more flow facts across loops.
-5. Extend generic overload inference and improve specialization diagnostics. Decide how to enforce the data-only struct convention. Consider constant expressions beyond literal aliases.
+5. Extend generic overload inference and improve specialization diagnostics. Decide how to enforce the data-only struct convention. Extend constant evaluation to more native layout contexts.
 6. Evaluate hashing and key-comparer contracts for dictionaries, read-only collection metadata and lower-allocation iteration options.

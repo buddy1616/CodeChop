@@ -10,6 +10,7 @@ public sealed class NativeRecord(string name, NativeDeclContext syntax, Location
     internal string Scope => scope;
     public CodeType Type => new(Kind.Record, Record: this);
     internal int Size, Alignment = 1;
+    internal int? Pack;
     internal bool Visiting;
     internal bool Union => Syntax.nativeShape().GetText() == "union";
     internal bool Overlay { get; set; }
@@ -80,7 +81,15 @@ public sealed partial class Compilation
         if (record.Visiting) throw Problem(record.At, "Recursive native layout " + record.Name);
         if (record.Size != 0) return;
         record.Visiting = true;
-        if (!int.TryParse(record.Syntax.NUMBER()?.GetText() ?? "8", out int pack) || pack is not (1 or 2 or 4 or 8))
+        int Dimension(ExprContext expr)
+        {
+            if (!IntegralConstant(EvaluateConstant(expr,record.Scope,record.At),out long value) ||
+                value < 1 || value > int.MaxValue) return 0;
+            return (int)value;
+        }
+        if (record.Syntax.expr() is { } packing) record.Pack = Dimension(packing);
+        int pack = record.Pack ?? 8;
+        if (pack is not (1 or 2 or 4 or 8))
             throw Problem(record.At, "Native packing must be 1, 2, 4 or 8");
         void Pad(int alignment)
         {
@@ -92,7 +101,7 @@ public sealed partial class Compilation
         var fields = record.Syntax.nativeField();
         record.Overlay = record.Union || fields.Any(f => f.width != null);
         int nextBit = 0, unitSize = 0, unitEnd = 0;
-        bool packed = record.Syntax.NUMBER() != null;
+        bool packed = record.Pack != null;
         foreach (var field in fields)
         {
             var type = ResolveType(field.spec(), record.Scope, record.At);
@@ -101,7 +110,8 @@ public sealed partial class Compilation
             if (field.width != null)
             {
                 int bytes = type.Size();
-                if (type.Tag is < Kind.Byte or > Kind.Nuint || !int.TryParse(field.width.Text,out int width) ||
+                int width = Dimension(field.width);
+                if (type.Tag is < Kind.Byte or > Kind.Nuint ||
                     width < 1 || width > bytes * 8)
                     throw Problem(record.At,"Invalid native bitfield type or width");
                 int alignment = Math.Min(pack,bytes);
@@ -133,7 +143,8 @@ public sealed partial class Compilation
             }
             if (field.expr() is { } size)
             {
-                if (!int.TryParse(EvaluateConstant(size, record.Scope, record.At).Data, out int n) || n <= 0 || n > 1048576 / type.Size()) throw Problem(record.At, "Invalid inline array length");
+                int n = Dimension(size);
+                if (n <= 0 || n > 1048576 / type.Size()) throw Problem(record.At, "Invalid inline array length");
                 type = new(Kind.Inline, Element: new(type), Length: n);
             }
             int align = Math.Min(pack, type.Align());

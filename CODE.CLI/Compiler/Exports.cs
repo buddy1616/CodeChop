@@ -118,7 +118,7 @@ static class NativeHeader
                         var suffix = inline ? $"[{item.Type.Length}]" : item.Width == 0 ? "" : $" : {item.Width}";
                         fields.AppendLine($"    {type} {field}{suffix};");
                     }
-                    var pack = record.Syntax.NUMBER()?.GetText();
+                    var pack = record.Pack;
                     if (pack != null) header.AppendLine($"#pragma pack(push, {pack})");
                     header.AppendLine($"{keyword} {name} {{\n{fields}}};");
                     if (pack != null) header.AppendLine("#pragma pack(pop)");

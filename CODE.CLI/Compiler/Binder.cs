@@ -427,7 +427,7 @@ public sealed partial class Compilation
                 var input = Expr(args.expr(0));
                 return new WeakOperation(input, name == "nativeWeakView" ? Kind.Ptr : subject);
             }
-            if (receiver == null && args != null && name == "nativeDescriptor" && fn.Name.StartsWith("Reflection.", StringComparison.Ordinal))
+            if (receiver == null && args != null && name == "nativeDescriptor" && index.IsReflectionLibrary(fn))
             {
                 if (typeArgs?.spec().Length == 1 && args.expr().Length == 0)
                     return new Descriptor(index.ResolveType(typeArgs.spec(0),scopeName,At(node)), null);
@@ -529,7 +529,10 @@ public sealed partial class Compilation
                 if (methods.Length == 0) throw Fail(node, $"Unknown method {name} on {cls.Name}");
                 var chosen = Select(At(node), "method " + name, methods, values);
                 index.Check(index.AccessKey(chosen.Method), scopeName, At(node));
-                bool direct = inherited || receiver is Adjust { Qualified: true };
+                // A freshly constructed receiver has an exact class. A method
+                // declared on that class needs no virtual table lookup.
+                bool direct = inherited || receiver is Adjust { Qualified: true } ||
+                    receiver is Construct && chosen.Path.Parent == null;
                 if (direct && chosen.Method.Contract) throw Fail(node, "No direct implementation of " + name);
                 if (direct) fn.Calls.Add(chosen.Method);
                 else fn.VirtualCalls.Add(chosen.Method);
@@ -652,7 +655,7 @@ public sealed partial class Compilation
                     {
                         if (Enumeration(m.expr().GetText(), At(m)) is { } enumeration)
                         {
-                            if (!enumeration.Values.TryGetValue(m.ID().GetText(), out var ordinal)) throw Fail(m, "Unknown enum member " + m.GetText());
+                            int ordinal = index.EnumValue(enumeration,m.ID().GetText(),At(m));
                             return new Constant(enumeration.Type, ordinal.ToString());
                         }
                         index.ExpandName(scopeName, m.GetText(), At(m), out var constant);
@@ -714,6 +717,13 @@ public sealed partial class Compilation
                             throw Fail(u, "Expected volatile pointer dereference or indexed native scalar");
                         return memory with { Volatile = true };
                     }
+                    if (u.op.Text == "~")
+                    {
+                        if (operand.Type.Tag is < Kind.Char or > Kind.Nuint) throw Fail(u,"Expected integer operand");
+                        var kind = operand.Type.Tag < Kind.Int ? Kind.Int : operand.Type.Tag;
+                        var mask = kind.Unsigned() ? kind == Kind.Uint ? uint.MaxValue.ToString() : ulong.MaxValue.ToString() : "-1";
+                        return Binary(u,"^",operand,new Constant(kind,mask));
+                    }
                     if (u.op.Text == "@") return Address(u, operand);
                     if (u.op.Text == "!") return new Operation(Kind.Bool, "==", Require(u, operand, Kind.Bool), new Constant(Kind.Bool, "false"));
                     if (!Numeric(operand.Type)) throw Fail(u, "Expected numeric operand");
@@ -726,7 +736,7 @@ public sealed partial class Compilation
                     var right = Expr(b.expr(1));
                     foreach (var slot in saved.Keys.Where(k => !facts.ContainsKey(k)).ToArray()) saved.Remove(slot);
                     facts = saved;
-                    return Binary(b, b.op.Text, left, right);
+                    return Binary(b, b.ChildCount == 4 ? b.op.Text + b.op.Text : b.op.Text, left, right);
                 default: throw Fail(c, "Expected value or method call");
             }
         }
@@ -768,7 +778,7 @@ public sealed partial class Compilation
                     Value Promote(Value v) => v.Type == k ? v : new ConvertValue(k, v);
                     a = Promote(a); b = Promote(b);
                 }
-                if (op is "%" or "&" or "|" or "^" && k >= Kind.Float) throw Fail(node, "Expected integer operands");
+                if (op is "%" or "<<" or ">>" or "&" or "|" or "^" && k >= Kind.Float) throw Fail(node, "Expected integer operands");
                 bool comparison = op is "==" or "!=" or "<" or ">" or "<=" or ">=";
                 return new Operation(comparison ? Kind.Bool : k, op, Require(node, a, k), Require(node, b, k));
             }

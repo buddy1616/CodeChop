@@ -13,8 +13,10 @@ public sealed partial class Compilation
 
     // Serialize only the declaration grammar. Empty blocks distinguish implementations
     // from abstract slots. Constructor chains and field initializers live in the binary.
-    static string Declaration(IParseTree node, bool open)
+    readonly Dictionary<IParseTree,string> interfaceValues = [];
+    string Declaration(IParseTree node, bool open)
     {
+        if (interfaceValues.TryGetValue(node, out var constant)) return constant;
         if (open && (node is DeclContext { } d && d.parameters() != null ||
             node is FunctionContext f && f.parameters() != null))
         {
@@ -55,6 +57,26 @@ public sealed partial class Compilation
         if (d.ID() == null && d.function().Length == 1 && groups.ContainsKey(key) &&
             !m.TemplateDependencies.Contains(key) && !Accessible(overloadKeys[(key,d.function(0))],"")) return;
         collected.Add(key);
+        // Consumers need the evaluated value even when its dependencies are private.
+        foreach (var macro in d.macro())
+        {
+            if (macro.ID() == null) continue;
+            var name = Join(d.ID() == null ? scope : key, macro.ID().GetText());
+            if (aliases.GetValueOrDefault(name)?.Literal is { } value)
+                interfaceValues[(IParseTree?)macro.expr() ?? macro.spec()] = EncodeConstant(value);
+        }
+        foreach (var item in d.enumItem())
+            if (item.expr() is { } expression) interfaceValues[expression] = enums[key].Values[item.ID().GetText()].ToString();
+        if (d.nativeDecl() is { } record)
+        {
+            if (record.expr() is { } pack) interfaceValues[pack] = records[key].Pack!.Value.ToString();
+            foreach (var field in record.nativeField())
+                if (field.expr() is { } length)
+                {
+                    var resolved = records[key].Fields[field.ID().GetText()];
+                    interfaceValues[length] = (field.width != null ? resolved.Width : resolved.Type.Length).ToString();
+                }
+        }
         string text = Declaration(d, m.ExportGenericTemplates);
         for (string current = scope; current != ""; current = Parent(current))
         {
@@ -63,36 +85,25 @@ public sealed partial class Compilation
                 $"{rule.Own} {rule.Contents} ".ToLowerInvariant();
             text = $"{access}namespace {Short(current)} {{ {text} }}";
         }
-        int position = m.Declarations.Count;
         m.Declarations.Add(text);
-        if (d.macro().Length == 1 && d.ID() == null)
-            exportedConstants.Add((key, position));
     }
 
-    readonly List<(string Key, int Position)> exportedConstants = [];
-
-    void FreezeConstants()
+    static string EncodeConstant(Constant value)
     {
-        foreach (var (key, position) in exportedConstants)
+        var data = value.Data;
+        return value.Type.Tag switch
         {
-            if (aliases[key].Literal is not { } value) continue;
-            var declarations = Modules!.Output!.Declarations;
-            var text = declarations[position];
-            int start = text.IndexOf(" as ", StringComparison.Ordinal);
-            var data = value.Data;
-            var encoded = value.Type.Tag switch
-            {
-                Kind.String => System.Text.Json.JsonSerializer.Serialize(data),
-                Kind.Float or Kind.Double => BitConverter.Int64BitsToDouble(Convert.ToInt64(data,16))
-                    .ToString("R", System.Globalization.CultureInfo.InvariantCulture) + (value.Type == Kind.Float ? "f" : "d"),
-                Kind.Long => data + "L", Kind.Uint => data + "U", Kind.Ulong => data + "UL",
-                Kind.Enum => "(" + value.Type.Enum!.Name + ")" + data,
-                Kind.Char or Kind.Byte or Kind.Sbyte or Kind.Short or Kind.Ushort or Kind.Nint or Kind.Nuint =>
-                    "(" + value.Type.Tag.ToString().ToLowerInvariant() + ")" + data,
-                _ => data
-            };
-            declarations[position] = text[..(start+4)] + encoded + text[text.LastIndexOf(';')..];
-        }
+            // CODE accepts literal Unicode but only a small set of escape sequences.
+            Kind.String => "\"" + data.Replace("\\","\\\\").Replace("\"","\\\"")
+                .Replace("\n","\\n").Replace("\r","\\r").Replace("\t","\\t") + "\"",
+            Kind.Float or Kind.Double => BitConverter.Int64BitsToDouble(Convert.ToInt64(data,16))
+                .ToString("R", System.Globalization.CultureInfo.InvariantCulture) + (value.Type == Kind.Float ? "f" : "d"),
+            Kind.Long => data + "L", Kind.Uint => data + "U", Kind.Ulong => data + "UL",
+            Kind.Enum => "(" + value.Type.Enum!.Name + ")" + data,
+            Kind.Char or Kind.Byte or Kind.Sbyte or Kind.Short or Kind.Ushort or Kind.Nint or Kind.Nuint =>
+                "(" + value.Type.Tag.ToString().ToLowerInvariant() + ")" + data,
+            _ => data
+        };
     }
 
     void BindModules(Modules modules)
@@ -145,6 +156,14 @@ public sealed partial class Compilation
                 foreach (var arg in contract.Parameters) CheckType(arg.Type);
                 return;
             }
+            if (type.Class is { } weak && IsWeak(weak))
+            {
+                CheckType(classArguments[weak]["T"]);
+                Shared.Add(weak);
+                Entry.Allocations.Add(weak);
+                Entry.VirtualCalls.UnionWith(weak.Methods);
+                return;
+            }
             if (type.Class is { } standard && library.Contains(standard.Initialize) && standard.Name.StartsWith("Exceptions.")) return;
             if (type.Class is { } instance && origins.TryGetValue(instance, out var origin) &&
                 (m.Exports.Contains(origin) || Modules!.Identities.Contains(origin)))
@@ -165,7 +184,7 @@ public sealed partial class Compilation
             string id = $"{f.Name} {f.Signature} -> {f.Result}";
             layout.Add($"{id} slot {f.Slot} contract {f.Contract}");
             if (f.Contract) return;
-            var symbol = "CODE_2_" + Modules.Hash(m.Name + "/" + id)[..32];
+            var symbol = "CODE_3_" + Modules.Hash(m.Name + "/" + id)[..32];
             if (path != null)
             {
                 f.Symbol = symbol;

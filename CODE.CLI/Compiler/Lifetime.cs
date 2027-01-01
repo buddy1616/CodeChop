@@ -30,9 +30,14 @@ sealed partial class LLVM
         return Temp($"getelementptr i8, ptr {header}, i64 8");
     }
 
+    // Literal storage has an immortal header. The value is a direct LLVM
+    // constant, so neither the runtime null test nor the atomic load is needed.
+    static bool Immortal(CodeType type, string value) => value == "null" ||
+        type == Kind.String && value.StartsWith("getelementptr (i8, ptr @str.", StringComparison.Ordinal);
+
     void Retain(CodeType type, string value)
     {
-        if (!type.Counted || !target.Hosted && type == Kind.String) return;
+        if (!type.Counted || Immortal(type,value) || !target.Hosted && type == Kind.String) return;
         if (type.Tag == Kind.Object) value = Owner(value);
         retainUsed = true;
         Line($"call void @code.retain(ptr {value})");
@@ -40,7 +45,7 @@ sealed partial class LLVM
 
     void Release(CodeType type, string value)
     {
-        if (!type.Counted || !target.Hosted && type == Kind.String) return;
+        if (!type.Counted || Immortal(type,value) || !target.Hosted && type == Kind.String) return;
         if (type.Tag == Kind.Object) value = Owner(value);
         destructors.Add(type.Tag);
         Line($"call void {Drop(type.Tag)}(ptr {value})");

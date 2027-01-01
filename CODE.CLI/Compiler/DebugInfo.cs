@@ -104,6 +104,11 @@ sealed partial class LLVM
     void FinishDebug()
     {
         if (unit == null) return;
+        if (allocated.Count > 0)
+        {
+            module.AppendLine("@code_debug_allocations = internal global i64 0");
+            module.AppendLine("@code_debug_destructions = internal global i64 0");
+        }
         module.AppendLine("declare void @llvm.dbg.declare(metadata, metadata, metadata)");
         var format = target.Microsoft ? Node("!{i32 2, !\"CodeView\", i32 1}") : Node("!{i32 2, !\"Dwarf Version\", i32 4}");
         var version = Node("!{i32 2, !\"Debug Info Version\", i32 3}");

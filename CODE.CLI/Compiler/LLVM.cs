@@ -676,6 +676,8 @@ sealed partial class LLVM(NativeTarget target)
         }
         bool fp = kind is Kind.Float or Kind.Double;
         if (!fp && o.Op is "/" or "%") CheckDivision(kind, a, b);
+        if (o.Op is "<<" or ">>")
+            rhsValue = Temp($"and {TypeOf(kind)} {b}, {8 * o.Type.Size() - 1}");
         string op = o.Op switch
         {
             "+" => fp ? "fadd" : "add",
@@ -683,6 +685,7 @@ sealed partial class LLVM(NativeTarget target)
             "*" => fp ? "fmul" : "mul",
             "/" => fp ? "fdiv" : "sdiv",
             "%" => "srem",
+            "<<" => "shl", ">>" => kind.Unsigned() ? "lshr" : "ashr",
             "&" => "and", "|" => "or", "^" => "xor",
             "==" => fp ? "fcmp oeq" : "icmp eq",
             "!=" => fp ? "fcmp une" : "icmp ne",

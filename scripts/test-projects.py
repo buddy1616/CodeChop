@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert codec("rebuild", sln).count("[Built]") == 4
     def definitions(path):
         listing = subprocess.check_output(["nm", "--defined-only", path], text=True)
-        return {line.split()[-1] for line in listing.splitlines() if " T CODE_2_" in line}
+        return {line.split()[-1] for line in listing.splitlines() if " T CODE_3_" in line}
 
     math = definitions(meta.with_suffix(".a"))
     assert math and math <= definitions(shared) and not math.intersection(definitions(out / "App"))

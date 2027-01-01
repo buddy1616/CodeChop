@@ -125,10 +125,11 @@ sealed class BuildCache(string project, string output, NativeTarget target, Proj
     internal void Complete()
     {
         var hashes = products.ToDictionary(f => f,Modules.Digest,ProjectGraph.Paths);
-        // An earlier --emit-ir build can still own the sidecar after a normal build.
-        var ir = output + ".ll";
-        if (!options.EmitIr && previous != null && previous.Products.TryGetValue(ir, out var priorHash))
-            hashes.TryAdd(ir, priorHash);
+        // Preserve receipt ownership of optional outputs across a normal build.
+        if (previous != null)
+            foreach (var sidecar in new[] { output+".ll", output+".pdb" })
+                if (previous.Products.TryGetValue(sidecar, out var priorHash))
+                    hashes.TryAdd(sidecar, priorHash);
         var receipt = new Receipt(project,fingerprint!,hashes,copies);
         string temp = ReceiptPath + "." + Guid.NewGuid().ToString("N");
         try

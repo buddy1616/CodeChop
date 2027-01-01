@@ -16,3 +16,25 @@ Reflection.write(child, "number", Reflection.box(29));
 Terminal.sendLine(Reflection.read(child, "number").get<int>());
 Reflection.Value[] arguments = [Reflection.box(5)];
 Terminal.sendLine(Reflection.invoke(child, "plus", arguments).get<int>());
+class First { int v; }
+class Second { int v; }
+class Combo : First as a, Second as b {
+    int bump(int x) { return x + 3; }
+    string bump(string x) { return x + "!"; }
+    int fail() { throw new Exception("reflected"); }
+}
+let multi = new Combo();
+let description = Reflection.inspect(multi);
+try { description.field("v"); throw new Exception("ambiguous"); } catch (InvalidArgumentException e) {}
+Reflection.write(multi, "main.Combo.a.v", Reflection.box(11));
+Reflection.write(multi, "main.Combo.b.v", Reflection.box(22));
+if (multi.a.v != 11 || multi.b.v != 22) { throw new Exception("branch identity"); }
+try { Reflection.read(child, "hidden"); throw new Exception("privacy"); } catch (InvalidArgumentException e) {}
+if (Reflection.invoke(multi, "bump", arguments).get<int>() != 8) { throw new Exception("overload"); }
+try { Reflection.invoke(multi, "fail", empty); } catch (Exception e) {
+    if (e.message != "reflected") { throw; }
+}
+enum Colour { Red = 9, Green = 10 }
+native union Overlay { int bits; float value; }
+if (Reflection.typeOf<Colour>().enumNames()[1] != "Green" || Reflection.typeOf<Overlay>().size() != 4) { throw new Exception("metadata"); }
+if (Reflection.typeOf<int[]>().kind() != "array" || Reflection.typeOf<List<int>>().name() != "List<int>") { throw new Exception("generic"); }

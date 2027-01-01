@@ -134,7 +134,7 @@ target machine or a separate emulator command.
 The target emits little-endian AArch64 ELF, uses AAPCS64, glibc, pthreads
 and private futex operations. Linux ABI constants differ for stat and
 SYS_futex. Architecture-specific standard library files use .arm64.code and
-.x64.code. Libraries retain CODE ABI 2 and identify architecture aarch64 and
+.x64.code. Libraries retain CODE ABI 3 and identify architecture aarch64 and
 convention aapcs64. Package and lock targets stay separate. Windows ARM64,
 32-bit ARM, ARM firmware and ARM inline assembly are outside this target.
 

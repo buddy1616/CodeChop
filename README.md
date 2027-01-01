@@ -4,6 +4,42 @@ CODE (C-based Omni-Directional Envisionizer) is an experimental native language.
 
 See the [original 8-bit BDSM reference](docs/BDSM.md) and [x64 BDSM-86/64 dialect](docs/BDSM-x86.md).
 
+## Phase 12 · Language and compiler maturation
+
+Rebuild libraries and republish packages with **ABI 3** before updating
+applications. See [language changes](SPEC.md#phase-12), [reflection, weak
+handles and Unicode](StandardLibrary/README.md#phase-12-hosted-apis) and
+[ABI migration](docs/library-abi.md).
+
+```sh
+codec run tests/phase12/Constants.code
+codec build tests/phase12/Debug.code --debug
+python3 scripts/test-phase12.py
+python3 scripts/test-phase12.py --bench
+```
+
+The Linux QA script uses LLVM inspection tools and runs GDB when available.
+Add `--cross` with CODE_WINE, CODE_ARM64_CC, CODE_ARM64_SYSROOT,
+CODE_ARM64_LOADER and qemu-aarch64 configured. `--libraries` limits it to
+compiled library boundaries. The benchmark reports median elapsed time for
+five process launches per workload, including startup and workload selection.
+It checks equal results with project optimization on and off. Times depend on
+host load. These are workload measurements, not isolated instruction costs.
+
+Use `--debug` or set `"debug": true` in the project. ELF files carry DWARF
+and Windows executables and DLLs get CodeView and an adjacent .pdb appended
+to the output filename. Static archives carry object debug information.
+For the fixture, run `gdb tests/phase12/Debug` and enter `break Debug.code:3`,
+`run`, `print answer`, `next`, and `print seed`. Expect 42 then 31.
+Optimizations may eliminate locals or merge locations. Ref parameters,
+captured slots, synthetic frames, array internals and branch aliases have
+limited debugger representation. Stripping removes external debug data.
+Hosted exceptions retain a source origin and up to 24 caller locations during
+CODE propagation, independent of debug mode. Rethrows can append frames and
+shared failures can combine waiter histories. Foreign frames and native
+faults are outside this mechanism.
+
+
 ## Phase 11 · Native foundations
 
 CODE supports native unions, integer bitfields, C variadic imports and hosted
@@ -76,7 +112,7 @@ See [project configuration](docs/projects.md) and the [Windows and Linux example
 
 ## Phase 10.0.1 native libraries
 
-Rebuild ABI 1 libraries and applications together. [ABI 2](docs/library-abi.md) adds downstream inheritance, cross-module exceptions, per-thread contexts and native generic specializations. See the [multi-library QA projects and Windows commands](examples/ABI2/README.md).
+Rebuild ABI 1 and 2 libraries and applications together. [ABI 3](docs/library-abi.md) adds downstream inheritance, cross-module exceptions, per-thread contexts and native generic specializations. See the [multi-library QA projects and Windows commands](examples/ABI2/README.md).
 
 Build a StaticLibrary or DynamicLibrary project with explicit exports. CODE consumers use the generated .codemeta file and compiled artifacts. C and C++ clients can use a generated header. See [Compiled libraries](SPEC.md#compiled-libraries) and [Windows QA projects and CLI commands](examples/Libraries/README.md).
 

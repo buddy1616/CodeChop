@@ -5,6 +5,31 @@ namespace CODE.Compiler;
 
 public sealed partial class Compilation
 {
+    static bool IntegralConstant(Constant c, out long number)
+    {
+        number = 0;
+        return c.Type.Tag is (>= Kind.Char and <= Kind.Nuint) or Kind.Enum && long.TryParse(c.Data,out number);
+    }
+
+    // A | B, !A and qualified enum members can also be parsed as type
+    // expressions. Prefer the type grammar unless the first name denotes data.
+    Constant? AmbiguousConstant(SpecContext syntax, string scope, Location at)
+    {
+        var text = syntax.GetText();
+        if (text.IndexOfAny(['<','[',',']) >= 0) return null;
+        var first = text.TrimStart('!','(').Split(')','&','|')[0];
+        if (first.Length == 0 || types.ContainsKey(first)) return null;
+        ExpandName(scope,first,at,out var alias);
+        if (alias?.Literal == null && (!first.Contains('.') ||
+            LookupNames(scope,Parent(first),at,enums.ContainsKey).Length != 1)) return null;
+        var tokens = new Antlr4.Runtime.CommonTokenStream(new CodeLexer(new Antlr4.Runtime.AntlrInputStream(text)));
+        var parser = new CodeParser(tokens);
+        parser.RemoveErrorListeners();
+        var expression = parser.expr();
+        if (parser.NumberOfSyntaxErrors != 0 || tokens.LA(1) != -1) throw Problem(at,"Invalid constant expression");
+        return EvaluateConstant(expression,scope,at);
+    }
+
     Constant EvaluateConstant(ExprContext expression, string scope, Location at)
     {
         // Use the normal promotion, visibility and conversion rules without emitting a function.
@@ -22,7 +47,7 @@ public sealed partial class Compilation
                 if (e is not (LiteralContext or VariableContext or BinaryContext or LayoutContext or
                     ParenContext or CastContext))
                 {
-                    if (e is not UnaryContext unary || unary.op.Text is not ("!" or "-"))
+                    if (e is not UnaryContext unary || unary.op.Text is not ("!" or "-" or "~"))
                         throw Fail(e, "Expected constant expression");
                 }
                 foreach (var child in e.children.OfType<ExprContext>()) Validate(child);
@@ -79,6 +104,11 @@ public sealed partial class Compilation
                 }
                 var left = Integer(a);
                 var right = Integer(b);
+                if (op.Op is "<<" or ">>")
+                {
+                    int count = (int)(right & (8 * v.Type.Size() - 1));
+                    return Integral(v.Type,op.Op == "<<" ? left << count : left >> count,true);
+                }
                 return Integral(v.Type, op.Op switch {
                     "+" => left+right, "-" => left-right, "*" => left*right,
                     "/" when right != 0 => left/right, "%" when right != 0 => left%right,

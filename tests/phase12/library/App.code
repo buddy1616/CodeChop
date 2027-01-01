@@ -1,0 +1,12 @@
+class Special : Data.Item { Special() : Data.Item(21) {} }
+Weak<Data.Item> checkItem() {
+    let item = Data.makeItem();
+    if (item.link.lock() != item) { throw new Exception("imported weak field"); }
+    Terminal.sendLine(Reflection.inspect(item).library());
+    Terminal.sendLine(Reflection.read(item, "value").get<int>());
+    let weak = new Weak<Data.Item>(item);
+    Terminal.sendLine(weak.lock().readValue() == Data.Answer);
+    return item.link;
+}
+Terminal.sendLine(checkItem().lock() == null);
+Terminal.sendLine(Data.identify(new Special()));

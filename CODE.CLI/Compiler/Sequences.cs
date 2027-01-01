@@ -6,27 +6,46 @@ namespace CODE.Compiler;
 public sealed partial class Compilation
 {
     readonly Dictionary<string, EnumDef> enums = [];
-    readonly List<Action> enumInitializers = [];
+    readonly Dictionary<(EnumDef Enum, string Name), Func<long>> enumInitializers = [];
+    readonly HashSet<(EnumDef, string)> pendingEnums = [];
+
     void DeclareEnum(DeclContext d, string scope)
     {
         var name = Join(scope, d.ID().GetText());
         Register(name, d.access());
         var enumeration = new EnumDef(name, []);
         enums.TryAdd(name, enumeration);
-        var location = At(d);
-        enumInitializers.Add(() => InitializeEnum(d, scope, enumeration, location));
-    }
-
-    void InitializeEnum(DeclContext d, string scope, EnumDef enumeration, Location location)
-    {
-        long next = 0;
+        string? previous = null;
         foreach (var item in d.enumItem())
         {
-            if (item.expr() is { } expr && !long.TryParse(EvaluateConstant(expr, scope, location).Data, out next))
-                Error(item, "Expected integer enum value");
-            if (next < int.MinValue || next > int.MaxValue) Error(item, "Enum value outside int range");
-            if (!enumeration.Values.TryAdd(item.ID().GetText(), (int)next++)) Error(item, "Duplicate enum member");
+            var id = item.ID().GetText();
+            var location = At(item);
+            var before = previous;
+            long Initialize()
+            {
+                if (item.expr() is not { } expr) return before == null ? 0 : 1L + EnumValue(enumeration,before,location);
+                var value = EvaluateConstant(expr,scope,location);
+                if (!IntegralConstant(value,out long n)) throw Problem(location,"Expected integer enum value");
+                return n;
+            }
+            if (!enumInitializers.TryAdd((enumeration,id),Initialize)) Error(item,"Duplicate enum member");
+            previous = id;
         }
+    }
+
+    int EnumValue(EnumDef type, string name, Location at)
+    {
+        if (type.Values.TryGetValue(name,out int value)) return value;
+        var key = (type,name);
+        if (!enumInitializers.TryGetValue(key,out var initialize)) throw Problem(at,"Unknown enum member " + name);
+        if (!pendingEnums.Add(key)) throw Problem(at,"Circular enum value " + name);
+        try
+        {
+            long n = initialize();
+            if (n < int.MinValue || n > int.MaxValue) throw Problem(at,"Enum value outside int range");
+            return type.Values[name] = (int)n;
+        }
+        finally { pendingEnums.Remove(key); }
     }
 
     sealed partial class Binder
@@ -172,10 +191,7 @@ public sealed partial class Compilation
                 Value? test = null;
                 foreach (var expr in pending)
                 {
-                    var literal = Expr(expr);
-                    if (literal is Operation { Op: "-", Left: Constant { Data: "0" }, Right: Constant n })
-                        literal = new Constant(literal.Type, n.Data == "0" ? "0" : "-" + n.Data);
-                    if (literal is not Constant label) throw Fail(expr, "Expected constant case");
+                    var label = ConstantExpression(expr);
                     if (!seen.Add(label.Data)) throw Fail(expr, "Duplicate case " + label.Data);
                     var match = Binary(expr, "==", new Load(slot), Require(expr, label, value.Type));
                     test = test == null ? match : new Operation(Kind.Bool, "||", test, match);

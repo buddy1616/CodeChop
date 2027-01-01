@@ -57,6 +57,7 @@ sealed partial class LLVM
         var strong = Temp($"getelementptr i8, ptr {weak}, i64 8");
         Line($"store i64 1, ptr {strong}");
         var obj = Temp($"getelementptr i8, ptr {weak}, i64 16");
+        if (Debug) Temp("atomicrmw add ptr @code_debug_allocations, i64 1 monotonic");
         foreach (var path in cls.Root.Tree())
         {
             layouts.Add(path.Class);
@@ -142,6 +143,7 @@ sealed partial class LLVM
                 module.AppendLine($"@table.{path.Id} = private constant {{ptr, {array}}} {{ptr {description}, {array} [{string.Join(", ", slots)}]}}");
             }
             code.AppendLine($"define internal void @destroy.{cls.Name}(ptr %root, ptr %queue) {{");
+            if (Debug) Temp("atomicrmw add ptr @code_debug_destructions, i64 1 monotonic");
             DestroyFields(cls, cls.Root);
             Line("ret void");
             code.AppendLine("}");

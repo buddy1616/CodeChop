@@ -6,15 +6,19 @@ record Descriptor(CodeType Subject, Value? Instance) : Value(Kind.String);
 
 public sealed partial class Compilation
 {
+    bool IsReflectionLibrary(Function fn) => classes.TryGetValue("Reflection.TypeInfo",out var info) &&
+        IsLibrary(info.Initialize) && fn.At.File == info.Initialize.At.File;
+
     // Specialize dispatch as ordinary checked CODE expressions. The usual binder
     // handles conversions, access checks, virtual dispatch, ARC and reachability.
     StatementContext[] ReflectionBody(Function fn, StatementContext[] fallback)
     {
-        if (!fn.Name.StartsWith("Reflection.", StringComparison.Ordinal) ||
+        if (Parent(fn.Name) != "Reflection" || !IsReflectionLibrary(fn) ||
             !functionArguments.ContainsKey(fn) || !environment.TryGetValue("T",out var type)) return fallback;
         var action = fn.MethodName.Split('$')[0];
         if (action is not ("read" or "write" or "invoke" or "construct") || fn.Owner != null) return fallback;
         var cls = type.Class ?? throw Problem(fn.At, "Reflective operations require a concrete class");
+        if (!Accessible(cls.Name,"")) throw Problem(fn.At, "Reflection requires an accessible type");
         var cases = new List<(string Name, string Key, string Path, string Test, string Body)>();
         bool Supported(CodeType t) => t.Tag is not (Kind.Ref or Kind.Record or Kind.NativeFn or Kind.Pointer or Kind.Ptr)
             && t.Class?.Callable == null && (t.Class == null || Accessible(t.Class.Name, ""));
@@ -62,7 +66,10 @@ public sealed partial class Compilation
             }
             code.AppendLine($"if ({test}) {{ {c.Body} }}");
         }
-        var parser = new CodeParser(new Antlr4.Runtime.CommonTokenStream(new CodeLexer(new Antlr4.Runtime.AntlrInputStream(code.ToString()))));
+        var lexer = new CodeLexer(new Antlr4.Runtime.AntlrInputStream(code.ToString()));
+        lexer.RemoveErrorListeners();
+        lexer.AddErrorListener(new Errors(fn.At.File, Errors));
+        var parser = new CodeParser(new Antlr4.Runtime.CommonTokenStream(lexer));
         parser.RemoveErrorListeners();
         var result = parser.unit();
         if (parser.NumberOfSyntaxErrors != 0) throw Problem(fn.At, "Unsupported reflective signature on " + type);
@@ -82,17 +89,21 @@ public sealed partial class Compilation
     // Each record uses separators outside the CODE identifier alphabet.
     internal string Describe(CodeType type)
     {
+        string Visibility(string key) => (policies.GetValueOrDefault(key)?.Own ?? Access.Public).ToString().ToLowerInvariant();
         var full = Display(type);
         var kind = type.Class is { } cls ? cls.IsStruct ? "struct" : "class" :
             type.Record is { } r ? r.Union ? "union" : "native" :
             type.Enum != null ? "enum" : type.Array != null ? "array" : "primitive";
-        var identity = Modules?.Imports.Values.FirstOrDefault(m => m.Exports.Contains(full))?.Name
-            ?? (type.Class is { } c && IsLibrary(c.Initialize) || kind == "primitive" ? "CODE" : Modules?.Output?.Name ?? "application");
+        var element = type;
+        while (element.Array is { } array) element = array.Element;
+        string definition = Display(element).Split('<')[0];
+        var identity = Modules?.Imports.Values.FirstOrDefault(m => m.Exports.Contains(definition))?.Name
+            ?? (element.Class is { } c && IsLibrary(c.Initialize) || element.Tag <= Kind.Ptr ? "CODE" : Modules?.Output?.Name ?? "application");
         var name = full[(full.Split('<')[0].LastIndexOf('.')+1)..];
-        var rows = new List<string> { $"{name}|{full}|{identity}|{kind}|{type.Record?.Size ?? 0}|{type.Record?.Alignment ?? 0}" };
+        var rows = new List<string> { $"{name}|{full}|{identity}|{kind}|{type.Record?.Size ?? 0}|{type.Record?.Alignment ?? 0}|{Visibility(type.Class?.Name ?? full)}" };
         if (type.Record is { } native)
             foreach (var (id,f) in native.Fields)
-                rows.Add($"F|{id}|{Display(f.Type)}|{full}|{f.Offset}|{f.Width}|{f.Shift}");
+                rows.Add($"F|{id}|{Display(f.Type)}|{full}|{f.Offset}|{f.Width}|{f.Shift}|public");
         if (type.Enum != null)
             foreach (var (id,n) in type.Enum.Values) rows.Add($"E|{id}|{n}");
         if (type.Class is { } root)
@@ -103,10 +114,10 @@ public sealed partial class Compilation
                 var owner = view.Class;
                 foreach (var field in owner.Fields)
                     if (Accessible(Join(owner.Name,field.Name),""))
-                        rows.Add($"F|{field.Name}|{Display(field.Type)}|{view.Label}|-1|0|0");
+                        rows.Add($"F|{field.Name}|{Display(field.Type)}|{view.Label}|-1|0|0|{Visibility(Join(owner.Name,field.Name))}");
                 foreach (var fn in owner.Methods.Concat(view.Parent == null ? owner.Constructors : []))
                     if (Accessible(AccessKey(fn),"") && !fn.MethodName.Contains('$'))
-                        rows.Add($"M|{(owner.Constructors.Contains(fn) ? "#ctor" : fn.MethodName)}|{Display(fn.Result)}|{view.Label}" +
+                        rows.Add($"M|{(owner.Constructors.Contains(fn) ? "#ctor" : fn.MethodName)}|{Display(fn.Result)}|{view.Label}|{Visibility(AccessKey(fn))}" +
                             string.Concat(fn.Parameters.Select(p => "|" + Display(p.Type))));
             }
         }

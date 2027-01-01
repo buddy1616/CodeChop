@@ -21,9 +21,9 @@ decl: access ('namespace' path '{' decl* '}'
     | 'enum' ID '{' enumItem (',' enumItem)* ','? '}'
     | shape=('class'|'struct') ID parameters? (':' superclass (',' superclass)*)? '{' (field | constructor | function | macro)* '}'
     | function | macro);
-nativeDecl: 'native' ('(' NUMBER ')')? nativeShape ID '{' nativeField+ '}';
+nativeDecl: 'native' ('(' expr ')')? nativeShape ID '{' nativeField+ '}';
 nativeShape: 'struct' | {TokenStream.LT(1).Text == "union"}? ID;
-nativeField: spec ID ('[' expr ']' | ':' width=NUMBER)? ';';
+nativeField: spec ID ('[' expr ']' | ':' width=expr)? ';';
 enumItem: ID ('=' expr)?;
 parameters: '<' parameter (',' parameter)* '>';
 parameter: ID {TypeNames.Add($ID.text);} (':' (spec | category=('enum'|'native')))?;
@@ -88,9 +88,10 @@ expr: measure=('sizeof'|'alignof'|'offsetof') '(' spec (',' ID)? ')' # layout
     | {StartsCast()}? '(' spec ')' expr # cast
     | '(' expr ')' # paren
     | 'ref' expr # referenceArg
-    | op=('-'|'!'|'++'|'--'|'@'|'volatile') expr                      # unary
+    | op=('-'|'!'|'~'|'++'|'--'|'@'|'volatile') expr                      # unary
     | expr op=('*'|'/'|'%') expr                       # binary
     | expr op=('+'|'-') expr                           # binary
+    | expr (op='<' '<' | op='>' '>') expr # binary
     | expr 'is' spec # inspection
     | expr op=('<'|'<='|'>'|'>=') expr                 # binary
     | expr op=('=='|'!=') expr                         # binary

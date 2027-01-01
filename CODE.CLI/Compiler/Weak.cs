@@ -77,24 +77,39 @@ sealed partial class LLVM
           ret void
         }
         define internal void @drop.object(ptr %root) {
+          %nil = icmp eq ptr %root, null
+          br i1 %nil, label %done, label %dec
+        dec:
+          %cell = getelementptr i8, ptr %root, i64 -8
+          %old = atomicrmw sub ptr %cell, i64 1 acq_rel
+          %last = icmp eq i64 %old, 1
+          br i1 %last, label %drain, label %done
+        drain:
+          call void @object.drain(ptr %root)
+          br label %done
+        done:
+          ret void
+        }
+        define internal void @object.drain(ptr %root) {
+        entry:
           %queue = alloca ptr
           store ptr null, ptr %queue
-          call void @object.enqueue(ptr %root, ptr %queue)
-          br label %loop
-        loop:
-          %p = load ptr, ptr %queue
-          %empty = icmp eq ptr %p, null
-          br i1 %empty, label %done, label %destroy
-        destroy:
-          %link = getelementptr i8, ptr %p, i64 -24
+          br label %destroy
+        pop:
+          %link = getelementptr i8, ptr %head, i64 -24
           %next = load ptr, ptr %link
           store ptr %next, ptr %queue
+          br label %destroy
+        destroy:
+          %p = phi ptr [%root, %entry], [%head, %pop]
           %slot = getelementptr ptr, ptr %p, i64 1
           %table = load ptr, ptr %slot
           %destroyer = load ptr, ptr %table
           call void %destroyer(ptr %p, ptr %queue)
           call void @weak.drop(ptr %p)
-          br label %loop
+          %head = load ptr, ptr %queue
+          %empty = icmp eq ptr %head, null
+          br i1 %empty, label %done, label %pop
         done:
           ret void
         }

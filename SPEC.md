@@ -1,8 +1,63 @@
-# CODE language specification · Phase 11
+# CODE language specification · Phase 12
 
 [Code.g4](CODE.CLI/Compiler/Code.g4) defines the executable subset. See [ROADMAP.md](ROADMAP.md) for planned features.
 
 See the [original 8-bit BDSM reference](docs/BDSM.md) and [x64 BDSM-86/64 dialect](docs/BDSM-x86.md).
+
+## Phase 12
+
+### Numbers and definitions
+
+Decimal digits may contain single underscores between digits. The same rule
+applies separately to fractional and exponent digits and to digits following
+a binary `0b` or hexadecimal `0x` prefix. Prefix and suffix letters ignore
+case. Decimal fractions require digits on both sides of the decimal point.
+An exponent uses `e`, an optional sign and decimal digits. Fractions and
+exponents default to double. A decimal `f` selects float and `d` selects
+double. Integer suffixes are `L`, `U` and `UL` in all three bases. Hex
+digits D and F always contribute to the value. Unsuffixed integers use
+signed int then long by range. A literal outside its type range is an error.
+
+```code
+def Pixels as (Width * Height);
+def Width as 1_920;
+def Height as 1_080;
+def RowBytes as (Width * sizeof(uint));
+native struct ScanLine { byte pixels[RowBytes]; }
+enum Flags { enabled = 0b01, ready = 0x02 | 1 }
+```
+
+A value definition binds in declaration scope. Forward references work and
+cycles fail compilation. Numeric operations, integer bitwise AND, XOR, OR, complement and shifts,
+comparisons, Boolean logic, string literal concatenation, numeric casts,
+enum values and native layout queries fold to typed values. Checked integer
+constant arithmetic rejects overflow. Narrowing casts truncate. Calls,
+Shift counts use the low five or six bits according to the promoted width. Right shift sign extends signed values.
+assignments, increments and runtime variables are unavailable. Use constant
+expressions for case labels, enum values and positive native inline array
+lengths. Exported closed declarations carry folded values. No runtime
+initialization function or mutable storage is created for a definition.
+
+### Ownership and scope exit
+
+Ordinary object variables, fields and array entries own strong references.
+A weak handle pins the allocation and the original branch address. Its
+atomic acquisition succeeds only while the strong count is nonzero. The
+last strong release destroys fields even if weak handles survive. Object
+field chains use a native worklist. Nested arrays may still consume stack.
+Strong cycles require explicit breaking or a weak edge.
+
+In hosted code `defer { ... }` protects the remaining statements in its
+lexical block. Cleanup observes the current values of the already declared
+slots. It runs in reverse registration order on fallthrough, return, outward
+break or continue, and catchable exception propagation. Conditional and loop
+registrations occur only when reached. As with finally, a new transfer in
+cleanup replaces a pending one. Process exit, fatal faults and termination
+outside CODE do not guarantee cleanup.
+
+See [hosted reflection and Unicode](StandardLibrary/README.md#phase-12-hosted-apis)
+and the [library ABI](docs/library-abi.md) for metadata and interoperability.
+
 
 ## Binary packages
 
@@ -11,7 +66,7 @@ A project may declare named `packageSources` and `packageReferences` with
 insensitive. Package versions use exactly three numeric components. An
 exact version, inclusive minimum or inclusive minimum with exclusive upper
 bound constrains selection. Each target in a solution resolves one version
-and origin per package ID. ABI 2, target and exact compiled dependency
+and origin per package ID. ABI 3, target and exact compiled dependency
 fingerprints must still match. Existing non-package references keep their
 own version rules.
 
@@ -66,7 +121,7 @@ Consumers may inherit from compiled classes. Protected access, automatic
 overrides and independent superclass views follow the ordinary language rules.
 Use `specializations` for closed generic exports or `exportGenericTemplates`
 to distribute bodies of generic declarations for native specialization.
-See [ABI 2 contracts, options and limitations](docs/library-abi.md).
+See [ABI 3 contracts, options and limitations](docs/library-abi.md).
 
 List direct precompiled metadata paths in `compiledReferences`. Distribute transitive
 metadata and binaries alongside them or configure `librarySearchPaths`. Use the normal qualified, suffix or scoped def lookup rules.
@@ -77,7 +132,7 @@ lifetime of every value. Linux uses a SONAME and an origin-relative search
 path. Static consumers link archive members at final link time. Dynamic libraries re-export embedded CODE archive entries. Conflicting
 providers for one static dependency are rejected.
 
-### Metadata and ABI 2
+### Metadata and ABI 3
 
 The UTF-8 JSON root contains `interface`, `artifacts` (filename to SHA-256)
 and `nativeDependencies` (native library to symbols). Interface format 1
@@ -88,11 +143,11 @@ blocks. Semicolons retain abstract contracts. Constructor chains, executable
 bodies and field initializers reside in machine code. Layout records give
 field order, native offsets and alignment, base edges, method slots and
 signatures. Import reconstructs the declarations and checks the resolved layout.
-A CODE_ABI2_ marker encodes SHA-256 of the compiler's compact JSON interface.
+A CODE_ABI3_ marker encodes SHA-256 of the compiler's compact JSON interface.
 Dependency fingerprints pin exact interfaces including library version.
 Preserve compiler-produced metadata unchanged. Unknown schema members,
 incompatible targets, versions, profiles and mismatched binaries require a
-rebuild. Hashes check consistency only. Use trusted native libraries. ABI 2 is
+rebuild. Hashes check consistency only. Use trusted native libraries. ABI 3 is
 experimental and future compiler versions may require a new ABI.
 
 Hosted CODE calls across modules pass the thread context before the optional receiver. Entry symbols
@@ -107,7 +162,7 @@ then its direct base views in order. Repeated bases retain distinct views.
 Each 16-byte table entry pairs a function pointer with a root-relative receiver
 offset. Slot zero holds the allocating module's field destructor and a type lookup function.
 Queries use an ID derived from the first 64 bits of SHA-256 of the qualified class name.
-The last owner invokes that destructor through the root and frees the header
+The last strong owner invokes the destructor through the root. The final weak release frees the header
 through the shared CRT. This also applies to a final release in a different module.
 
 ### Foreign exports
@@ -178,7 +233,7 @@ def Mobile as Walker & Talker;
 def greeting as "Hello";
 ```
 
-These examples assume the named targets exist. A `def` binds a symbol, type expression or literal in its declaration scope. Forward references and alias chains are supported. Using an alias checks access to both the alias and its target. A method alias retains the receiver requirement. Aliases can be declared in namespaces, classes and local blocks. Block aliases are lexical, including before their declaration. Use `global def` at namespace scope for a project-wide alias. Duplicate definitions, invalid targets, cycles and ambiguous names are errors. Literal aliases use ordinary literal rules and require no runtime slot.
+These examples assume the named targets exist. A `def` binds a symbol, type expression or compile-time value in its declaration scope. Forward references and alias chains are supported. Using an alias checks access to both the alias and its target. A method alias retains the receiver requirement. Aliases can be declared in namespaces, classes and local blocks. Block aliases are lexical, including before their declaration. Use `global def` at namespace scope for a project-wide alias. Duplicate definitions, invalid targets, cycles and ambiguous names are errors. Literal aliases use ordinary literal rules and require no runtime slot.
 
 ### Boolean class types and narrowing
 
@@ -268,7 +323,7 @@ A bodyless instance declaration such as `string label();` is a contract. An over
 
 List direct superclass calls after the constructor parameter list as in `Meter` above. Each omitted call requires a parameterless constructor. The compiler initializes all fields to safe defaults and installs dispatch tables before running user code. Direct branches run once each in inheritance declaration order, recursively, regardless of initializer list order. Each branch evaluates its own arguments before its constructor. The class then runs its field initializers and constructor body. Virtual calls during construction can observe default values in later branches or subclass fields.
 
-LLVM lays out one allocation with an eight-byte reference count followed by the complete object. Each branch contains a root pointer, a dispatch table pointer, an unpacked payload in field order and inline direct superclass branches. LLVM computes sizes and aligned offsets with typed getelementptr. Empty payloads use one byte. Aliases add no storage. These layouts are private to the compiler.
+LLVM lays out one allocation with a 24-byte header (destruction link, weak count and strong count) followed by the complete object. Each branch contains a root pointer, a dispatch table pointer, an unpacked payload in field order and inline direct superclass branches. LLVM computes sizes and aligned offsets with typed getelementptr. Empty payloads use one byte. Aliases add no storage. These layouts are private to the compiler.
 
 Each reachable implementation is emitted once. Per-path table entries supply a function and receiver offset from the root. Reachability includes virtual targets for classes allocated by reachable code. Every branch retains and releases the same root. At zero references the concrete destructor releases fields in reverse declaration order, then visits branches in reverse construction order and frees the allocation once.
 
@@ -314,7 +369,7 @@ let name = Terminal.receiveLine(); // string even for numeric input
 
 Double-quoted literals always infer `string`, including numeric text and leading zeros. Single-quoted characters infer `char`. Inference never parses a string as a number.
 
-Decimal integers default to int or long by range. Use L for long, U for unsigned (uint or ulong by range), UL for ulong and f or F for float. Decimal fractions default to double. Single quotes denote a byte character. Operators in descending precedence are parentheses and calls, unary minus and !, then `* / %`, then `+ -`, then `< <= > >=`, then `== !=`. Small integer operands promote to int. Binary arithmetic selects the later of int, uint, long, ulong, nint, nuint, float and double, converting the operands to that type. Use explicit casts when mixing unsigned and signed types. Implicit integer widening in assignments requires a wider type that can represent the full source range. Contextually typed native integer literals must fit the target. Integer casts truncate low bits on narrowing, preserve bits at equal width and extend according to source signedness on widening. Numeric conversions such as `(int)x` allow explicit narrowing. Integer division truncates toward zero. Remainder requires integers. Integer add, subtract and multiply wrap. Integer division and remainder check for zero divisors and signed overflow. Out-of-range floating-to-integer conversions remain unchecked. Boolean and pointer equality are supported.
+Decimal integers default to int or long by range. Use L for long, U for unsigned (uint or ulong by range), UL for ulong and f or F for float. Decimal fractions default to double. Single quotes denote a byte character. Operators in descending precedence are parentheses and calls, unary minus and !, then `* / %`, then `+ -`, then shifts `<< >>`, then `< <= > >=`, then `== !=`, integer `&`, `^`, `|`, then `&&` and `||`. Small integer operands promote to int. Binary arithmetic selects the later of int, uint, long, ulong, nint, nuint, float and double, converting the operands to that type. Use explicit casts when mixing unsigned and signed types. Implicit integer widening in assignments requires a wider type that can represent the full source range. Contextually typed native integer literals must fit the target. Integer casts truncate low bits on narrowing, preserve bits at equal width and extend according to source signedness on widening. Numeric conversions such as `(int)x` allow explicit narrowing. Integer division truncates toward zero. Remainder requires integers. Integer add, subtract and multiply wrap. Integer division and remainder check for zero divisors and signed overflow. Out-of-range floating-to-integer conversions remain unchecked. Boolean and pointer equality are supported.
 
 ### Control flow and updates
 

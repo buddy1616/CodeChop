@@ -12,32 +12,35 @@ namespace Reflection {
     }
     Value box<T>(T value) { return new Stored<T>(value); }
 
-    Value read<T>(T subject, string key) { throw new InvalidArgumentException("Unknown field"); }
-    void write<T>(T subject, string key, Value input) { throw new InvalidArgumentException("Unknown field"); }
-    Value invoke<T>(T subject, string key, Value[] inputs) { throw new InvalidArgumentException("Unknown overload"); }
-    T construct<T>(Value[] inputs) { throw new InvalidArgumentException("Unknown constructor"); }
+    Value read<T>(T subject, string key) { throw new InvalidArgumentException("Unknown or unsupported field"); }
+    void write<T>(T subject, string key, Value input) { throw new InvalidArgumentException("Unknown or unsupported field"); }
+    Value invoke<T>(T subject, string key, Value[] inputs) { throw new InvalidArgumentException("Unknown or unsupported overload"); }
+    T construct<T>(Value[] inputs) { throw new InvalidArgumentException("Unknown or unsupported constructor"); }
 
     class FieldInfo {
         string name;
         string typeName;
         string branch;
+        string visibility;
         int offset;
         int width;
         int shift;
         FieldInfo(string[] row) {
             name = row[1]; typeName = row[2]; branch = row[3];
-            offset = (int)row[4]; width = (int)row[5]; shift = (int)row[6];
+            offset = (int)row[4]; width = (int)row[5]; shift = (int)row[6]; visibility = row[7];
         }
     }
     class MethodInfo {
         string name;
         string returnType;
         string branch;
+        string visibility;
         string[] parameters;
         MethodInfo(string[] row) {
             name = row[1]; returnType = row[2]; branch = row[3];
-            parameters = new string[row.length - 4];
-            for (int i = 4; i < row.length; i++) { parameters[i-4] = row[i]; }
+            visibility = row[4];
+            parameters = new string[row.length - 5];
+            for (int i = 5; i < row.length; i++) { parameters[i-5] = row[i]; }
         }
         bool matches(TypeInfo[] types) {
             if (types.length != parameters.length) { return false; }
@@ -57,6 +60,7 @@ namespace Reflection {
         string name() { return header[0]; }
         string fullName() { return header[1]; }
         string library() { return header[2]; }
+        string visibility() { return header[6]; }
         string kind() { return header[3]; }
         int size() { return (int)header[4]; }
         int alignment() { return (int)header[5]; }
